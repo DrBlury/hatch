@@ -1,0 +1,23 @@
+---
+get:
+  tags:
+    - APIInfo
+  summary: Get status of the service
+  description: Retrieve the status of the service
+  operationId: getStatus
+  responses:
+    "200":
+      description: The status of the service
+      content:
+        application/json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProbeStatus"
+    "400":
+      description: The status request was malformed
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
+
+  # This API has no security
+  security: []

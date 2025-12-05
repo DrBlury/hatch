@@ -1,0 +1,41 @@
+# Binaries
+protoflow
+protoflow.exe
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary
+*.test
+
+# Output
+*.out
+coverage.out
+
+# Go workspace file
+go.work
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build artifacts
+dist/
+build/
+bin/
+
+# Test projects (generated during development/testing)
+testproj/
+test-proj/
+testproject/
+*-test/
+test-*/

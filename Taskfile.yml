@@ -1,0 +1,62 @@
+version: "3"
+
+vars:
+  BINARY_NAME:
+    sh: echo hatch
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo "dev"
+  COMMIT:
+    sh: git rev-parse --short HEAD 2>/dev/null || echo "unknown"
+  DATE:
+    sh: date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "unknown"
+
+tasks:
+  build:
+    desc: Build the binary
+    cmds:
+      - mkdir -p bin
+      - echo "Building {{.BINARY_NAME}}..."
+      - go build -ldflags "-X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}}" -o bin/{{.BINARY_NAME}} ./cmd/hatch
+
+  install:
+    desc: Install the binary
+    cmds:
+      - echo "Installing {{.BINARY_NAME}}..."
+      - go install -ldflags "-X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}}" ./cmd/hatch
+
+  test:
+    desc: Run tests
+    cmds:
+      - echo "Running tests..."
+      - go test -v ./...
+
+  test-coverage:
+    desc: Run tests with coverage
+    cmds:
+      - echo "Running tests with coverage..."
+      - go test -v -coverprofile=coverage.out ./...
+      - go tool cover -html=coverage.out -o coverage.html
+
+  clean:
+    desc: Clean build artifacts
+    cmds:
+      - echo "Cleaning..."
+      - rm -rf bin/
+      - rm -f coverage.out coverage.html
+
+  run:
+    desc: Build and run the binary
+    deps:
+      - build
+    cmds:
+      - ./bin/{{.BINARY_NAME}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  lint:
+    desc: Run linter
+    cmds:
+      - golangci-lint run
+
+  fmt:
+    desc: Format code
+    cmds:
+      - go fmt ./...

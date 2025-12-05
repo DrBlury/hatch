@@ -1,0 +1,73 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+
+	{{- if .WithDatabase }}
+	"{{ .ProjectName }}/internal/database"
+	{{- end }}
+
+	"github.com/drblury/protoflow"
+)
+
+type AppLogic struct {
+	{{- if .WithDatabase }}
+	db            *database.Database
+	{{- end }}
+	log           *slog.Logger
+	eventProducer protoflow.Producer
+	mu            sync.RWMutex // protects eventProducer
+}
+
+func NewAppLogic(
+	{{- if .WithDatabase }}
+	db *database.Database,
+	{{- end }}
+	logger *slog.Logger,
+) (*AppLogic, error) {
+	return &AppLogic{
+		{{- if .WithDatabase }}
+		db:  db,
+		{{- end }}
+		log: logger,
+	}, nil
+}
+
+// SetEventProducer wires the event producer used by business logic.
+// This method is thread-safe.
+func (a *AppLogic) SetEventProducer(producer protoflow.Producer) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.eventProducer = producer
+}
+
+// GetEventProducer returns the current event producer.
+// This method is thread-safe.
+func (a *AppLogic) GetEventProducer() protoflow.Producer {
+	if a == nil {
+		return nil
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.eventProducer
+}
+
+{{- if .WithDatabase }}
+// DatabaseProbe ensures the backing database remains reachable for readiness checks.
+func (a *AppLogic) DatabaseProbe(ctx context.Context) error {
+	if a == nil {
+		return errors.New("applogic is nil")
+	}
+	if a.db == nil {
+		return errors.New("database not configured")
+	}
+	return a.db.Ping(ctx)
+}
+{{- end }}
+

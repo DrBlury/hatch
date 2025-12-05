@@ -1,0 +1,23 @@
+---
+get:
+  tags:
+    - APIInfo
+  summary: Get OpenAPI documentation as HTML
+  description: Retrieve the OpenAPI documentation as an interactive HTML page
+  operationId: getOpenAPIHTML
+  responses:
+    "200":
+      description: The OpenAPI documentation page
+      content:
+        text/html:
+          schema:
+            type: string
+    "400":
+      description: Bad request
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
+
+  # This API has no security
+  security: []

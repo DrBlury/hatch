@@ -1,0 +1,31 @@
+package handlers
+
+import (
+	"github.com/drblury/protoflow"
+)
+
+// RegisterAll registers all handlers with the service
+func RegisterAll(svc *protoflow.Service) error {
+	// Register all handlers here
+	// This provides a single entry point for handler registration
+
+	{{- if .WithExamples }}
+	if err := RegisterExampleHandler(svc); err != nil {
+		return err
+	}
+	{{- end }}
+
+	{{- if .WithSimulator }}
+	if err := RegisterSimulatorHandler(svc); err != nil {
+		return err
+	}
+	{{- end }}
+
+	// Add more handler registrations here as you create them
+	// Example:
+	// if err := RegisterOrderHandler(svc); err != nil {
+	//     return err
+	// }
+
+	return nil
+}

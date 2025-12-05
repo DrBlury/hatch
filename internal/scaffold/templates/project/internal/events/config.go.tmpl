@@ -1,0 +1,11 @@
+package events
+
+type Config struct {
+	{{- if .WithSimulator }}
+	DemoConsumeQueue    string
+	DemoPublishQueue    string
+	{{- end }}
+	ExampleConsumeQueue string
+	ExamplePublishQueue string
+}
+

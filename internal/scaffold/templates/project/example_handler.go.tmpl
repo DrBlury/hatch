@@ -1,0 +1,76 @@
+package handlers
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/drblury/protoflow"
+)
+
+// ExampleInput represents the input message structure
+type ExampleInput struct {
+	Message string `json:"message"`
+	ID      string `json:"id"`
+}
+
+// ExampleOutput represents the output message structure
+type ExampleOutput struct {
+	Processed bool   `json:"processed"`
+	ID        string `json:"id"`
+}
+
+// RegisterExampleHandler registers an example JSON handler
+// This demonstrates a simple handler pattern that you can use as a template
+func RegisterExampleHandler(svc *protoflow.Service) error {
+	return protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*ExampleInput, *ExampleOutput]{
+		Name:         "example",
+		ConsumeQueue: "example.input",
+		PublishQueue: "example.output",
+		Handler:      handleExample,
+	})
+}
+
+// handleExample processes example messages
+// Separating the handler logic makes it easier to test and maintain
+func handleExample(ctx context.Context, evt protoflow.JSONMessageContext[*ExampleInput]) ([]protoflow.JSONMessageOutput[*ExampleOutput], error) {
+	// Log the incoming message
+	evt.Logger.Info("Processing example message", protoflow.LogFields{
+		"handler":  "example",
+		"id":       evt.Payload.ID,
+		"message":  evt.Payload.Message,
+		"queue":    evt.Queue,
+		"metadata": evt.Metadata,
+	})
+
+	// Validate input
+	if evt.Payload.ID == "" {
+		return nil, fmt.Errorf("message ID is required")
+	}
+
+	// Business logic goes here
+	// This is where you would implement your actual processing logic
+	result := processExample(evt.Payload)
+
+	// Create output message
+	output := &ExampleOutput{
+		Processed: result,
+		ID:        evt.Payload.ID,
+	}
+
+	evt.Logger.Info("Example message processed successfully", protoflow.LogFields{
+		"id":       evt.Payload.ID,
+		"processed": result,
+	})
+
+	return []protoflow.JSONMessageOutput[*ExampleOutput]{
+		{Payload: output},
+	}, nil
+}
+
+// processExample contains the business logic for processing example messages
+// Extract business logic into separate functions for better testability
+func processExample(input *ExampleInput) bool {
+	// Example business logic
+	// In a real handler, this would contain your actual processing logic
+	return input.Message != "" && input.ID != ""
+}

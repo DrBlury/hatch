@@ -1,0 +1,128 @@
+package events
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+
+	{{- if .WithDatabase }}
+	"{{ .ProjectName }}/internal/database"
+	{{- end }}
+	"{{ .ProjectName }}/internal/usecase"
+	"{{ .ProjectName }}/handlers"
+
+	"github.com/drblury/protoflow"
+)
+
+// BuildEventService wires middleware, handlers, and dependencies for the event processing pipeline.
+func BuildEventService(
+	ctx context.Context,
+	cfg *Config,
+	logger *slog.Logger,
+	{{ if .WithDatabase }}db *database.Database{{ else }}db interface{} {{ end }},
+	appLogic *usecase.AppLogic,
+	protoflowCfg *protoflow.Config,
+) (*protoflow.Service, error) {
+	if cfg == nil || protoflowCfg == nil {
+		logger.Error("missing events configuration")
+		return nil, errors.New("events configuration is required")
+	}
+
+	middlewares := composeEventMiddlewares(protoflowCfg)
+
+	validator, err := NewValidator()
+	if err != nil {
+		logger.Error("failed to create proto validator", "error", err)
+		return nil, err
+	}
+
+	svc := protoflow.NewService(
+		protoflowCfg,
+		protoflow.NewSlogServiceLogger(logger),
+		ctx,
+		protoflow.ServiceDependencies{
+			{{- if .WithDatabase }}
+			Outbox:                    db,
+			{{- end }}
+			Validator:                 validator,
+			DisableDefaultMiddlewares: true,
+			Middlewares:               middlewares,
+		},
+	)
+
+	if err := handlers.RegisterAll(svc); err != nil {
+		logger.Error("failed to register event handlers", "error", err)
+		return nil, err
+	}
+
+	return svc, nil
+}
+
+// composeEventMiddlewares returns the middleware chain enforced by this application.
+func composeEventMiddlewares(cfg *protoflow.Config) []protoflow.MiddlewareRegistration {
+	retryConfig := protoflow.RetryMiddlewareConfig{
+		MaxRetries:      cfg.RetryMaxRetries,
+		InitialInterval: cfg.RetryInitialInterval,
+		MaxInterval:     cfg.RetryMaxInterval,
+	}
+
+	return []protoflow.MiddlewareRegistration{
+		protoflow.CorrelationIDMiddleware(),
+		protoflow.LogMessagesMiddleware(nil),
+		protoflow.ProtoValidateMiddleware(),
+		{{- if .WithDatabase }}
+		protoflow.OutboxMiddleware(),
+		{{- end }}
+		protoflow.TracerMiddleware(),
+		protoflow.RetryMiddleware(retryConfig),
+		protoflow.PoisonQueueMiddleware(poisonQueueFilter()),
+		protoflow.RecovererMiddleware(),
+	}
+}
+
+// poisonQueueFilter decides when an event should be redirected to the poison queue.
+func poisonQueueFilter() func(error) bool {
+	return func(err error) bool {
+		// Check for UnprocessableEventError struct type
+		var unprocessable *protoflow.UnprocessableEventError
+		if errors.As(err, &unprocessable) {
+			return true
+		}
+		// Check for ErrUnprocessable sentinel error
+		if errors.Is(err, protoflow.ErrUnprocessable) {
+			return true
+		}
+		return false
+	}
+}
+
+// StartEventService runs the event consumer loop until the context is cancelled.
+func StartEventService(ctx context.Context, svc *protoflow.Service, logger *slog.Logger) {
+	if svc == nil {
+		return
+	}
+	logEventServiceStartup(logger, svc)
+
+	if err := svc.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		logger.Error("event service stopped", "error", err)
+	}
+}
+
+// logEventServiceStartup records the event service configuration used at runtime.
+func logEventServiceStartup(logger *slog.Logger, svc *protoflow.Service) {
+	if svc == nil || svc.Conf == nil {
+		return
+	}
+
+	logger.With(
+		"config", svc.Conf,
+	).Info("starting event service")
+}
+
+{{- if .WithSimulator }}
+// RunExampleSimulation runs a background simulation that publishes example events.
+func RunExampleSimulation(ctx context.Context, svc *protoflow.Service, cfg *Config) {
+	// Example simulation - can be customized per project
+	// This is a placeholder that can be extended with actual simulation logic
+}
+{{- end }}

@@ -1,0 +1,18 @@
+title: Example Request
+type: object
+description: Request payload for creating an example resource.
+properties:
+  name:
+    type: string
+    description: Name of the example resource
+    example: "Example Name"
+  description:
+    type: string
+    description: Description of the example resource
+    example: "This is an example"
+required:
+  - name
+additionalProperties: false
+example:
+  name: "Example Name"
+  description: "This is an example"

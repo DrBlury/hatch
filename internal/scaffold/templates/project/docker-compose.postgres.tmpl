@@ -1,0 +1,28 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: protoflow
+      POSTGRES_PASSWORD: protoflow
+      POSTGRES_DB: protoflow
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  {{ .ProjectName }}:
+    build: .
+    depends_on:
+      - postgres
+    env_file:
+      - .env
+    environment:
+      POSTGRES_URL: postgres://protoflow:protoflow@postgres:5432/protoflow?sslmode=disable
+    ports:
+      - "8081:8081"  # WebUI
+      - "9090:9090"  # Metrics
+
+volumes:
+  postgres_data:

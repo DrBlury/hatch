@@ -1,0 +1,31 @@
+---
+get:
+  tags:
+    - Probes
+  summary: Kubernetes liveness probe
+  description: Reports whether the service process is running.
+  operationId: getHealthz
+  responses:
+    "200":
+      description: The service is alive.
+      content:
+        application/json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProbeStatus"
+          example:
+            status: ok
+    "400":
+      description: Bad request.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
+    "503":
+      description: The service failed its liveness checks.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
+
+  # This API has no security
+  security: []

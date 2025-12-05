@@ -1,0 +1,45 @@
+package handlers
+
+import (
+	"context"
+
+	"github.com/drblury/protoflow"
+)
+
+// Register{{ .HandlerName }} registers the {{ .HandlerName }} raw handler
+// Raw handlers work with raw bytes without any type constraints
+func Register{{ .HandlerName }}(svc *protoflow.Service) error {
+	return protoflow.RegisterRawHandler(svc, protoflow.RawHandlerRegistration{
+		Name:         "{{ .HandlerNameLower }}",
+		ConsumeQueue: "{{ .Consume }}",
+{{- if .Publish }}
+		PublishQueue: "{{ .Publish }}",
+{{- end }}
+		Handler: func(ctx context.Context, evt protoflow.RawMessageContext) ([]protoflow.RawMessageOutput, error) {
+			evt.Logger.Info("Processing {{ .HandlerName }}", protoflow.LogFields{
+				"handler": "{{ .HandlerNameLower }}",
+				"queue":   evt.Queue,
+				"size":    len(evt.Payload),
+			})
+
+			// TODO: Implement your business logic
+			// Access raw message bytes via evt.Payload ([]byte)
+			// Access metadata via evt.Metadata
+
+			// Example: Process raw bytes
+			// processed := processRawMessage(evt.Payload)
+
+			// Return output messages (if publish queue is configured)
+			{{- if .Publish }}
+			return []protoflow.RawMessageOutput{
+				// TODO: Return your output messages
+				// {Payload: processed, Metadata: evt.Metadata},
+			}, nil
+			{{- else }}
+			return nil, nil
+			{{- end }}
+		},
+	})
+}
+
+

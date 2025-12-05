@@ -1,0 +1,18 @@
+package handlers
+
+import (
+	"context"
+	"github.com/drblury/protoflow"
+)
+
+// Register{{ .HandlerName }} registers the {{ .HandlerName }} CloudEvents handler
+func Register{{ .HandlerName }}(svc *protoflow.Service) error {
+	return protoflow.RegisterCloudEventsHandler(svc, protoflow.CloudEventsHandlerRegistration{
+		Name:      "{{ .HandlerNameLower }}",
+		EventType: "{{ .Consume }}",
+		Handler: func(ctx context.Context, evt protoflow.Event) error {
+			// TODO: Implement your business logic
+			return nil
+		},
+	})
+}

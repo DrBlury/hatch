@@ -1,0 +1,33 @@
+---
+openapi: "3.1.0"
+info:
+  title: {{ .ProjectName }} API
+  description: API for {{ .ProjectName }} service
+  version: 1.0.0
+  license:
+    name: unlicense
+    url: "http://unlicense.org/"
+
+servers:
+  - url: "/"
+    description: This server
+
+tags:
+  - name: Examples
+    description: Example endpoints
+{{- if .WithInfraEndpoints }}
+  - name: APIInfo
+    description: Endpoints for retrieving API metadata and documentation
+  - name: Probes
+    description: Kubernetes health and readiness probes
+{{- end }}
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+paths:
+  $ref: "./resources/_index.yml"

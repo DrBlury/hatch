@@ -1,0 +1,101 @@
+# GoReleaser configuration for hatch
+# https://goreleaser.com
+
+project_name: hatch
+
+before:
+  hooks:
+    - go mod download
+    - go mod verify
+
+builds:
+  - id: hatch
+    main: ./cmd/hatch
+    binary: hatch
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Version }}
+      - -X main.commit={{ .Commit }}
+      - -X main.date={{ .Date }}
+    env:
+      - CGO_ENABLED=0
+
+archives:
+  - id: default
+    builds:
+      - hatch
+    format_overrides:
+      - goos: windows
+        format: zip
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: "checksums.txt"
+
+snapshot:
+  name_template: "{{ .Tag }}-next"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+release:
+  github:
+    owner: drblury
+    name: hatch
+  mode: replace
+  header: |
+    ## What's Changed
+
+    Full Changelog: https://github.com/drblury/hatch/compare/{{ .PreviousTag }}...{{ .Tag }}
+  footer: |
+    ---
+
+    **Full Changelog**: https://github.com/drblury/hatch/compare/{{ .PreviousTag }}...{{ .Tag }}
+
+nfpms:
+  - id: default
+    package_name: hatch
+    formats:
+      - deb
+      - rpm
+    vendor: DrBlury
+    homepage: https://github.com/drblury/hatch
+    description: A beautiful, interactive CLI tool for Protoflow - Event-driven architecture toolkit
+    license: MIT
+    maintainer: DrBlury
+    file_name_template: "{{ .ConventionalFileName }}"
+
+brews:
+  - name: hatch
+    homepage: https://github.com/drblury/hatch
+    description: A beautiful, interactive CLI tool for Protoflow - Event-driven architecture toolkit
+    license: MIT
+    test: |
+      system "#{bin}/hatch --version"
+    install: |
+      bin.install "hatch"
+    # Uncomment and configure if you have a tap repository
+    # tap:
+    #   owner: drblury
+    #   name: homebrew-tap
+
+scoops:
+  - name: hatch
+    homepage: https://github.com/drblury/hatch
+    description: A beautiful, interactive CLI tool for Protoflow - Event-driven architecture toolkit
+    license: MIT

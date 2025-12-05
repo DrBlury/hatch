@@ -1,0 +1,37 @@
+package handlers
+
+import (
+	"context"
+	"github.com/drblury/protoflow"
+)
+
+// TODO: Define your input and output types
+type {{ .HandlerName }}Input struct {
+	// TODO: Add your fields
+}
+
+type {{ .HandlerName }}Output struct {
+	// TODO: Add your fields
+}
+
+// Register{{ .HandlerName }} registers the {{ .HandlerName }} handler
+func Register{{ .HandlerName }}(svc *protoflow.Service) error {
+	return protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*{{ .HandlerName }}Input, *{{ .HandlerName }}Output]{
+		Name:         "{{ .HandlerNameLower }}",
+		ConsumeQueue: "{{ .Consume }}",
+{{- if .Publish }}
+		PublishQueue: "{{ .Publish }}",
+{{- end }}
+		Handler: func(ctx context.Context, evt protoflow.JSONMessageContext[*{{ .HandlerName }}Input]) ([]protoflow.JSONMessageOutput[*{{ .HandlerName }}Output], error) {
+			evt.Logger.Info("Processing {{ .HandlerName }}", protoflow.LogFields{
+				// TODO: Add your logging fields
+			})
+
+			// TODO: Implement your business logic
+
+			return []protoflow.JSONMessageOutput[*{{ .HandlerName }}Output]{
+				// TODO: Return your output messages
+			}, nil
+		},
+	})
+}

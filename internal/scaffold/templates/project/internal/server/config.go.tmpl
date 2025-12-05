@@ -1,0 +1,32 @@
+package server
+
+import (
+	"os"
+	"strconv"
+)
+
+type Config struct {
+	Address          string
+	BaseURL          string
+	DocsTemplatePath string
+}
+
+func LoadServerConfig() *Config {
+	address := os.Getenv("HTTP_SERVER_ADDRESS")
+	if address == "" {
+		address = ":8080"
+	}
+
+	return &Config{
+		Address: address,
+	}
+}
+
+func getEnvIntOrDefault(key string, defaultValue int) int {
+	if value := os.Getenv(key); value != "" {
+		if parsed, err := strconv.Atoi(value); err == nil {
+			return parsed
+		}
+	}
+	return defaultValue
+}

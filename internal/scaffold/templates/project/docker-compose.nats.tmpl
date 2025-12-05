@@ -1,0 +1,21 @@
+version: '3.8'
+
+services:
+  nats:
+    image: nats:latest
+    ports:
+      - "4222:4222"
+      - "8222:8222"  # HTTP monitoring
+    command: ["-js", "-m", "8222"]
+
+  {{ .ProjectName }}:
+    build: .
+    depends_on:
+      - nats
+    env_file:
+      - .env
+    environment:
+      NATS_URL: nats://nats:4222
+    ports:
+      - "8081:8081"  # WebUI
+      - "9090:9090"  # Metrics

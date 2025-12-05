@@ -1,0 +1,107 @@
+package logging
+
+import (
+	"context"
+	"log/slog"
+)
+
+type Config struct {
+	Level          string
+	Format         Format
+	AddSource      bool
+	ConsoleEnabled bool
+	SetAsDefault   bool
+	OTel           OTelConfig
+}
+
+type OTelConfig struct {
+	Enabled         bool
+	MirrorToConsole bool
+	Endpoint        string
+	Headers         string
+	ServiceName     string
+	ServiceVersion  string
+}
+
+type Format string
+
+const (
+	FormatText  Format = "text"
+	FormatJSON  Format = "json"
+	FormatPretty Format = "pretty"
+)
+
+func ParseFormat(s string) Format {
+	switch s {
+	case "text":
+		return FormatText
+	case "json":
+		return FormatJSON
+	case "pretty":
+		return FormatPretty
+	default:
+		return FormatJSON
+	}
+}
+
+type Option func(*Config)
+
+func WithConfig(cfg *Config) Option {
+	return func(c *Config) {
+		if cfg != nil {
+			*c = *cfg
+		}
+	}
+}
+
+// SetLogger configures the default logger. This is a simplified implementation.
+// For full OTEL support, extend this with proper OTEL exporters.
+func SetLogger(ctx context.Context, opts ...Option) *slog.Logger {
+	cfg := &Config{
+		Level:          "info",
+		Format:         FormatJSON,
+		AddSource:      false,
+		ConsoleEnabled: true,
+		SetAsDefault:   true,
+	}
+
+	for _, opt := range opts {
+		opt(cfg)
+	}
+
+	var handler slog.Handler
+	switch cfg.Format {
+	case FormatText:
+		handler = slog.NewTextHandler(nil, &slog.HandlerOptions{
+			Level:     parseLevel(cfg.Level),
+			AddSource: cfg.AddSource,
+		})
+	default:
+		handler = slog.NewJSONHandler(nil, &slog.HandlerOptions{
+			Level:     parseLevel(cfg.Level),
+			AddSource: cfg.AddSource,
+		})
+	}
+
+	logger := slog.New(handler)
+	if cfg.SetAsDefault {
+		slog.SetDefault(logger)
+	}
+
+	return logger
+}
+
+func parseLevel(level string) slog.Level {
+	switch level {
+	case "debug":
+		return slog.LevelDebug
+	case "info":
+		return slog.LevelInfo
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
+}

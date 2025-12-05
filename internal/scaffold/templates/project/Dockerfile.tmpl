@@ -1,0 +1,27 @@
+FROM golang:1.25-alpine AS builder
+
+WORKDIR /app
+
+# Copy go mod files
+COPY go.mod go.sum* ./
+RUN go mod download
+
+# Copy source code
+COPY . .
+
+# Build the application
+RUN CGO_ENABLED=0 GOOS=linux go build -o {{ .ProjectName }} .
+
+# Final stage - use distroless for minimal attack surface
+FROM gcr.io/distroless/static-debian12:nonroot
+
+WORKDIR /app
+
+COPY --from=builder /app/{{ .ProjectName }} .
+COPY --from=builder /app/.env ./.env
+
+EXPOSE 8081 9090
+
+USER nonroot:nonroot
+
+ENTRYPOINT ["/app/{{ .ProjectName }}"]

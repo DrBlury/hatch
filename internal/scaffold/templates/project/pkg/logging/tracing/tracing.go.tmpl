@@ -1,0 +1,31 @@
+package tracing
+
+import (
+	"context"
+	"log/slog"
+)
+
+type Config struct {
+	Enabled            bool
+	OtelEndpoint       string
+	Headers            string
+	OTELTracesExporter string
+	ServiceName        string
+	ServiceVersion     string
+}
+
+// NewOtelTracer initializes OpenTelemetry tracing.
+// This is a stub implementation. For production use, implement full OTEL tracing setup.
+func NewOtelTracer(ctx context.Context, logger *slog.Logger, cfg *Config) error {
+	if cfg == nil || !cfg.Enabled {
+		return nil
+	}
+
+	// TODO: Implement full OTEL tracing initialization
+	// Example:
+	// - Create OTLP exporter
+	// - Create trace provider
+	// - Register global tracer
+	logger.Info("Tracing enabled but not fully implemented", "endpoint", cfg.OtelEndpoint)
+	return nil
+}

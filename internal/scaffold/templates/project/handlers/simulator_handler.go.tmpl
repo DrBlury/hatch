@@ -1,0 +1,78 @@
+package handlers
+
+import (
+	"context"
+
+	"github.com/drblury/protoflow"
+)
+
+// SimulatorInput represents the input message structure from the simulator
+type SimulatorInput struct {
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+	Timestamp string `json:"timestamp"`
+	Data      string `json:"data"`
+}
+
+// SimulatorOutput represents the output message structure
+type SimulatorOutput struct {
+	Processed bool   `json:"processed"`
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+}
+
+// RegisterSimulatorHandler registers a handler for simulator events
+func RegisterSimulatorHandler(svc *protoflow.Service) error {
+	return protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*SimulatorInput, *SimulatorOutput]{
+		Name:         "simulator",
+		ConsumeQueue: "simulator.input",
+		PublishQueue: "simulator.output",
+		Handler:      handleSimulator,
+	})
+}
+
+// handleSimulator processes simulator events
+func handleSimulator(ctx context.Context, evt protoflow.JSONMessageContext[*SimulatorInput]) ([]protoflow.JSONMessageOutput[*SimulatorOutput], error) {
+	// Log the incoming message
+	evt.Logger.Info("Processing simulator event", protoflow.LogFields{
+		"handler":  "simulator",
+		"id":       evt.Payload.ID,
+		"type":     evt.Payload.Type,
+		"data":     evt.Payload.Data,
+		"queue":    evt.Queue,
+		"metadata": evt.Metadata,
+	})
+
+	// Validate input
+	if evt.Payload.ID == "" {
+		return nil, protoflow.NewHandlerError("simulator event ID is required", nil)
+	}
+
+	// Business logic: process the simulator event
+	// In a real scenario, this would contain your actual processing logic
+	result := processSimulatorEvent(evt.Payload)
+
+	// Create output message
+	output := &SimulatorOutput{
+		Processed: result,
+		ID:        evt.Payload.ID,
+		Type:      evt.Payload.Type,
+	}
+
+	evt.Logger.Info("Simulator event processed successfully", protoflow.LogFields{
+		"id":        evt.Payload.ID,
+		"type":      evt.Payload.Type,
+		"processed": result,
+	})
+
+	return []protoflow.JSONMessageOutput[*SimulatorOutput]{
+		{Payload: output},
+	}, nil
+}
+
+// processSimulatorEvent contains the business logic for processing simulator events
+func processSimulatorEvent(input *SimulatorInput) bool {
+	// Example business logic
+	// In a real handler, this would contain your actual processing logic
+	return input.ID != "" && input.Type != "" && input.Data != ""
+}

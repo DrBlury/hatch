@@ -1,0 +1,140 @@
+version: "3"
+
+vars:
+  BINARY_NAME:
+    sh: echo {{ .ProjectName }}
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo "dev"
+  COMMIT:
+    sh: git rev-parse --short HEAD 2>/dev/null || echo "unknown"
+  DATE:
+    sh: date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "unknown"
+
+tasks:
+  default:
+    desc: "List available tasks"
+    cmds:
+      - task --list
+    silent: true
+
+  build:
+    desc: "Build the binary"
+    cmds:
+      - mkdir -p bin
+      - echo "Building {{.BINARY_NAME}}..."
+      - go build -ldflags "-X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}} -X main.buildDate={{.DATE}}" -o bin/{{.BINARY_NAME}} .
+
+  install:
+    desc: "Install the binary"
+    cmds:
+      - echo "Installing {{.BINARY_NAME}}..."
+      - go install -ldflags "-X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}} -X main.buildDate={{.DATE}}" .
+
+  test:
+    desc: "Run tests"
+    cmds:
+      - echo "Running tests..."
+      - go test -v ./...
+
+  test-coverage:
+    desc: "Run tests with coverage"
+    cmds:
+      - echo "Running tests with coverage..."
+      - go test -v -race -coverprofile=coverage.out -covermode=atomic ./...
+      - go tool cover -func=coverage.out
+      - go tool cover -html=coverage.out -o coverage.html
+      - echo "Coverage report generated: coverage.html"
+
+  lint:
+    desc: "Run linter"
+    cmds:
+      - golangci-lint run
+
+  fmt:
+    desc: "Format code"
+    cmds:
+      - go fmt ./...
+
+  tidy:
+    desc: "Tidy go modules"
+    cmds:
+      - go mod tidy
+
+  clean:
+    desc: "Clean build artifacts"
+    cmds:
+      - echo "Cleaning..."
+      - rm -rf bin/
+      - rm -f coverage.out coverage.html
+
+  run:
+    desc: "Build and run the binary"
+    deps:
+      - build
+    cmds:
+      - ./bin/{{.BINARY_NAME}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+
+  {{- if eq .Transport "kafka" }}
+  up-kafka:
+    desc: "Start Kafka docker-compose stack"
+    cmds:
+      - docker compose -f docker-compose.yml up -d
+
+  down-kafka:
+    desc: "Stop Kafka docker-compose stack"
+    cmds:
+      - docker compose -f docker-compose.yml down
+  {{- else if eq .Transport "rabbitmq" }}
+  up-rabbitmq:
+    desc: "Start RabbitMQ docker-compose stack"
+    cmds:
+      - docker compose -f docker-compose.yml up -d
+
+  down-rabbitmq:
+    desc: "Stop RabbitMQ docker-compose stack"
+    cmds:
+      - docker compose -f docker-compose.yml down
+  {{- else if eq .Transport "nats" }}
+  up-nats:
+    desc: "Start NATS docker-compose stack"
+    cmds:
+      - docker compose -f docker-compose.yml up -d
+
+  down-nats:
+    desc: "Stop NATS docker-compose stack"
+    cmds:
+      - docker compose -f docker-compose.yml down
+  {{- else if eq .Transport "postgres" }}
+  up-postgres:
+    desc: "Start PostgreSQL docker-compose stack"
+    cmds:
+      - docker compose -f docker-compose.yml up -d
+
+  down-postgres:
+    desc: "Stop PostgreSQL docker-compose stack"
+    cmds:
+      - docker compose -f docker-compose.yml down
+  {{- end }}
+
+  {{- if .WithDatabase }}
+  up-mongo:
+    desc: "Start MongoDB docker-compose stack"
+    cmds:
+      - docker compose -f docker-compose.mongo.yml up -d
+
+  down-mongo:
+    desc: "Stop MongoDB docker-compose stack"
+    cmds:
+      - docker compose -f docker-compose.mongo.yml down
+  {{- end }}
+
+  pre-commit-install:
+    desc: "Install pre-commit hooks"
+    cmds:
+      - pre-commit install
+      - pre-commit install --hook-type commit-msg
+
+  pre-commit-run:
+    desc: "Run pre-commit hooks on all files"
+    cmds:
+      - pre-commit run --all-files

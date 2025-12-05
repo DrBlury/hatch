@@ -1,0 +1,18 @@
+module {{ .ProjectName }}
+
+go 1.25
+
+require (
+	github.com/drblury/protoflow v0.5.1
+	github.com/spf13/viper v1.18.2{{- if .WithSimulator }}
+	github.com/google/uuid v1.6.0{{- end }}{{- if .WithAPIWeaver }}
+	github.com/drblury/apiweaver v0.1.0
+	github.com/oapi-codegen/oapi-codegen/v2 v2.5.0
+	github.com/oapi-codegen/runtime v1.1.1{{- end }}{{- if .WithDatabase }}
+	go.mongodb.org/mongo-driver v1.13.1{{- end }}{{- if .WithOTEL }}
+	go.opentelemetry.io/otel v1.22.0
+	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.22.0
+	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc v1.22.0
+	go.opentelemetry.io/otel/sdk v1.22.0
+	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.47.0{{- end }}
+)

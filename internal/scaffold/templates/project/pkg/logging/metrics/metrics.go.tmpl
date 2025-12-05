@@ -1,0 +1,31 @@
+package metrics
+
+import (
+	"context"
+	"log/slog"
+)
+
+type Config struct {
+	Enabled             bool
+	OtelEndpoint        string
+	Headers             string
+	OTELMetricsExporter string
+	ServiceName         string
+	ServiceVersion      string
+}
+
+// NewOtelMetrics initializes OpenTelemetry metrics.
+// This is a stub implementation. For production use, implement full OTEL metrics setup.
+func NewOtelMetrics(ctx context.Context, cfg *Config, logger *slog.Logger) error {
+	if cfg == nil || !cfg.Enabled {
+		return nil
+	}
+
+	// TODO: Implement full OTEL metrics initialization
+	// Example:
+	// - Create OTLP exporter
+	// - Create meter provider
+	// - Register global meter
+	logger.Info("Metrics enabled but not fully implemented", "endpoint", cfg.OtelEndpoint)
+	return nil
+}
