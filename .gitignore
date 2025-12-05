@@ -1,6 +1,6 @@
 # Binaries
-protoflow
-protoflow.exe
+hatch
+hatch.exe
 *.exe
 *.exe~
 *.dll
