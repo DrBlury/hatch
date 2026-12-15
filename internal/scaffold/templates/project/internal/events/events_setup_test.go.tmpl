@@ -1,0 +1,125 @@
+package events
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	{{if or .Orders .Examples}}
+	"encoding/json"
+	"log/slog"
+	"time"
+
+	"{{.Module}}/internal/usecase"
+	{{end}}
+
+	"github.com/drblury/protoflow"
+)
+
+func TestCancellationAndShutdownErrors(t *testing.T) {
+	cancelled := fmt.Errorf("consumer stopped: %w", context.Canceled)
+	if shouldForward(cancelled) || shouldForward(context.DeadlineExceeded) || !shouldForward(protoflow.ErrUnprocessable) {
+		t.Error("only failed deliveries should go to the poison queue")
+	}
+	if err := ShutdownError(errors.Join(cancelled, context.Canceled)); err != nil {
+		t.Fatalf("ordinary shutdown: %v", err)
+	}
+	failure := errors.New("could not close publisher")
+	if err := ShutdownError(errors.Join(cancelled, failure)); !errors.Is(err, failure) || errors.Is(err, context.Canceled) {
+		t.Fatalf("lost shutdown error: %v", err)
+	}
+	if !errors.Is(ShutdownError(context.DeadlineExceeded), context.DeadlineExceeded) {
+		t.Error("lost timeout")
+	}
+}
+
+{{if or .Orders .Examples}}
+type testStore struct {
+	usecase.Store
+	outbox chan string
+	saved  chan usecase.Receipt
+}
+
+func (s *testStore) StoreOutgoingMessage(ctx context.Context, eventType, id, payload string) error {
+	if eventType == "" || id == "" {
+		return errors.New("missing outbox envelope")
+	}
+	select {
+	case s.outbox <- payload:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *testStore) Save(ctx context.Context, r usecase.Receipt) error {
+	if err := s.Store.Save(ctx, r); err != nil {
+		return err
+	}
+	select {
+	case s.saved <- r:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestRequestIDSurvivesOutboxAndReceipt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	store := &testStore{Store: usecase.NewAppLogic(nil).Store, outbox: make(chan string, 1), saved: make(chan usecase.Receipt, 1)}
+	logic := usecase.NewAppLogic(store)
+	svc, err := Build(ctx, &protoflow.Config{PubSubSystem: "channel"}, slog.New(slog.DiscardHandler), logic, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- svc.StartContext(ctx) }()
+	defer func() {
+		cancel()
+		if err := ShutdownError(<-done); err != nil {
+			t.Error(err)
+		}
+	}()
+	{{if .Orders}}
+	const topic = "orders.created"
+	input := usecase.Order{ID: "one", SKU: "clay", Quantity: 3, UnitPriceCents: 1299}
+	{{else}}
+	const topic = "example.input"
+	input := map[string]string{"id": "one", "name": "clay"}
+	{{end}}
+	if err := logic.Await(ctx); err != nil {
+		t.Fatal(err)
+	}
+	interrupted, stop := context.WithCancel(ctx)
+	stop()
+	if err := logic.Publish(interrupted, topic, input); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled publish: %v", err)
+	}
+	const requestID = "req-001"
+	if err := logic.Publish(protoflow.ContextWithCorrelationID(ctx, requestID), topic, input); err != nil {
+		t.Fatal(err)
+	}
+	var outgoing usecase.Receipt
+	select {
+	case payload := <-store.outbox:
+		if err := json.Unmarshal([]byte(payload), &outgoing); err != nil {
+			t.Fatal(err)
+		}
+		if outgoing.CorrelationID != requestID || outgoing.ID != "one" {
+			t.Fatalf("outbox: %+v", outgoing)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	select {
+	case receipt := <-store.saved:
+		if receipt != outgoing {
+			t.Fatalf("outbox: %+v, saved: %+v", outgoing, receipt)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}
+
+{{end}}

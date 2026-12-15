@@ -37,37 +37,47 @@ type Options struct {
 // to log files, database journals or generated executables never cause a loop.
 func snapshot(dir string) (string, error) {
 	hash := sha256.New()
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		name := d.Name()
-		if d.IsDir() {
-			if path != dir && (strings.HasPrefix(name, ".") || name == "vendor" || name == "bin" || name == "node_modules" || name == "dist" || name == "build") {
-				return fs.SkipDir
+	paths := append([]string{dir}, linkedModules(dir)...)
+	for _, root := range paths {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
 			}
-			return nil
-		}
-		if !d.Type().IsRegular() || strings.HasSuffix(name, "_test.go") {
-			return nil
-		}
-		switch name {
-		case "go.mod", "go.sum", ".env", "hatch.yaml":
-		default:
-			switch filepath.Ext(name) {
-			case ".go", ".html", ".css", ".js", ".yml", ".yaml", ".json", ".proto":
-			default:
+			name := d.Name()
+			if d.IsDir() {
+				if path != root && (strings.HasPrefix(name, ".") || name == "vendor" || name == "bin" || name == "node_modules" || name == "dist" || name == "build") {
+					return fs.SkipDir
+				}
 				return nil
 			}
-		}
-		info, err := d.Info()
+			if !d.Type().IsRegular() || strings.HasSuffix(name, "_test.go") {
+				return nil
+			}
+			switch name {
+			case "go.mod", "go.sum":
+			case ".env", "go.work", "hatch.yaml":
+				if root != dir {
+					return nil
+				}
+			default:
+				switch filepath.Ext(name) {
+				case ".go", ".html", ".css", ".js", ".yml", ".yaml", ".json", ".proto":
+				default:
+					return nil
+				}
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(hash, "%s\x00%d\x00%d\n", path, info.Size(), info.ModTime().UnixNano())
+			return nil
+		})
 		if err != nil {
-			return err
+			return "", err
 		}
-		_, _ = fmt.Fprintf(hash, "%s\x00%d\x00%d\n", path, info.Size(), info.ModTime().UnixNano())
-		return nil
-	})
-	return string(hash.Sum(nil)), err
+	}
+	return string(hash.Sum(nil)), nil
 }
 
 type stream struct {
@@ -161,7 +171,12 @@ func Run(ctx context.Context, o Options, send func(Event)) (result error) {
 	var generation int
 	build := func() error {
 		start := time.Now()
-		state("building", "Compiling the service")
+		workspace := Workspace(o.Dir)
+		if workspace == "off" {
+			state("building", "Compiling the service")
+		} else {
+			state("building", "Compiling with the project's go.work")
+		}
 		var links []Link
 		if o.Check != nil {
 			var checkErr error
@@ -176,7 +191,7 @@ func Run(ctx context.Context, o Options, send func(Event)) (result error) {
 		cmd := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-o", binary, ".")
 		cmd.WaitDelay = 3 * time.Second
 		cmd.Dir = o.Dir
-		cmd.Env = append(os.Environ(), "GOWORK=off")
+		SetGoEnv(cmd)
 		log := &stream{send: func(line string) { emit(Event{Line: line, IsError: true}) }}
 		cmd.Stdout, cmd.Stderr = log, log
 		err := cmd.Run()

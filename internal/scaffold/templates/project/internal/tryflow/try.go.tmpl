@@ -98,6 +98,7 @@ func Run(parent context.Context, topic string, payload []byte, cloudEvent bool, 
 		TransportFactory: bus, DisableDefaultMiddlewares: true, Validator: events.Validator{},
 		Middlewares: []protoflow.MiddlewareRegistration{
 			{Name: "capture", Middleware: bus.capture},
+			protoflow.CorrelationIDMiddleware(),
 			protoflow.RecovererMiddleware(),
 		},
 	})
@@ -106,7 +107,6 @@ func Run(parent context.Context, topic string, payload []byte, cloudEvent bool, 
 	}
 	defer svc.Stop()
 	bus.logic.Producer = svc
-	bus.logic.Running=svc.Running()
 	if err = handlers.RegisterAll(svc, bus.logic); err != nil {
 		return err
 	}
@@ -115,7 +115,7 @@ func Run(parent context.Context, topic string, payload []byte, cloudEvent bool, 
 		return fmt.Errorf("no consumer for %s", topic)
 	}
 	done := make(chan error, 1)
-	go func() { done <- svc.Start(ctx); cancel() }()
+	go func() { done <- svc.StartContext(ctx) }()
 	if err = bus.logic.Await(ctx); err == nil {
 		bus.mu.Lock()
 		exists := bus.consumers[topic]
@@ -126,6 +126,7 @@ func Run(parent context.Context, topic string, payload []byte, cloudEvent bool, 
 		case cloudEvent:
 			err = svc.PublishData(ctx, topic, "urn:hatch:try", json.RawMessage(payload))
 		default:
+			// Preserve raw and whitespace-sensitive payloads for arbitrary handlers.
 			err = svc.Publish(ctx, topic, message.NewMessage(protoflow.NewEventID(), payload))
 		}
 	}
@@ -133,9 +134,7 @@ func Run(parent context.Context, topic string, payload []byte, cloudEvent bool, 
 		err = errors.Join(err, ctx.Err())
 	}
 	cancel()
-	if stopped := <-done; stopped != nil && !errors.Is(stopped, context.Canceled) {
-		err = errors.Join(err, stopped)
-	}
+	err = errors.Join(err, events.ShutdownError(<-done))
 	bus.mu.Lock()
 	defer bus.mu.Unlock()
 	return errors.Join(err, bus.failure)

@@ -25,12 +25,16 @@ func TestPublishedRecipes(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Chdir(t.TempDir())
+			planned := runCLI(t, "contracts", "--from", path, "--json")
 			args := []string{"init", "--from", path}
 			if testing.Short() {
 				args = append(args, "--skip-tidy")
 			}
 			runCLI(t, args...)
 			t.Chdir(p.ProjectName)
+			if actual := runCLI(t, "contracts", "--json"); actual != planned {
+				t.Fatalf("installed contracts differ from the recipe: %s vs %s", actual, planned)
+			}
 			runCLI(t, "doctor", "--skip-tests")
 			if testing.Short() {
 				return

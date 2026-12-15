@@ -1,6 +1,6 @@
 # How Hatch builds a service
 
-Hatch writes a standalone Go module. The generator and the service share a configuration parser at generation time. The running service has no dependency on the Hatch executable.
+Hatch writes a standalone Go module. The generator embeds the same configuration parser and OpenAPI loader it uses for local checks. The running service has no dependency on the Hatch executable.
 
 ## From input to a project
 
@@ -31,9 +31,9 @@ The [terminal models](../internal/ui) produce typed requests. A preview calls th
 
 [The application](../internal/scaffold/templates/project/internal/app) loads configuration, sets up structured logging and optional telemetry, opens the selected receipt and key-value stores, and prepares the application listener. [The events package](../internal/scaffold/templates/project/internal/events) constructs a Protoflow service, binds the generated registry and starts the Watermill router.
 
-Protoflow opens the configured listeners and starts subscriptions. The service exposes `Running()` to the simulator and application publisher. The NATS adapter flushes the subscription before marking it ready. The optional readiness endpoint checks both application stores when configured. These checks cover initialization and database reachability. Continuous broker availability still depends on the transport.
+The main process owns SIGINT and SIGTERM. It uses [Protoflow’s context-controlled lifecycle](https://github.com/DrBlury/protoflow/blob/main/docs/configuration/README.md#service-lifecycle). Publishers can wait for subscriptions with `WaitReady`. The NATS adapter flushes the subscription before marking it ready. The HTTP probe checks `Ready` and the configured application stores. Losing a worker subscription invalidates local readiness. Continuous remote broker availability still depends on the transport.
 
-The main process handles SIGINT and SIGTERM. Shutdown cancels the simulator and event service, stops HTTP listeners, disconnects the database and flushes telemetry.
+During normal shutdown the [HTTP host](../internal/scaffold/templates/project/internal/app/http_server.go.tmpl) marks the service as draining and refuses new work. It allows active requests to finish publishing before stopping workers. Startup cancellation and worker failures close the remaining listeners. The app joins the simulator, closes stores and flushes telemetry. Cancellation alone does not send an event to the poison queue.
 
 ## Follow an order
 
@@ -55,7 +55,9 @@ sequenceDiagram
     API-->>Client: 200 or 404
 ```
 
-The HTTP adapter validates the request. The pricing function validates again because other producers can publish directly. Amounts use integer cents with bounded inputs. Memory stores the latest 1,000 receipt IDs per process. SQL and MongoDB upsert receipts by ID so subsequent reads work across process restarts.
+[APIWeaver](https://github.com/DrBlury/apiweaver) validates the request. The [server adapter](../internal/scaffold/templates/project/internal/server/config.go.tmpl) carries the server-issued request ID in a Protoflow context. The publisher preserves that correlation ID through pricing and persistence. The receipt includes it alongside the order ID. Each GET receives a new HTTP request ID. See [the full walkthrough](WORKFLOW.md).
+
+The pricing function validates again because other producers can publish directly. Amounts use integer cents with bounded inputs. Memory stores the latest 1,000 receipt IDs per process. SQL and MongoDB upsert receipts by ID so subsequent reads work across process restarts.
 
 ### Delivery and recovery
 
@@ -67,9 +69,11 @@ The HTTP adapter validates the request. The pricing function validates again bec
 
 ## API and storage
 
-For `--auth bearer`, the [HTTP middleware](../internal/scaffold/templates/project/internal/server/auth.go.tmpl) verifies a single Authorization header, compares fixed-length digests and removes credentials before forwarding requests. Probes and documentation remain available. Dashboard, metrics and event transport listeners are separate from the application API. The browser explorer keeps the entered token in a password field and the CLI sends it directly to the local listener. Both clients reject redirects.
+For `--auth bearer`, the [router configuration](../internal/scaffold/templates/project/internal/server/config.go.tmpl) verifies a single Authorization header, compares fixed-length digests and removes credentials before forwarding requests. Probes and documentation remain available. Dashboard, metrics and event transport listeners are separate from the application API. The browser explorer keeps the entered token in a password field and the CLI sends it directly to the local listener. Both clients reject redirects.
 
-[API generation](../internal/scaffold/api.go) writes OpenAPI operations, indexes and matching Go routes. The generated module embeds YAML, resolves references from its own filesystem image and validates the contract in tests. APIWeaver checks requests against that contract. The embedded explorer renders the document locally and sends requests to the same origin.
+[API generation](../internal/scaffold/api.go) writes OpenAPI operations, indexes and matching Go routes. The generated module embeds YAML, resolves references from its own filesystem image and validates the contract in tests. APIWeaver checks requests against that contract. The [offline loader](../internal/apicontract/load.go) validates the same local resource and schema trees in the CLI and service. Both embedded explorers render locally and send requests to the same origin.
+
+[Event generation](../internal/scaffold/events.go) derives AsyncAPI from the recipe and literal registrations. [The contract check](../internal/commands/contracts.go) matches each outgoing HTTP topic to its AsyncAPI operation, compares linked payload definitions and checks generated Go wiring. `--live` also compares both complete served documents. The offline checks do not execute hand-written logic or guarantee that arbitrary dynamic registrations work. Test custom behavior at its boundary.
 
 [Resource generation](../internal/scaffold/resource.go) adds a collection route, an item route, schemas, a registration and shared code under `internal/resource`. A collection stores the original JSON object alongside its ID and revision. Cursor pagination uses ordered IDs. Conditional PUT and DELETE check the revision under a lock in memory or as part of the MongoDB write filter. SQLite, PostgreSQL and CockroachDB return the changed row from a single statement. MySQL and MariaDB lock the record inside a transaction before comparing the revision and applying the change.
 

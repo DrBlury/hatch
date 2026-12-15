@@ -2,13 +2,12 @@ package commands
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -16,14 +15,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// requestCmd intentionally only calls the current service. Never forward a
-// credential to a user-provided origin, HTTP proxy or redirect destination.
 func requestCmd() *cobra.Command {
 	var data, match string
-	var headers bool
+	var headers, wait bool
+	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "request [method] </path>", Short: "Call the local API using its configured port and bearer token",
-		Args: cobra.RangeArgs(1, 2), Example: "  hatch request /readyz\n  hatch request POST /orders --data '{\"sku\":\"clay\",\"quantity\":3,\"unit_price_cents\":1299}'",
+		Args: cobra.RangeArgs(1, 2), Example: "  hatch request /readyz\n  hatch request POST /orders --wait -i -d '{\"sku\":\"clay\",\"quantity\":3,\"unit_price_cents\":1299}'",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			method, path := "GET", args[len(args)-1]
 			if len(args) == 2 {
@@ -32,26 +30,23 @@ func requestCmd() *cobra.Command {
 			if !slices.Contains([]string{"GET", "HEAD", "PUT", "POST", "DELETE", "PATCH"}, method) {
 				return errors.New("use GET, HEAD, PUT, POST, DELETE or PATCH")
 			}
-			u, err := url.ParseRequestURI(path)
-			if err != nil || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.HasPrefix(u.Path, "//") || strings.Contains(u.Path, `\`) || u.IsAbs() || u.Host != "" {
-				return errors.New("use a local path beginning with one slash, such as /orders")
+			if _, err := localPath(path); err != nil {
+				return err
 			}
 			dir, p, err := currentProject()
 			if err != nil {
 				return err
 			}
-			if !p.WithAPIWeaver {
-				return errors.New("this service has no HTTP API")
+			if wait && (method != "POST" || !p.Submissions() || path != submissionPath(p)) {
+				return errors.New("--wait requires POST to this project's /orders or /examples route")
 			}
-			cfg, err := effectiveConfig(filepath.Join(dir, ".env"), false)
+			if timeout <= 0 {
+				return errors.New("--timeout must be positive")
+			}
+			api, err := projectAPI(cmd.Context(), dir, p)
 			if err != nil {
 				return err
 			}
-			if cfg.ServerPort == 0 {
-				return errors.New("set a fixed API port with hatch setup --port api=8080")
-			}
-			cfg = publishedConfig(cmd.Context(), dir, cfg)
-			u.Scheme, u.Host = "http", localAddress(cfg.Protoflow.HTTPBindHost, cfg.ServerPort)
 			var body io.Reader
 			if cmd.Flags().Changed("data") {
 				body = strings.NewReader(data)
@@ -59,56 +54,72 @@ func requestCmd() *cobra.Command {
 					body = cmd.InOrStdin()
 				}
 			}
-			req, err := http.NewRequestWithContext(cmd.Context(), method, u.String(), body)
+			reply, err := api.call(cmd.Context(), method, path, body, match)
 			if err != nil {
 				return err
 			}
-			if body != nil {
-				req.Header.Set("Content-Type", "application/json")
-			}
-			if match != "" {
-				req.Header.Set("If-Match", match)
-			}
-			if p.Bearer() {
-				req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
-			}
-			client := http.Client{Timeout: cfg.ServerTimeout + time.Second, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-			res, err := client.Do(req)
-			if err != nil {
-				return fmt.Errorf("local API on port %d did not respond, check hatch dev or hatch up: %w", cfg.ServerPort, err)
-			}
-			defer func() { _ = res.Body.Close() }()
-			if headers {
-				cmd.Println(res.Status)
-				for _, k := range []string{"Location", "ETag", "Content-Type"} {
-					if v := res.Header.Get(k); v != "" {
-						cmd.Printf("%s: %s\n", k, v)
-					}
+			if wait && reply.code >= 200 && reply.code < 300 {
+				if headers {
+					api.showHeaders(cmd, reply)
 				}
-				cmd.Println()
+				target, err := reply.recordPath(path)
+				if err != nil {
+					return err
+				}
+				ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
+				defer cancel()
+				reply, err = api.receipt(ctx, target)
+				if err != nil {
+					return fmt.Errorf("submission accepted, retry hatch request %s: %w", target, err)
+				}
 			}
-			raw, err := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
-			if err != nil {
-				return err
+			if headers {
+				api.showHeaders(cmd, reply)
 			}
-			if len(raw) > 8<<20 {
-				return errors.New("response larger than 8 MiB, use an HTTP client for downloads")
-			}
-			var pretty bytes.Buffer
-			if json.Indent(&pretty, raw, "", "  ") == nil {
-				raw = pretty.Bytes()
-			}
-			if len(raw) > 0 {
-				cmd.Println(strings.TrimRight(string(raw), "\r\n"))
-			}
-			if res.StatusCode >= 300 {
-				return fmt.Errorf("local API returned %s", res.Status)
-			}
-			return nil
+			return api.printReply(cmd, reply)
 		},
 	}
 	cmd.Flags().StringVarP(&data, "data", "d", "", "JSON body, or - to read from stdin")
 	cmd.Flags().StringVar(&match, "if-match", "", "ETag for a conditional update")
-	cmd.Flags().BoolVarP(&headers, "include", "i", false, "Show response status, Location, ETag and content type")
+	cmd.Flags().BoolVarP(&headers, "include", "i", false, "Show status, request ID, location, ETag, event and content type")
+	cmd.Flags().BoolVar(&wait, "wait", false, "Wait for an order or example receipt without repeating the submission")
+	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second, "Maximum time to poll for the receipt with --wait")
 	return cmd
+}
+
+func (a *localAPI) display(text string) string {
+	if a.token != "" {
+		text = strings.ReplaceAll(text, a.token, "[redacted]")
+	}
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (r < 32 || r >= 127 && r <= 159) {
+			return -1
+		}
+		return r
+	}, text)
+}
+
+func (a *localAPI) showHeaders(cmd *cobra.Command, r localResponse) {
+	cmd.Println(a.display(r.status))
+	for _, key := range []string{"X-Request-ID", "Location", "ETag", "Hatch-Event", "Content-Type"} {
+		if value := r.header.Get(key); value != "" {
+			cmd.Printf("%s: %s\n", key, a.display(value))
+		}
+	}
+	cmd.Println()
+}
+
+func (a *localAPI) printReply(cmd *cobra.Command, r localResponse) error {
+	var pretty bytes.Buffer
+	raw := r.body
+	if json.Indent(&pretty, raw, "", "  ") == nil {
+		raw = pretty.Bytes()
+	}
+	if len(raw) > 0 {
+		cmd.Println(a.display(strings.TrimRight(string(raw), "\r\n")))
+	}
+	if r.code >= http.StatusMultipleChoices {
+		return fmt.Errorf("local API returned %s", a.display(r.status))
+	}
+	return nil
 }

@@ -2,9 +2,6 @@ package handlers
 
 import (
 	"context"
-	{{if .Publish}}
-	"time"
-	{{end}}
 
 	"github.com/drblury/protoflow"
 )
@@ -15,11 +12,13 @@ func Register{{.Name}}(svc *protoflow.Service) error {
 		Handler: func(ctx context.Context, evt protoflow.Event) error {
 			svc.Logger.Info("Processed {{.Name}}", protoflow.LogFields{"id": evt.ID, "type": evt.Type})
 			{{if .Publish}}
-			evt.ID = protoflow.NewEventID()
-			evt.Source = "urn:hatch:{{.Lower}}"
-			evt.Time = time.Now().UTC()
-			evt.Type = "{{.Publish}}"
-			return svc.PublishEvent(ctx, evt)
+			// Start a new delivery. Attempt counters, delays and dead-letter
+			// flags belong to the consumed event only.
+			next := protoflow.NewCloudEvent("{{.Publish}}", "urn:hatch:{{.Lower}}", evt.Data)
+			next.Subject, next.DataSchema = evt.Subject, evt.DataSchema
+			next.DataContentType, next.DataBase64 = evt.DataContentType, evt.DataBase64
+			protoflow.CopyTracingContext(evt, &next)
+			return svc.PublishEvent(ctx, next)
 			{{else}}
 			return nil
 			{{end}}

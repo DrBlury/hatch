@@ -1,0 +1,156 @@
+package scaffold
+
+import (
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
+)
+
+const (
+	eventDir     = "internal/eventcontract"
+	eventEmbed   = eventDir + "/embed.go"
+	AsyncAPIFile = eventDir + "/asyncapi.json"
+)
+
+// AsyncAPI replays the project in memory. This gives export, generation and
+// drift checks the same registration and API validation as hatch init.
+func (p Project) AsyncAPI() ([]byte, error) {
+	plan, err := p.Render()
+	if err != nil {
+		return nil, err
+	}
+	return plan[AsyncAPIFile], nil
+}
+
+type eventTopic struct {
+	messages map[string]object
+	sources  []string
+	consumer string
+	forward  string
+	input    object
+}
+
+type eventTopics map[string]*eventTopic
+
+func (topics eventTopics) channel(address string) *eventTopic {
+	if topics[address] == nil {
+		topics[address] = &eventTopic{messages: make(map[string]object)}
+	}
+	return topics[address]
+}
+
+func (topics eventTopics) send(address, key string, message object, sources ...string) {
+	channel := topics.channel(address)
+	channel.messages[key] = message
+	channel.sources = append(channel.sources, sources...)
+}
+
+func (p Project) renderEvents(out Files) ([]byte, error) {
+	topics := eventTopics{}
+	registrations, err := out.registeredHandlers("")
+	if err != nil {
+		return nil, err
+	}
+	custom := map[string]Handler{}
+	for _, h := range p.Handlers {
+		custom[h.Lower()] = h
+	}
+	for _, h := range registrations {
+		channel := topics.channel(h.consume)
+		channel.consumer = h.name
+		channel.forward = h.publish
+		channel.input = handlerMessage(custom[h.name], h.consume)
+		if h.publish != "" {
+			topics.send(h.publish, "handler."+h.name, handlerMessage(custom[h.name], h.publish), "handler "+h.name)
+		}
+	}
+	if p.WithSimulator {
+		topics.send("simulator.input", "simulator", starterMessage("simulator.input"), "simulator")
+	}
+	if p.Orders() {
+		msg := starterMessage("orders.created")
+		msg["x-hatch-operation-id"] = "createOrder"
+		topics.send("orders.created", "submit", msg, "POST /orders")
+	} else if p.Submissions() {
+		msg := starterMessage("example.input")
+		msg["x-hatch-operation-id"] = "createExample"
+		topics.send("example.input", "submit", msg, "POST /examples")
+	}
+
+	schemas, err := p.eventSchemas(out)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range p.Resources {
+		if r.Publish == "" {
+			continue
+		}
+		item := r.Route() + "/{id}"
+		msg := changeMessage(schemas[r.Name])
+		upper := strings.ToUpper(r.Name[:1]) + r.Name[1:]
+		msg["x-hatch-operation-ids"] = []string{"create" + upper, "replace" + upper, "delete" + upper}
+		topics.send(r.Publish, "resource."+r.Name, msg,
+			"POST "+r.Route(), "PUT "+item, "DELETE "+item)
+	}
+	for _, e := range p.Endpoints {
+		if e.Publish == "" {
+			continue
+		}
+		e = e.defaults()
+		body := schemas[e.Request]
+		msg := jsonMessage(body.schema, body.example)
+		msg["x-hatch-operation-id"] = e.OperationID
+		topics.send(e.Publish, "http."+e.OperationID, msg, strings.ToUpper(e.Method)+" "+e.Path)
+	}
+
+	channels, operations := object{}, object{}
+	for address, ch := range topics {
+		// If we only consume this topic, document the reader's input. When a
+		// publisher exists its output (often more specific) is authoritative.
+		if len(ch.messages) == 0 {
+			ch.messages["handler."+ch.consumer] = ch.input
+		}
+		ref := "#/channels/" + address
+		var messages []object
+		for _, key := range slices.Sorted(maps.Keys(ch.messages)) {
+			ch.messages[key]["name"] = address + "." + key
+			messages = append(messages, object{"$ref": ref + "/messages/" + key})
+		}
+		channels[address] = object{"address": address, "messages": ch.messages}
+		operation := func(action, summary string) object {
+			op := object{"action": action, "channel": object{"$ref": ref}, "messages": messages, "summary": summary}
+			operations[action+"."+address] = op
+			return op
+		}
+		if len(ch.sources) > 0 {
+			slices.Sort(ch.sources)
+			op := operation("send", "Publish to "+address+" from "+strings.Join(ch.sources, ", "))
+			op["x-hatch-sources"] = ch.sources
+		}
+		if ch.consumer != "" {
+			op := operation("receive", "Consume "+address+" in handler "+ch.consumer)
+			op["x-hatch-handler"] = ch.consumer
+			if ch.forward != "" {
+				op["x-hatch-forward"] = ch.forward
+			}
+			op["x-hatch-kind"] = ch.input["x-hatch-kind"]
+			if typ, ok := ch.input["x-hatch-proto-type"]; ok {
+				op["x-hatch-proto-type"] = typ
+			}
+		}
+	}
+	doc := object{
+		"asyncapi": "3.0.0",
+		"info": object{"title": p.ProjectName + " events", "version": "1.0.0",
+			"description": "Application messages and logical Protoflow topics generated from hatch.yaml. Actions are from this service’s perspective."},
+		"x-hatch-transport": p.Transport,
+		"channels":          channels,
+		"operations":        operations,
+	}
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}

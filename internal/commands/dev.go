@@ -17,7 +17,7 @@ func devCmd() *cobra.Command {
 	var plain, watch, deps bool
 	cmd := &cobra.Command{
 		Use: "dev", Short: "Run the service and rebuild when source files change", Args: cobra.NoArgs,
-		Long: "Build and run the current project. A failed compilation keeps the previous service running. Use --deps to start brokers, databases and tools first. They stay running until hatch down.",
+		Long: "Build and run the current project. A failed compilation keeps the previous service running. Use --deps to start brokers, databases and tools first. They stay running until hatch down. A go.work in this project enables local modules and watches APIWeaver and Protoflow edits. Set GOWORK=off to test pinned versions.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir, err := findProjectRoot()
 			if err != nil {
@@ -99,6 +99,7 @@ func devLinks(p scaffold.Project, c *serviceconfig.Config, values map[string]str
 	}
 	if p.WithInfraEndpoints {
 		add("API explorer", c.ServerPort, "/info/openapi.html")
+		add("Event explorer", c.ServerPort, "/info/asyncapi.html")
 		add("Readiness", c.ServerPort, "/readyz")
 	} else if p.WithAPIWeaver {
 		add("API base", c.ServerPort, "/")

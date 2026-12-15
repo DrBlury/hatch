@@ -50,6 +50,10 @@ const (
 	fields       step = "Record fields"
 	change       step = "Change topic"
 	event        step = "Choose an event"
+	contracts    step = "Event contracts"
+	endpoints    step = "HTTP routes"
+	routeActions step = "Route actions"
+	topicActions step = "Topic actions"
 	payload      step = "Event data"
 	stack        step = "Local stack"
 	review       step = "Review"
@@ -74,6 +78,7 @@ type Options struct {
 	Operation               string
 	Current                 *scaffold.Project
 	Preview                 func(Request) ([]string, error)
+	Routes                  func() ([]scaffold.HTTPRoute, error)
 	NoMotion, DryRun, Quick bool
 }
 
@@ -89,6 +94,9 @@ type wizard struct {
 	handler                             scaffold.Handler
 	resource                            scaffold.Resource
 	topic, data, operation              string
+	report                              scaffold.EventReport
+	endpoint                            scaffold.HTTPRoute
+	routes                              []scaffold.HTTPRoute
 	cloud                               bool
 	steps                               []step
 	index, cursor, width, height        int
@@ -208,7 +216,10 @@ func (m *wizard) open() {
 		m.input.CharLimit = 2048
 	case change:
 		v, hint = m.resource.Publish, "Optional"
-	case event:
+	case endpoints:
+		id = m.endpoint.Method + " " + m.endpoint.Path
+	case event, contracts:
+		m.problem = m.loadEvents()
 		id = m.topic
 	case payload:
 		v, hint = m.data, "Enter a message"
@@ -276,6 +287,25 @@ func (m *wizard) chooseHome(id string) error {
 	case "try":
 		m.topic, m.data = "", ""
 		m.begin(id, []step{event, payload, review})
+	case "routes":
+		if m.options.Routes == nil {
+			return errors.New("HTTP routes require a service with an API")
+		}
+		routes, err := m.options.Routes()
+		if err != nil {
+			return err
+		}
+		m.routes = routes
+		m.endpoint = scaffold.HTTPRoute{}
+		m.begin(id, []step{endpoints, routeActions})
+	case "events":
+		m.topic = ""
+		m.begin(id, []step{contracts, topicActions})
+	case "smoke":
+		if smokeTarget(m.options.Current).route == "" {
+			return errors.New("this service has no supported live smoke test")
+		}
+		m.begin(id, []step{review})
 	case "stack":
 		m.begin(id, []step{stack, review})
 	case "doctor", "inspect", "dev", "dev-deps", "setup", "config", "live":
@@ -455,20 +485,29 @@ func (m *wizard) next() error {
 		m.resource.Properties = value
 	case change:
 		m.resource.Publish = value
+	case endpoints, routeActions:
+		return m.chooseRoute(selected.id)
+	case contracts, topicActions:
+		m.chooseContract(selected.id)
+		return nil
 	case event:
-		if m.topic != selected.id {
-			delete(m.drafts, payload)
-			m.data = selected.sample
-		}
-		m.topic, m.cloud = selected.id, selected.cloud
+		m.selectEvent(selected.id)
 	case payload:
-		if m.cloud && !json.Valid([]byte(value)) {
-			return errors.New("a CloudEvent needs JSON data")
+		reader := m.report.Operations["receive."+m.topic]
+		if reader.Kind != "raw" && !json.Valid([]byte(value)) {
+			return errors.New("enter valid JSON before continuing")
+		}
+		if reader.Kind == "json" && !strings.HasPrefix(value, "{") {
+			return errors.New("this handler needs a JSON object")
 		}
 		m.data = m.input.Value()
 	case stack:
 		m.operation = selected.id
 	case review:
+		if selected.id == "cancel" {
+			m.begin("", []step{home})
+			return nil
+		}
 		if m.cursor > 0 {
 			m.editing = true
 			if m.action == "configure" {

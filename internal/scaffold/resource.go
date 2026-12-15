@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -51,16 +52,22 @@ func (r Resource) generate(f Files, p Project) error {
 	if r.Publish != "" && !topic.MatchString(r.Publish) {
 		return fmt.Errorf("invalid publish topic")
 	}
-	if err := (Schema{Name: r.Name + "Input", Properties: r.Properties, Type: "requests"}).generate(f); err != nil {
+	input, err := (Schema{Name: r.Name + "Input", Properties: r.Properties, Type: "requests"}).generate(f)
+	if err != nil {
+		return err
+	}
+	sample, err := json.Marshal(input)
+	if err != nil {
 		return err
 	}
 	lower := strings.ToLower(r.Name)
 	args := struct {
 		Resource
-		Project Project
-		Lower   string
-		Upper   string
-	}{r, p, lower, strings.ToUpper(r.Name[:1]) + r.Name[1:]}
+		Project      Project
+		Lower        string
+		Upper        string
+		InputExample string
+	}{r, p, lower, strings.ToUpper(r.Name[:1]) + r.Name[1:], string(sample)}
 	render := func(src, dest string) error {
 		raw, err := templates.ReadFile("templates/resource/" + src + ".tmpl")
 		if err != nil {

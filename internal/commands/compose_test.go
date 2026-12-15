@@ -114,6 +114,10 @@ func checkStack(t *testing.T, transport, db, kv string, tools bool) {
 	}
 	_ = res.Body.Close()
 	location := res.Header.Get("Location")
+	submission := res.Header.Get("X-Request-ID")
+	if submission == "" || res.Header.Get("Hatch-Event") != "published" {
+		t.Fatal("submission lacks request ID or publication confirmation")
+	}
 	if res.StatusCode != 202 || !strings.HasPrefix(location, "/orders/") {
 		t.Fatalf("unexpected submission (%d, %s)", res.StatusCode, location)
 	}
@@ -130,10 +134,14 @@ func checkStack(t *testing.T, transport, db, kv string, tools bool) {
 		deadline := time.Now().Add(45 * time.Second)
 		for time.Now().Before(deadline) {
 			var r struct {
-				ID    string
-				Total int `json:"total_cents"`
+				ID          string
+				Total       int    `json:"total_cents"`
+				Correlation string `json:"correlation_id"`
 			}
 			if get(base+location, &r) && location == "/orders/"+r.ID && r.Total == 3897 {
+				if r.Correlation != submission {
+					t.Fatalf("request ID lost on %s transport", transport)
+				}
 				return
 			}
 			time.Sleep(250 * time.Millisecond)

@@ -1,3 +1,12 @@
+{{- define "problem" }}
+      headers:
+        X-Request-ID:
+          schema: {type: string}
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
+{{- end -}}
 x-hatch-path: "{{.Route}}"
 get:
   operationId: list{{.Upper}}
@@ -13,6 +22,9 @@ get:
   responses:
     "200":
       description: Follow next with the after parameter for another page
+      headers:
+        X-Request-ID:
+          schema: {type: string}
       content:
         application/json:
           schema:
@@ -26,11 +38,12 @@ get:
               next:
                 type: string
     "400":
-      description: Invalid page
+      description: Invalid page{{template "problem"}}
     "503":
-      description: Storage unavailable
+      description: Storage unavailable{{template "problem"}}
 post:
-  operationId: create{{.Upper}}
+  {{if .Publish}}x-hatch-publish: {{printf "%q" .Publish}}
+  {{end}}operationId: create{{.Upper}}
   summary: Create a {{.Name}} record
   tags: ["{{.Name}}"]
   requestBody:
@@ -43,6 +56,8 @@ post:
     "201":
       description: Created
       headers:
+        X-Request-ID:
+          schema: {type: string}
         Location:
           schema: {type: string}
         ETag:
@@ -54,6 +69,10 @@ post:
           schema:
             $ref: "../../schemas/_index.yml#/{{.Name}}"
     "400":
-      description: Invalid request
+      description: Invalid request{{template "problem"}}
+    "413":
+      description: Request exceeds the configured body limit{{template "problem"}}
+    "415":
+      description: A JSON content type is required{{template "problem"}}
     "503":
-      description: Storage unavailable or full
+      description: Storage unavailable or full{{template "problem"}}

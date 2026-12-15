@@ -2,14 +2,12 @@ package usecase
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"sync"
 
 	{{if .HasKV}}
 	"{{.Module}}/internal/kv"
 	{{end}}
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/drblury/protoflow"
 )
 
@@ -17,6 +15,7 @@ import (
 type Receipt struct {
 	ID    string `json:"id" bson:"_id"`
 	State string `json:"state" bson:"state"`
+	CorrelationID string `json:"correlation_id,omitempty" bson:"correlation_id,omitempty"`
 	Name  string `json:"name,omitempty" bson:"name,omitempty"`
 	{{if .Orders}}
 	SKU        string `json:"sku,omitempty" bson:"sku,omitempty"`
@@ -32,7 +31,9 @@ type Store interface {
 }
 
 type Producer interface {
-	Publish(context.Context, string, ...*message.Message) error
+	protoflow.JSONProducer
+	Ready(context.Context) error
+	WaitReady(context.Context) error
 }
 
 type AppLogic struct {
@@ -42,7 +43,6 @@ type AppLogic struct {
 	Store    Store
 	Producer Producer
 	topics map[string]bool
-	Running <-chan struct{}
 }
 
 func NewAppLogic(store Store) *AppLogic {
@@ -58,7 +58,6 @@ func NewAppLogic(store Store) *AppLogic {
 }
 
 // Expect records the input topics available to the isolated event runner.
-// Protoflow closes Running after the router subscribes all its handlers.
 func (a *AppLogic) Expect(topics ...string) {
 	for _, topic := range topics {
 		a.topics[topic] = true
@@ -68,39 +67,24 @@ func (a *AppLogic) Expect(topics ...string) {
 // Expects is used after registration and before the router starts.
 func (a *AppLogic) Expects(topic string) bool { return a.topics[topic] }
 
+// Await blocks until subscriptions are active or startup fails.
 func (a *AppLogic) Await(ctx context.Context) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-a.Running:
-		return nil
-	}
+ if a.Producer==nil { return errors.New("event service is not configured") }
+ return a.Producer.WaitReady(ctx)
 }
 
 func (a *AppLogic) Ready(ctx context.Context) error {
-	select {
-	case <-a.Running:
-		{{if .HasKV}}
-		if err := a.KV.Ping(ctx); err != nil {
-			return err
-		}
-		{{end}}
-		return a.Store.Ping(ctx)
-	default:
-		return errors.New("waiting for subscriptions")
-	}
+ if a.Producer==nil { return errors.New("event service is not configured") }
+ if err:=a.Producer.Ready(ctx);err!=nil {return err}
+ {{if .HasKV}}
+ if err:=a.KV.Ping(ctx);err!=nil{return err}
+ {{end}}
+ return a.Store.Ping(ctx)
 }
 
-func (a *AppLogic) Publish(ctx context.Context, topic string, value any) error {
-	if err := a.Await(ctx); err != nil {
-		return err
-	}
-	data, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	msg := message.NewMessage(protoflow.NewEventID(), data)
-	return a.Producer.Publish(ctx, topic, msg)
+func (a *AppLogic) Publish(ctx context.Context,topic string,value any) error {
+ if err:=a.Await(ctx);err!=nil{return err}
+ return a.Producer.PublishJSON(ctx,topic,value,nil)
 }
 
 // Bound development storage to the last 1,000 receipts.

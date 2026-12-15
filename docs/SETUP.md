@@ -119,6 +119,6 @@ Database, broker, store, Grafana and object storage passwords must stay synchron
 
 ## Share a service
 
-To recreate the same choices as a new project, run `hatch init another --from storefront/hatch.yaml` from its parent directory. To work on existing source code, clone the module and run `hatch setup`, then `hatch dev --deps` or `hatch up`. Existing generated modules that predate managed credentials keep their original Compose namespace. Generate a separate service to compare changes before migrating them.
+To recreate the same choices as a new project, run `hatch init another --from storefront/hatch.yaml` from its parent directory. To work on existing source code, clone the module and run `hatch setup`, then `hatch dev --deps` or `hatch up`. Existing generated modules that predate managed credentials keep their original Compose namespace. Use [hatch diff and a separate service](UPGRADING.md) to compare changes before migrating them.
 
 The generated infrastructure targets local development. The AWS starter uses Moto by default. No cloud account is needed for the examples. Review authentication, transport encryption, permissions, backups and resource limits before any shared deployment.

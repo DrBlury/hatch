@@ -8,7 +8,7 @@ import (
 
 func NewAPICmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "api", Short: "Manage HTTP routes and OpenAPI contracts"}
-	cmd.AddCommand(resourceCmd(), NewAPIAddEndpointCmd(), NewAPIGenerateSchemaCmd(), NewAPIRegenerateIndexesCmd())
+	cmd.AddCommand(apiRoutesCmd(), apiExportCmd(), resourceCmd(), NewAPIAddEndpointCmd(), NewAPIGenerateSchemaCmd(), NewAPIRegenerateIndexesCmd())
 	return cmd
 }
 

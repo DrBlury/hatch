@@ -16,10 +16,19 @@ get:
             properties:
               id: {type: string}
               state: {type: string}
+              correlation_id: {type: string, description: Original submission request ID}
               {{if .Orders}}sku: {type: string}
               quantity: {type: integer}
               total_cents: {type: integer, format: int64}{{else}}name: {type: string}{{end}}
     "404":
       description: Receipt not yet available or unknown ID
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
     "503":
       description: Receipt store unavailable
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"

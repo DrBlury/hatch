@@ -16,8 +16,10 @@ func RegisterOrders(svc *protoflow.Service, logic *usecase.AppLogic) error {
 			if err != nil {
 				return nil, err
 			}
+			// The outbox persists the payload before the receipt consumer runs.
+			receipt.CorrelationID = protoflow.CorrelationIDFromContext(ctx)
 			return []protoflow.JSONMessageOutput[*usecase.Receipt]{
-				{Message: &receipt},
+				{Message: &receipt, Metadata: protoflow.Metadata{}},
 			}, nil
 		},
 	})
@@ -27,14 +29,17 @@ func RegisterOrders(svc *protoflow.Service, logic *usecase.AppLogic) error {
 	return protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*usecase.Receipt, *struct{}]{
 		Name: "receipts", ConsumeQueue: "orders.priced",
 		Handler: func(ctx context.Context, evt protoflow.JSONMessageContext[*usecase.Receipt]) ([]protoflow.JSONMessageOutput[*struct{}], error) {
-			r := evt.Payload
+			r := *evt.Payload
+			if r.CorrelationID == "" {
+				r.CorrelationID = protoflow.CorrelationIDFromContext(ctx)
+			}
 			if r.ID == "" || r.State != "priced" || r.TotalCents <= 0 {
 				return nil, protoflow.ErrUnprocessable
 			}
-			if err := logic.Store.Save(ctx, *r); err != nil {
+			if err := logic.Store.Save(ctx, r); err != nil {
 				return nil, err
 			}
-			evt.Logger.Info("Order priced", protoflow.LogFields{"id": r.ID, "total_cents": r.TotalCents})
+			evt.Logger.Info("Order priced", protoflow.LogFields{"id": r.ID, "total_cents": r.TotalCents, "correlation_id": r.CorrelationID})
 			return nil, nil
 		},
 	})

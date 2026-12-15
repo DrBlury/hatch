@@ -1,0 +1,25 @@
+package server
+
+import (
+ "net/http"
+ "net/http/httptest"
+ "testing"
+
+ "github.com/drblury/apiweaver/router"
+ "github.com/drblury/protoflow"
+)
+
+func TestRequestCorrelation(t *testing.T){
+ var correlation string
+ h:=router.New(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  correlation=protoflow.CorrelationIDFromContext(r.Context())
+  w.WriteHeader(http.StatusAccepted)
+ }),router.WithTrailingMiddlewares(Correlate))
+ req:=httptest.NewRequest("POST","/work",nil)
+ req.Header.Set("X-Request-ID","untrusted")
+ w:=httptest.NewRecorder()
+ h.ServeHTTP(w,req)
+ if correlation=="" || correlation=="untrusted" || correlation!=w.Header().Get("X-Request-ID"){
+  t.Errorf("wrong request correlation %q",correlation)
+ }
+}

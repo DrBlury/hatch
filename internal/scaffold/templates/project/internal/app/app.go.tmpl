@@ -5,7 +5,6 @@ import (
 	"errors"
 	{{if .WithAPIWeaver}}
 	"net"
-	"net/http"
 	{{end}}
 	{{if .WithSimulator}}
 	"sync"
@@ -91,11 +90,8 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 		{{end}}
 	}
 	{{if .WithAPIWeaver}}
-	listenErr := make(chan error, 1)
-	go func() {
-		listenErr <- server.Serve(listener)
-		cancel()
-	}()
+	worker := &apiWorker{Service: service}
+	logic.Producer = worker
 	logger.Info("Application API starting", "address", listener.Addr().String())
 	{{end}}
 	{{if .WithSimulator}}
@@ -103,19 +99,17 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 	background.Go(func() { simulator.Run(ctx, logic, cfg.SimulatorInterval, logger) })
 	{{end}}
 	logger.Info("Starting event service", "transport", cfg.Protoflow.PubSubSystem)
-	err = service.Start(ctx)
-	cancel()
-	if err != nil && !errors.Is(err, context.Canceled) {
-		result = err
+	{{if .WithAPIWeaver}}
+	result = worker.serve(ctx, server, listener)
+	{{else}}
+	result = service.StartContext(ctx)
+	if ctx.Err() != nil {
+		result = events.ShutdownError(result)
 	}
+	{{end}}
+	cancel()
 	{{if .WithSimulator}}
 	background.Wait()
-	{{end}}
-	{{if .WithAPIWeaver}}
-	result = errors.Join(result, cleanup(server.Shutdown))
-	if err = <-listenErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
-		result = errors.Join(result, err)
-	}
 	{{end}}
 	logger.Info("Event service stopped")
 	return result

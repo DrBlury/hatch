@@ -5,14 +5,15 @@ import (
  "net/http/httptest"
  "strings"
  "testing"
+ "github.com/drblury/apiweaver/router"
 )
 
 func TestBearer(t *testing.T) {
  token:=strings.Repeat("a",64)
- handler:=Bearer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+ handler:=router.New(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   if len(r.Header.Values("Authorization"))>0{t.Error("credential reached application handler")}
   w.WriteHeader(http.StatusNoContent)
- }),token)
+ }),Auth(token))
  for _,tc:=range []struct{method,path,header string;want int}{
   {"GET","/resource","",401},
   {"GET","/resource","Bearer incorrect",401},
@@ -24,6 +25,8 @@ func TestBearer(t *testing.T) {
   {{if .WithInfraEndpoints}}
   {"GET","/readyz","",204},
   {"GET","/info/openapi.html","",204},
+{"HEAD","/info/asyncapi.html","",204},
+{"GET","/info/asyncapi.json","",204},
   {{end}}
  }{
   r:=httptest.NewRequest(tc.method,tc.path,nil)

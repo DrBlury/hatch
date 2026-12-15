@@ -55,7 +55,7 @@ func NewInitCmd() *cobra.Command {
 	options := []option{
 		{"with-kv-api", "Expose GET, PUT and DELETE on /kv/{key}", func(v *scaffold.Features) *bool { return &v.WithKVAPI }},
 		{"with-api", "APIWeaver HTTP API", func(v *scaffold.Features) *bool { return &v.WithAPIWeaver }},
-		{"with-probes", "Health, readiness, version and OpenAPI routes", func(v *scaffold.Features) *bool { return &v.WithInfraEndpoints }},
+		{"with-probes", "Health, readiness, version, OpenAPI and AsyncAPI routes", func(v *scaffold.Features) *bool { return &v.WithInfraEndpoints }},
 		{"with-examples", "Example message and receipt handlers", func(v *scaffold.Features) *bool { return &v.WithExamples }},
 		{"with-simulator", "Periodic two-stage event simulator", func(v *scaffold.Features) *bool { return &v.WithSimulator }},
 		{"with-metrics", "Prometheus metrics", func(v *scaffold.Features) *bool { return &v.MetricsEnabled }},

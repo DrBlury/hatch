@@ -1,0 +1,10 @@
+// Package eventcontract provides the event documentation compiled into this service.
+package eventcontract
+
+import _ "embed"
+
+//go:embed asyncapi.json
+var document string
+
+// JSON returns a private copy for APIWeaver and other callers.
+func JSON() ([]byte, error) { return []byte(document), nil }

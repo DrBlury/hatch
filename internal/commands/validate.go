@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/drblury/hatch/internal/dev"
 	"github.com/drblury/hatch/internal/scaffold"
 	"github.com/drblury/hatch/internal/serviceconfig"
 	"github.com/spf13/cobra"
@@ -76,7 +77,7 @@ func effectiveConfig(path string, optional bool) (*serviceconfig.Config, error) 
 func doctorCmd() *cobra.Command {
 	var skip, live bool
 	cmd := &cobra.Command{
-		Use: "doctor", Short: "Check the project, configuration, OpenAPI indexes and Go tests", Args: cobra.NoArgs,
+		Use: "doctor", Short: "Check the project, configuration, API contracts and Go tests", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir, err := findProjectRoot()
 			if err != nil {
@@ -101,25 +102,59 @@ func doctorCmd() *cobra.Command {
 				return err
 			}
 			cmd.Println("✓ Project recipe, module and registrations")
+			hasEvents := false
+			if err = scaffold.CheckEvents(dir, plan); errors.Is(err, scaffold.ErrNoEventContract) {
+				cmd.Println("  No event contract yet, run hatch events --write to add one")
+			} else if err != nil {
+				return err
+			} else {
+				hasEvents = true
+				cmd.Println("✓ AsyncAPI event contract")
+			}
+			var contracts contractSet
+			if p.WithAPIWeaver {
+				// Older generators didn't link HTTP operations to AsyncAPI.
+				// Keep doctor usable during a staged migration.
+				_, loadErr := os.Lstat(filepath.Join(dir, "internal", "apicontract", "load.go"))
+				switch {
+				case loadErr != nil && !errors.Is(loadErr, os.ErrNotExist):
+					return loadErr
+				case loadErr == nil && hasEvents:
+					contracts, err = describeContracts(cmd.Context(), dir, p, plan)
+					if err != nil {
+						return err
+					}
+					cmd.Println("✓ OpenAPI indexes, references, schemas and event links")
+				default:
+					if _, err := indexedAPI(cmd.Context(), dir); err != nil {
+						return err
+					}
+					cmd.Println("✓ OpenAPI indexes, references and schemas")
+					cmd.Println("  Older HTTP integration. Use hatch diff to review current event links.")
+				}
+			}
 			c, err := effectiveConfig(filepath.Join(dir, ".env"), true)
 			if err != nil {
 				return err
 			}
 			cmd.Printf("✓ Environment (%s)\n", c.Protoflow.PubSubSystem)
-			if p.WithAPIWeaver {
-				files, err := scaffold.Edit(dir, scaffold.APIFolders, true, scaffold.Reindex)
-				if err != nil {
-					return err
-				}
-				if len(files) > 0 {
-					return fmt.Errorf("stale API indexes, run hatch api regenerate-indexes")
-				}
-				cmd.Println("✓ OpenAPI indexes")
-			}
 			if live {
 				if err := showLive(cmd, dir, p, c, 0, false); err != nil {
 					return err
 				}
+				if contracts.HTTP && p.WithInfraEndpoints {
+					client, err := projectAPI(cmd.Context(), dir, p)
+					if err != nil {
+						return err
+					}
+					if err = contracts.checkLive(cmd.Context(), client); err != nil {
+						return err
+					}
+					cmd.Println("✓ Both contracts match the running service")
+				}
+			}
+			if dev.Workspace(dir) != "off" {
+				cmd.Println("  Using this service's go.work. Set GOWORK=off to check the pinned modules.")
 			}
 			if skip {
 				return nil
@@ -127,7 +162,7 @@ func doctorCmd() *cobra.Command {
 			goCommand := func(args ...string) (string, error) {
 				proc := exec.CommandContext(cmd.Context(), "go", args...)
 				proc.Dir = dir
-				proc.Env = append(os.Environ(), "GOWORK=off")
+				dev.SetGoEnv(proc)
 				data, err := proc.CombinedOutput()
 				if err != nil {
 					return "", fmt.Errorf("go %s: %w\n%s", strings.Join(args, " "), err, data)

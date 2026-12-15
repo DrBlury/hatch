@@ -110,10 +110,14 @@ func Edit(dir string, folders []string, dryRun bool, change Change) ([]string, e
 	defer func() { _ = root.Close() }()
 	before := Files{}
 	modes := map[string]fs.FileMode{}
-	for _, folder := range append([]string{Manifest}, folders...) {
+	inputs := []string{Manifest}
+	if !slices.Contains(folders, "internal") {
+		inputs = append(inputs, eventDir)
+	}
+	for _, folder := range append(inputs, folders...) {
 		err = fs.WalkDir(root.FS(), folder, func(name string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
-				if name == Manifest && errors.Is(walkErr, fs.ErrNotExist) {
+				if (name == Manifest || name == eventDir) && errors.Is(walkErr, fs.ErrNotExist) {
 					return nil
 				}
 				return walkErr
@@ -124,7 +128,7 @@ func Edit(dir string, folders []string, dryRun bool, change Change) ([]string, e
 			if !entry.Type().IsRegular() {
 				return fmt.Errorf("refusing non-regular file %s", name)
 			}
-			if !slices.Contains([]string{".yaml", ".yml", ".go"}, path.Ext(name)) {
+			if name != AsyncAPIFile && !slices.Contains([]string{".yaml", ".yml", ".go"}, path.Ext(name)) {
 				return nil
 			}
 			info, err := entry.Info()
@@ -145,7 +149,7 @@ func Edit(dir string, folders []string, dryRun bool, change Change) ([]string, e
 	}
 	var names []string
 	for _, name := range plan.Names() {
-		if old, ok := before[name]; !ok || !bytes.Equal(old, plan[name]) {
+		if old, ok := before[name]; !ok || !sameGeneratedText(old, plan[name]) {
 			names = append(names, name)
 		}
 	}
@@ -218,6 +222,16 @@ func (f Files) record(edit func(*Project)) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", Manifest, err)
 	}
+	managed := f[eventEmbed] != nil || f[AsyncAPIFile] != nil
+	if managed && f[AsyncAPIFile] != nil {
+		current, err := p.AsyncAPI()
+		if err != nil {
+			return err
+		}
+		if !sameGeneratedText(current, f[AsyncAPIFile]) {
+			return staleEvents()
+		}
+	}
 	edit(&p)
 	if err = p.Validate(); err != nil {
 		return err
@@ -227,5 +241,22 @@ func (f Files) record(edit func(*Project)) error {
 		return err
 	}
 	f[Manifest], err = withComments(raw, encoded)
+	if err == nil && managed {
+		err = WriteEvents(f)
+	}
 	return err
+}
+
+// A Windows checkout may have CRLF line endings even when the committed
+// templates use LF. Only normalize for drift checks. The edit transaction
+// still compares the original bytes before replacing any file.
+func sameGeneratedText(a, b []byte) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	crlf, lf := []byte("\r\n"), []byte("\n")
+	if !bytes.Contains(a, crlf) && !bytes.Contains(b, crlf) {
+		return false
+	}
+	return bytes.Equal(bytes.ReplaceAll(a, crlf, lf), bytes.ReplaceAll(b, crlf, lf))
 }

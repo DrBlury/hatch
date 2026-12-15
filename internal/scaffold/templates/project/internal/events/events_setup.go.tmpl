@@ -27,13 +27,13 @@ func Build(ctx context.Context, cfg *protoflow.Config, logger *slog.Logger, logi
 		{{end}}
 	}
 	if cfg.PoisonQueue != "" {
-		chain = append(chain, protoflow.PoisonQueueMiddleware(func(err error) bool { return err != nil }))
+		chain = append(chain, protoflow.PoisonQueueMiddleware(shouldForward))
 	}
 	if cfg.RetryMaxRetries > 0 {
 		chain = append(chain, protoflow.RetryMiddleware(protoflow.RetryMiddlewareConfig{
 			MaxRetries: cfg.RetryMaxRetries, InitialInterval: cfg.RetryInitialInterval, MaxInterval: cfg.RetryMaxInterval,
 			RetryIf: func(err error) bool {
-				return !errors.Is(err, protoflow.ErrUnprocessable) && !errors.Is(err, context.Canceled)
+				return shouldForward(err) && !errors.Is(err, protoflow.ErrUnprocessable)
 			},
 		}))
 	}
@@ -52,7 +52,6 @@ func Build(ctx context.Context, cfg *protoflow.Config, logger *slog.Logger, logi
 		return nil, err
 	}
 	logic.Producer = svc
-	logic.Running = svc.Running()
 	if cfg.WebUIEnabled {
 		svc.RegisterHTTPHandler(cfg.WebUIPort, "GET /{$}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -61,4 +60,31 @@ func Build(ctx context.Context, cfg *protoflow.Config, logger *slog.Logger, logi
 		}))
 	}
 	return svc, nil
+}
+
+// A cancelled request or interrupted worker should not create a poison
+// delivery. Let the transport apply its ordinary redelivery policy.
+func shouldForward(err error) bool {
+	return err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
+// ShutdownError suppresses intentional cancellation, preserving transport
+// and cleanup failures joined with it.
+func ShutdownError(err error) error {
+	if err == nil || err == context.Canceled {
+		return nil
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var remaining []error
+		for _, e := range joined.Unwrap() {
+			if kept := ShutdownError(e); kept != nil {
+				remaining = append(remaining, kept)
+			}
+		}
+		return errors.Join(remaining...)
+	}
+	if cause := errors.Unwrap(err); cause != nil && ShutdownError(cause) == nil {
+		return nil
+	}
+	return err
 }

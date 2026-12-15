@@ -1,16 +1,33 @@
 name: Service CI
+
 on: [push, pull_request]
+
 permissions:
   contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GOWORK: "off"
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - run: go mod verify
+      - name: Check formatting and module files
+        run: |
+          files=$(gofmt -l .)
+          if [ -n "$files" ]; then
+            echo "$files"
+            exit 1
+          fi
+          go mod verify
+          go mod tidy -diff
       - run: go vet ./...
-      - run: go test -mod=readonly -race ./...
+      - name: Test application and embedded contracts
+        run: go test -mod=readonly -race -count=1 -timeout=3m ./...
       - run: go build -mod=readonly -o bin/service .

@@ -27,9 +27,10 @@ func RegisterExampleHandler(svc *protoflow.Service, logic *usecase.AppLogic) err
 			if in.ID == "" || name == "" {
 				return nil, protoflow.ErrUnprocessable
 			}
-			result := usecase.Receipt{ID: in.ID, Name: name, State: "processed"}
+			// Include the request ID before the outbox records the payload.
+			result := usecase.Receipt{ID: in.ID, Name: name, State: "processed", CorrelationID: protoflow.CorrelationIDFromContext(ctx)}
 			return []protoflow.JSONMessageOutput[*usecase.Receipt]{
-				{Message: &result},
+				{Message: &result, Metadata: protoflow.Metadata{}},
 			}, nil
 		},
 	})
@@ -42,10 +43,14 @@ func RegisterExampleHandler(svc *protoflow.Service, logic *usecase.AppLogic) err
 			if evt.Payload.ID == "" || evt.Payload.State != "processed" {
 				return nil, protoflow.ErrUnprocessable
 			}
-			if err := logic.Store.Save(ctx, *evt.Payload); err != nil {
+			receipt := *evt.Payload
+			if receipt.CorrelationID == "" {
+				receipt.CorrelationID = protoflow.CorrelationIDFromContext(ctx)
+			}
+			if err := logic.Store.Save(ctx, receipt); err != nil {
 				return nil, err
 			}
-			evt.Logger.Info("Example receipt saved", protoflow.LogFields{"id": evt.Payload.ID})
+			evt.Logger.Info("Example receipt saved", protoflow.LogFields{"id": evt.Payload.ID, "correlation_id": receipt.CorrelationID})
 			return nil, nil
 		},
 	})

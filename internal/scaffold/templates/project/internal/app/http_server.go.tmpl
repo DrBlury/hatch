@@ -1,16 +1,22 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"sync/atomic"
 
 	"{{.Module}}/api"
+	"{{.Module}}/internal/events"
 	"{{.Module}}/internal/server"
 	"{{.Module}}/internal/server/handler/apihandler"
 	"{{.Module}}/internal/serviceconfig"
 	"{{.Module}}/internal/usecase"
 
 	"github.com/drblury/apiweaver/router"
+	"github.com/drblury/protoflow"
 	{{if .WithOTEL}}
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	{{end}}
@@ -27,8 +33,89 @@ func buildHTTPServer(cfg *serviceconfig.Config, logic *usecase.AppLogic, info In
 		handler = otelhttp.NewHandler(handler, "HTTP")
 	}
 	{{end}}
-	r := router.New(handler, router.WithLogger(logger), router.WithConfig(server.RouterConfig(cfg)), router.WithSwagger(spec), router.WithoutCORSMiddleware())
-	secured := http.MaxBytesHandler(r, int64(cfg.BodyLimit))
- {{if .Bearer}}secured = server.Bearer(secured, cfg.APIToken){{end}}
- return server.New(cfg, server.BrowserOrigins(secured, cfg)), nil
+	r, err := router.TryNew(handler,
+		router.WithLogger(logger), router.WithConfig(server.RouterConfig(cfg)),
+		router.WithSwagger(spec), router.WithBodyLimit(int64(cfg.BodyLimit)),
+		{{if .Bearer}}
+		server.Auth(cfg.APIToken),
+		{{end}}
+		router.WithTrailingMiddlewares(server.Correlate),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return server.New(cfg, r), nil
+}
+
+// Probes reject new work during shutdown. A request that is already being
+// processed can still publish until the HTTP server has drained.
+type apiWorker struct {
+	*protoflow.Service
+	draining atomic.Bool
+}
+
+func (w *apiWorker) Ready(ctx context.Context) error {
+	if w.draining.Load() {
+		return protoflow.ErrServiceStopped
+	}
+	return w.Service.Ready(ctx)
+}
+
+func (w *apiWorker) accept(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
+		if w.draining.Load() {
+			http.Error(res, "service is stopping", http.StatusServiceUnavailable)
+			return
+		}
+		next.ServeHTTP(res, req)
+	})
+}
+
+func (w *apiWorker) serve(ctx context.Context, server *http.Server, listener net.Listener) error {
+	// main owns signals. Keep requests already admitted independent of the
+	// shutdown signal, then cancel and join both loops before closing stores.
+	if ctx.Err() != nil {
+		// StartContext releases the unused transport and reports close errors.
+		w.draining.Store(true)
+		return errors.Join(events.ShutdownError(w.StartContext(ctx)), listener.Close())
+	}
+	workerCtx, stopWorker := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopWorker()
+	workerDone := make(chan error, 1)
+	go func(done chan<- error) { done <- w.StartContext(workerCtx) }(workerDone)
+	server.Handler = w.accept(server.Handler)
+	httpDone := make(chan error, 1)
+	go func(done chan<- error) { done <- server.Serve(listener) }(httpDone)
+
+	var workerErr, httpErr error
+	select {
+	case <-ctx.Done():
+	case workerErr = <-workerDone:
+		workerDone = nil
+	case httpErr = <-httpDone:
+		httpDone = nil
+	}
+
+	w.draining.Store(true)
+	if w.Service.Ready(context.Background()) != nil {
+		// An incomplete startup cannot serve a pending publish.
+		stopWorker()
+	}
+	shutdownErr := cleanup(server.Shutdown)
+	if shutdownErr != nil {
+		shutdownErr = errors.Join(shutdownErr, server.Close())
+	}
+	if httpDone != nil {
+		httpErr = <-httpDone
+	}
+	if errors.Is(httpErr, http.ErrServerClosed) {
+		httpErr = nil
+	}
+	stopWorker()
+	if workerDone != nil {
+		workerErr = events.ShutdownError(<-workerDone)
+	} else if ctx.Err() != nil {
+		workerErr = events.ShutdownError(workerErr)
+	}
+	return errors.Join(httpErr, workerErr, shutdownErr)
 }

@@ -110,7 +110,15 @@ func TestBackendProfile(t *testing.T) {
 	}
 	status("/orders/missing", "", 401)
 	status("/info/openapi.html", "", 200)
+	status("/info/asyncapi.html", "", 200)
+	status("/info/asyncapi.json", "", 200)
 	status("/readyz", "", 200)
+	var smoke smokeReport
+	report := runCLI(t, "smoke", "--json")
+	assertHidden(before, report)
+	if err := json.Unmarshal([]byte(report), &smoke); err != nil || !smoke.OK || smoke.TotalCents != 3897 || smoke.RequestID == "" || smoke.Receipt == "" {
+		t.Fatal("backend smoke test failed")
+	}
 	var accepted struct{ Location string }
 	out := runCLI(t, "request", "POST", "/orders", "-d", `{"sku":"clay","quantity":3,"unit_price_cents":1299}`)
 	if json.Unmarshal([]byte(out), &accepted) != nil || !strings.HasPrefix(accepted.Location, "/orders/") {

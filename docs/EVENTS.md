@@ -1,0 +1,104 @@
+# Follow an event from HTTP to a Go handler
+
+Hatch generates an [AsyncAPI 3.0.0 document](https://www.asyncapi.com/docs/reference/specification/v3.0.0) for every service, including workers with no HTTP server. Inspect a recipe from this repository before creating a project.
+
+```sh
+hatch events --from examples/fulfillment.yaml
+hatch events --from examples/fulfillment.yaml --json > fulfillment.asyncapi.json
+```
+
+The [fulfillment recipe](../examples/fulfillment.yaml) prices orders and accepts shipment notifications. Follow the first four topics below to see where each request enters the service and how the output reaches its next handler.
+
+| Topic | Sent by | Received by |
+| --- | --- | --- |
+| `orders.created` | `POST /orders` | `price` |
+| `orders.priced` | `price` | `receipts` |
+| `shipments.in` | `POST /shipments` | `dispatch` |
+| `shipments.dispatched` | `dispatch` | `shipmentlog` |
+| `simulator.input` | Built-in simulator | `simulator` |
+| `simulator.output` | `simulator` | `audit` |
+
+## Run a documented payload
+
+```sh
+hatch init --from examples/fulfillment.yaml
+cd fulfillment
+hatch events --check
+hatch try orders.created --example
+hatch events --example shipments.in | hatch try shipments.in
+```
+
+The first run sends three units at 1,299 cents each. Look for `orders.priced` with `total_cents` equal to `3897`. The HTTP adapter normally assigns an order ID, so the event example includes `id`. The shipment run uses the request schema’s `order_id` and `tracking_number` fields. The starter handles these two workflows independently.
+
+`hatch events` runs offline. `hatch try` compiles and executes the project’s Go code with an in-memory transport and store. The Go dependencies must be available, and custom handlers can still have external effects. Choose a topic with a `receive` operation.
+
+In the terminal, open `hatch` and choose **Event contracts**. Search by topic or handler with `/`. Choose a topic to print its documented example or open **Try locally**. The editor uses the same payload as `hatch try <topic> --example` and lets you change it before confirming.
+
+`hatch events --example` prints only examples present in the contract. For local testing, `hatch try --example` can also supply simple input for a generic JSON, raw or CloudEvents handler. It wraps CloudEvent data automatically. If several message types share a topic or you use a custom Protobuf type, inspect `hatch events --json` and provide `--data` in the expected format.
+
+**Live smoke test** exercises a running API. The review screen names the route and shows the write. Orders and example submissions leave a receipt. The catalog and key-value flows create and then delete a temporary record. Use **Check running stack** for a read-only check.
+
+## Add a publisher and consumer
+
+Inside a service with an HTTP API, generate a resource and its consumer together.
+
+```sh
+hatch api add-resource Ticket --path /tickets \
+  --properties title:string:required,closed:boolean --publish tickets.changed
+hatch add IndexTicket --type json --consume tickets.changed
+hatch events --example tickets.changed | hatch try tickets.changed
+```
+
+The change event wraps a complete versioned record. The `action` is `created`, `updated` or `deleted`. The embedded `record.data` uses the same schema as the validated request.
+
+```json
+{
+  "action": "created",
+  "record": {
+    "id": "record-42",
+    "revision": 1,
+    "data": {"title": "example", "closed": true}
+  }
+}
+```
+
+For a custom `hatch api add-endpoint ... --publish` operation, the event is the JSON request object. Give it a `--request` schema to document its fields. A generic JSON handler accepts an object. Protoflow exchanges Protobuf messages as ProtoJSON. The contract records the Go type and supplies a sample for the default `structpb.Struct`. CloudEvents identify the envelope type, and raw handlers accept bytes. Hatch leaves unknown payload fields unspecified.
+
+## Read the contract
+
+The service is the subject of each operation. `send` publishes a message and `receive` consumes one. A single topic can have both operations. For example, the `orders` starter sends to `orders.created` from HTTP and consumes it in the same process. Direct storage calls, including `PUT /kv/{key}`, do not create an event.
+
+- `channels` uses logical Protoflow topic names as keys. `operations` uses `send.<topic>` and `receive.<topic>`, so adding a handler on another topic keeps existing IDs stable.
+- Each operation references its channel and messages locally. A publisher’s output describes the message on that channel. For an input-only topic, Hatch documents the consumer’s expected message.
+- `x-hatch-sources` lists senders. `x-hatch-handler` and `x-hatch-kind` identify a consumer. `x-hatch-operation-id` links an event to its HTTP operation. `x-hatch-operation-ids` lists the create, replace and delete operations for a resource. `x-hatch-forward` identifies the output topic of a consumer. `x-hatch-transport` records the recipe’s chosen transport.
+- `info.version` starts at `1.0.0` for the contract. Runtime settings, local addresses, credentials and `.env` are excluded. Review topic names, type names and schemas before sharing a document.
+
+New API services with probes enabled expose `/info/asyncapi.html` and `/info/asyncapi.json`. With the service running, `hatch request /info/asyncapi.json` uses the local configuration. Go embeds `internal/eventcontract/asyncapi.json` in the binary, so rebuild after contract changes.
+
+### Check both directions
+
+```sh
+hatch api routes
+hatch contracts
+hatch api export > openapi.json
+hatch events --check --json > asyncapi.json
+```
+
+A publishing HTTP operation declares `x-hatch-publish`. Each corresponding event message links back to the operation. `hatch contracts` checks both directions, including field types and constraints for generated HTTP publishers, even when both documents are individually valid. `hatch contracts --live` verifies that a probe-enabled service actually serves the current documents. See the [request and receipt walkthrough](WORKFLOW.md).
+
+## Keep changes reviewable
+
+Commit `hatch.yaml`, the generated document and `internal/eventcontract/embed.go` alongside the service. `hatch add` and `hatch api` edits that update the recipe also update a managed document in the same transaction. A dry run previews all affected files. Hatch stops if a local edit would be overwritten.
+
+```sh
+hatch events --check
+hatch events --write --dry-run
+hatch events --write
+git diff -- hatch.yaml internal/eventcontract
+```
+
+`--write` explicitly replaces the JSON using `hatch.yaml`. Save intentional changes elsewhere first. It preserves the Go wrapper and creates it if missing. Older projects can opt in this way. Adding the files alone leaves existing HTTP routes unchanged. See [upgrading an existing service](UPGRADING.md) to merge the HTTP changes.
+
+Use `hatch events --check --json > contract.json` in CI to export only after checks pass. `--check` compares generated bytes, handler registrations, literal subscriptions and generated publication sites. It fails on missing files. `hatch doctor` also checks managed contracts.
+
+If a topic in Go differs from the recipe, reconcile the source and `hatch.yaml`. Regenerating the document alone cannot change Go code. Additional hand-written handlers, dynamic routing, edits to request YAML and changes inside business logic are outside the generator’s model. Keep application-specific examples or overlays in separately maintained files and exercise them in your service tests.

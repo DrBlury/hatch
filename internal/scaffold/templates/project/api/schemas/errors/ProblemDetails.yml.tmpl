@@ -22,9 +22,8 @@ properties:
     example: The requested resource was not found
   instance:
     type: string
-    format: uri
-    description: URI reference that identifies the specific occurrence of the problem.
-    example: "urn:uuid:123e4567-e89b-12d3-a456-426614174000"
+    description: Escaped path for the request, without its query.
+    example: "/orders/example"
   traceId:
     type: string
     description: Correlation identifier to trace this problem in logs.
@@ -37,12 +36,13 @@ properties:
 required:
   - status
   - title
+  - traceId
 additionalProperties: false
 example:
   type: "https://httpstatuses.io/404"
   title: Resource not found
   status: 404
   detail: The requested resource was not found
-  instance: "urn:uuid:123e4567-e89b-12d3-a456-426614174000"
+  instance: "/orders/example"
   traceId: 123e4567-e89b-12d3-a456-426614174000
   timestamp: "2020-12-31T23:59:59Z"

@@ -2,6 +2,9 @@ package tryflow
 
 import (
 	"bytes"
+	{{if or .Orders (eq .Template "cache") .Worker .Examples .WithSimulator}}
+	"context"
+	{{end}}
 	"errors"
 	"io"
 	"strings"
@@ -18,6 +21,28 @@ func TestTraceWriteError(t *testing.T) {
 		t.Fatalf("trace write: %v, captured: %v", err, bus.failure)
 	}
 }
+
+{{if or .Orders (eq .Template "cache") .Worker .Examples .WithSimulator}}
+func TestCancelledRun(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	{{if .Orders}}
+	const topic = "orders.created"
+	{{else if eq .Template "cache"}}
+	const topic = "cache.put"
+	{{else if .Worker}}
+	const topic = "jobs.in"
+	{{else if .Examples}}
+	const topic = "example.input"
+	{{else}}
+	const topic = "simulator.input"
+	{{end}}
+	if err := Run(ctx, topic, []byte("{}"), false, io.Discard); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled run: %v", err)
+	}
+}
+
+{{end}}
 
 func TestHandlers(t *testing.T) {
 	var trace bytes.Buffer

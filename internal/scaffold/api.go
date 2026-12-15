@@ -1,9 +1,11 @@
 package scaffold
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"go/ast"
+	"maps"
 	"net/http"
 	"path"
 	"regexp"
@@ -11,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"gopkg.in/yaml.v3"
 )
 
@@ -49,7 +52,7 @@ func (s Schema) Add(f Files) error {
 	if s.Type == "" {
 		s.Type = "types"
 	}
-	if err := s.generate(f); err != nil {
+	if _, err := s.generate(f); err != nil {
 		return err
 	}
 	if err := Reindex(f); err != nil {
@@ -58,15 +61,15 @@ func (s Schema) Add(f Files) error {
 	return f.record(func(p *Project) { p.Schemas = append(p.Schemas, s) })
 }
 
-func (s Schema) generate(f Files) error {
+func (s Schema) generate(f Files) (object, error) {
 	if err := ValidateIdentifier(s.Name); err != nil {
-		return err
+		return nil, err
 	}
 	if s.Type == "" {
 		s.Type = "types"
 	}
 	if !slices.Contains([]string{"types", "requests", "errors", "responses"}, s.Type) {
-		return fmt.Errorf("invalid schema type %q", s.Type)
+		return nil, fmt.Errorf("invalid schema type %q", s.Type)
 	}
 	properties := object{}
 	sample := object{}
@@ -75,15 +78,15 @@ func (s Schema) generate(f Files) error {
 		for _, field := range strings.Split(s.Properties, ",") {
 			parts := strings.Split(strings.TrimSpace(field), ":")
 			if len(parts) < 2 || len(parts) > 3 || !identifier.MatchString(parts[0]) {
-				return fmt.Errorf("invalid property %q, use name:type[:required]", field)
+				return nil, fmt.Errorf("invalid property %q, use name:type[:required]", field)
 			}
 			name, kind := parts[0], parts[1]
 			if _, exists := properties[name]; exists {
-				return fmt.Errorf("duplicate property %s", name)
+				return nil, fmt.Errorf("duplicate property %s", name)
 			}
 			example, ok := exampleValues[kind]
 			if !ok {
-				return fmt.Errorf("unsupported property type %q", kind)
+				return nil, fmt.Errorf("unsupported property type %q", kind)
 			}
 			sample[name] = example
 			property := object{"type": kind}
@@ -97,7 +100,7 @@ func (s Schema) generate(f Files) error {
 					required = append(required, name)
 				case "optional", "false":
 				default:
-					return fmt.Errorf("invalid required flag in %q", field)
+					return nil, fmt.Errorf("invalid required flag in %q", field)
 				}
 			}
 		}
@@ -111,12 +114,12 @@ func (s Schema) generate(f Files) error {
 	}
 	data, err := yaml.Marshal(schema)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err = f.create(schemas+s.Type+"/"+s.Name+".yml", data); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return sample, nil
 }
 
 var segment = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$`)
@@ -142,16 +145,12 @@ func pathParams(route string) ([]string, error) {
 	return params, nil
 }
 
-func (e Endpoint) Add(f Files) error {
-	if err := ValidateIdentifier(e.Name); err != nil {
-		return err
-	}
+// Both OpenAPI and AsyncAPI describe the same mounted route and request.
+// Call after validating the endpoint name.
+func (e Endpoint) defaults() Endpoint {
 	e.Method = strings.ToLower(e.Method)
 	if e.Method == "" {
 		e.Method = "get"
-	}
-	if !slices.Contains(methods, e.Method) {
-		return fmt.Errorf("unsupported HTTP method %q", e.Method)
 	}
 	if e.Path == "" {
 		e.Path = strings.ToLower(e.Name)
@@ -159,15 +158,39 @@ func (e Endpoint) Add(f Files) error {
 	if !strings.HasPrefix(e.Path, "/") {
 		e.Path = "/" + e.Path
 	}
+	if e.OperationID == "" {
+		e.OperationID = e.Method + strings.ToUpper(e.Name[:1]) + e.Name[1:]
+	}
+	e.RequestBody = e.RequestBody || e.Request != "" || e.Publish != ""
+	if e.RequestBody && e.Request == "" {
+		e.Request = e.Response
+	}
+	return e
+}
+
+func (e Endpoint) Add(project Files) error {
+	// Stage the route and indexes together so the response can be resolved
+	// through its actual OpenAPI references before committing the change.
+	f := maps.Clone(project)
+	if err := ValidateIdentifier(e.Name); err != nil {
+		return err
+	}
+	e = e.defaults()
+	if !slices.Contains(methods, e.Method) {
+		return fmt.Errorf("unsupported HTTP method %q", e.Method)
+	}
 	params, err := pathParams(e.Path)
 	if err != nil {
 		return err
 	}
-	if e.OperationID == "" {
-		e.OperationID = e.Method + strings.ToUpper(e.Name[:1]) + e.Name[1:]
-	}
 	if err = ValidateIdentifier(e.OperationID); err != nil {
 		return err
+	}
+	method := "Handle" + strings.ToUpper(e.OperationID[:1]) + e.OperationID[1:]
+	// Avoid shadowing promoted methods on APIWeaver's embedded responder.
+	switch method {
+	case "HandleAPIError", "HandleInternalServerError", "HandleBadRequestError", "HandleUnauthorizedError", "HandleErrors":
+		return fmt.Errorf("operation ID %q conflicts with APIWeaver's %s, choose a different --operation-id", e.OperationID, method)
 	}
 	if e.Summary == "" {
 		e.Summary = e.Name
@@ -185,12 +208,8 @@ func (e Endpoint) Add(f Files) error {
 			return fmt.Errorf("publishing endpoints need a current Hatch service")
 		}
 	}
-	e.RequestBody = e.RequestBody || e.Request != "" || e.Publish != ""
 	if e.Method == "get" && e.RequestBody {
 		return fmt.Errorf("GET cannot have a request body")
-	}
-	if e.RequestBody && e.Request == "" {
-		e.Request = e.Response
 	}
 	if err = Reindex(f); err != nil {
 		return err
@@ -233,12 +252,28 @@ func (e Endpoint) Add(f Files) error {
 	if e.Publish != "" {
 		status = http.StatusAccepted
 	}
-	responses := object{strconv.Itoa(status): object{"description": e.Summary, "content": content(e.Response)},
-		"400": object{"description": "Request validation failed"}}
+	problem := func(description string) object {
+		response := object{"description": description}
+		if types["ProblemDetails"] != nil {
+			response["content"] = object{"application/problem+json": object{"schema": object{"$ref": prefix + "ProblemDetails"}}}
+		}
+		return response
+	}
+	success := object{"description": e.Summary, "content": content(e.Response)}
+	responses := object{strconv.Itoa(status): success,
+		"400": problem("Request validation failed")}
+	if e.RequestBody {
+		responses["413"] = problem("Body exceeds the configured limit")
+		responses["415"] = problem("Expected application/json")
+	}
 	if e.Publish != "" {
-		responses["503"] = object{"description": "Could not publish event"}
+		success["headers"] = object{"Hatch-Event": object{"description": "Publication acknowledged by the service", "schema": object{"type": "string", "enum": []string{"published"}}}}
+		responses["503"] = problem("Could not publish event")
 	}
 	op := object{"operationId": e.OperationID, "summary": e.Summary, "tags": []string{e.Tag}, "responses": responses}
+	if e.Publish != "" {
+		op["x-hatch-publish"] = e.Publish
+	}
 	if e.Description != "" {
 		op["description"] = e.Description
 	}
@@ -272,24 +307,21 @@ func (e Endpoint) Add(f Files) error {
 		return err
 	}
 
-	var example any
-	if e.Response != "" {
-		var schema object
-		if err = yaml.Unmarshal(f[path.Join(schemas, types[e.Response]["$ref"])], &schema); err != nil {
-			return err
+	echo := e.RequestBody && (e.Response == "" || e.Request == e.Response)
+	var sample []byte
+	if e.Response != "" && !echo {
+		source := path.Join(schemas, types[e.Response]["$ref"])
+		sample, err = e.responseExample(f, status, source)
+		if err != nil {
+			return fmt.Errorf("response schema %q: add a valid top-level example to %s or choose another --response: %w",
+				e.Response, source, err)
 		}
-		example = schema["example"]
 	}
-	sample, err := json.Marshal(example)
-	if err != nil {
-		return err
-	}
-	method := "Handle" + strings.ToUpper(e.OperationID[:1]) + e.OperationID[1:]
 	data, err = templates.ReadFile("templates/endpoint.go.tmpl")
 	if err != nil {
 		return err
 	}
-	args := object{"Method": method, "Endpoint": e, "Status": status, "Params": params, "Example": string(sample), "Echo": e.RequestBody && (e.Response == "" || e.Request == e.Response)}
+	args := object{"Method": method, "Endpoint": e, "Status": status, "Params": params, "Example": string(sample), "Echo": echo}
 	if err = f.render(apiHandlers+"/"+goFile(e.OperationID, "endpoint"), data, args); err != nil {
 		return err
 	}
@@ -298,7 +330,86 @@ func (e Endpoint) Add(f Files) error {
 	}); err != nil {
 		return err
 	}
-	return f.record(func(p *Project) { p.Endpoints = append(p.Endpoints, e) })
+	if err = f.record(func(p *Project) { p.Endpoints = append(p.Endpoints, e) }); err != nil {
+		return err
+	}
+	maps.Copy(project, f)
+	return nil
+}
+
+func (e Endpoint) responseExample(f Files, status int, source string) ([]byte, error) {
+	spec, err := f.OpenAPI(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	op := spec.Paths.Value(e.Path).GetOperation(strings.ToUpper(e.Method))
+	schema := op.Responses.Status(status).Value.Content["application/json"].Schema.Value
+	// Preserve explicit nulls and large integer IDs. The resolved OpenAPI
+	// model represents numbers as float64 and does not distinguish an absent
+	// example from one explicitly set to null.
+	var raw object
+	if err := yaml.Unmarshal(f[source], &raw); err != nil {
+		return nil, err
+	}
+	example, declared := raw["example"]
+	if !declared {
+		example = inferResponse(schema, make(map[*openapi3.Schema]bool))
+	}
+	data, err := json.Marshal(example)
+	if err != nil {
+		return nil, err
+	}
+	var value any
+	if err := json.Unmarshal(data, &value); err != nil {
+		return nil, err
+	}
+	if err := schema.VisitJSON(value, openapi3.VisitAsResponse()); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// Older resource schemas have no record example, but reference an input
+// schema that does. Build required fields from resolved references and let
+// response validation reject anything that needs a domain-specific example.
+func inferResponse(schema *openapi3.Schema, active map[*openapi3.Schema]bool) any {
+	switch {
+	case schema.Example != nil:
+		return schema.Example
+	case schema.Nullable:
+		return nil
+	case schema.Default != nil:
+		return schema.Default
+	case len(schema.Enum) > 0:
+		return schema.Enum[0]
+	case active[schema]:
+		return nil
+	case schema.Type.Permits("object"):
+		active[schema] = true
+		defer delete(active, schema)
+		record := object{}
+		for _, name := range schema.Required {
+			if field := schema.Properties[name]; field != nil && !field.Value.WriteOnly {
+				record[name] = inferResponse(field.Value, active)
+			}
+		}
+		return record
+	case schema.Type.Is("array"):
+		return []any{}
+	case schema.Type.Is("integer") || schema.Type.Is("number"):
+		if schema.Min != nil {
+			return *schema.Min
+		}
+		if schema.Max != nil {
+			return *schema.Max
+		}
+		return float64(1)
+	case schema.Type.Is("string"):
+		return "example"
+	case schema.Type.Is("boolean"):
+		return true
+	}
+	return nil
 }
 
 func mount(f Files, call func(mux, receiver string) string) error {

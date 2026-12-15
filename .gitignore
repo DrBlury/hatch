@@ -15,8 +15,9 @@
 coverage.out
 coverage.html
 
-# Go workspace file
+# Go workspace files
 go.work
+go.work.sum
 
 # IDE
 .idea/

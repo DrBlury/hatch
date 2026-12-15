@@ -20,8 +20,36 @@ tasks:
           echo "$files"
           exit 1
         fi
+      - go mod verify
+      - go mod tidy -diff
       - go vet ./...
-      - go test -race -mod=readonly -timeout=2m ./...
+      - go test -race -mod=readonly -count=1 -timeout=3m ./...
+  events:
+    desc: Show senders and consumers from the event contract
+    cmds:
+      - hatch events
+  contracts:
+    desc: Compare local event contracts, HTTP operations and Go registrations
+    cmds:
+      - hatch contracts
+  {{- if .WithAPIWeaver}}
+  routes:
+    desc: List HTTP routes, access and outgoing topics
+    cmds:
+      - hatch api routes
+  {{- if .WithInfraEndpoints}}
+  contracts-live:
+    desc: Compare local contracts with the running service
+    cmds:
+      - hatch contracts --live
+  {{- end}}
+  {{- if or .Submissions (eq .Template "catalog") .WithKVAPI}}
+  smoke:
+    desc: Exercise the running service with a sample write
+    cmds:
+      - hatch smoke
+  {{- end}}
+  {{- end}}
   setup:
     desc: Prepare this clone's private environment
     cmds:

@@ -54,9 +54,17 @@ Select **Configure environment** inside a project or run `hatch setup -i`. Use `
 
 ![Review of a session key rotation, a local port change and a log level change](../assets/environment.png)
 
+## Follow a request
+
+Open **HTTP routes** in a generated API. Type `/post /orders` to filter by method and path. Press Enter to open the route, then choose **Follow event**. The topic view shows producers, the consumer, any next topic and an example when available.
+
+![Event browser for an orders service](../assets/terminal-events.png)
+
+**Try locally** opens an editable message. Confirm the review to run the handlers with isolated transport and storage. **Compare live** reads both documents from a running service. **Live smoke test** shows exactly what it will write and waits for confirmation. `Ctrl+B` goes back a step. `Esc` clears an active search or returns to the project menu.
+
 ## Develop with live logs
 
-Run `hatch dev --deps` to start dependencies and the service together. If dependencies are running already, use `hatch dev`. It compiles the service, runs it in the module root, and watches Go source, API contracts, browser assets, module files and `.env`. It ignores build output, database files and Go test files.
+Run `hatch dev --deps` to start dependencies and the service together. If dependencies are running already, use `hatch dev`. It compiles the service, runs it in the module root, and watches Go source, API contracts, browser assets, module files and `.env`. It ignores build output, database files and Go test files. A [project-local Go workspace](../CONTRIBUTING.md#test-local-library-changes) also enables rebuilds after APIWeaver and Protoflow edits.
 
 ![Development console with live prices and simulator events from a running service](../assets/dev.png)
 

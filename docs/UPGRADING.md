@@ -1,0 +1,69 @@
+# Updating an existing Hatch service
+
+A generated module is your application. Updating the CLI leaves that application, its dependencies, local secrets and data untouched. Use a clean branch and review any local edits before bringing in newer templates.
+
+## Compare first
+
+```sh
+hatch diff
+hatch diff --json
+hatch diff --file handlers/registry.go
+```
+
+The comparison replays `hatch.yaml` in memory. It lists changed, missing and skipped generated paths and compares the APIWeaver and Protoflow pins in `go.mod`. A replacement is flagged without printing its target. The report ignores line-ending changes, `go.sum`, the input recipe and local `.env`. It cannot tell which differences are intentional. Files outside the generated plan, such as a removed template or your own packages, require a separate review.
+
+`--file` prints the pristine version only. To compare it with your own source in a shell, redirect to a new temporary file. Redirecting to the original path would truncate your file.
+
+```sh
+preview="$(mktemp)"
+hatch diff --file handlers/registry.go > "$preview"
+git diff --no-index -- handlers/registry.go "$preview"
+```
+
+A difference produces exit code 1 from `git diff --no-index`. The Hatch report itself treats ordinary project changes as information. Review any skipped paths manually.
+
+## Add event documentation on its own
+
+```sh
+hatch doctor --skip-tests
+hatch events --write --dry-run
+hatch events --write
+hatch events --check
+```
+
+The explicit write regenerates `internal/eventcontract/asyncapi.json` and adds the embed wrapper if needed. Preserve any intentional custom documentation before writing. A worker can use this file immediately. An older HTTP service still needs server integration to serve the new document.
+
+## Integrate the current service templates
+
+For a larger change, generate a clean sibling without touching the application. This example starts at the application root and keeps the original module path, project name and recipe.
+
+```sh
+source_dir="$(pwd)"
+preview_dir="$(mktemp -d)"
+(cd "$preview_dir" && hatch init --from "$source_dir/hatch.yaml")
+```
+
+This creates a separate project and **new** local credentials. Leave its environment and data where they are. Compare individual source directories with a merge tool. Keep your application’s `.env`, Compose project name, custom handlers, migrations, storage volumes, secrets and deployment settings.
+
+| Area | Merge and verify |
+| --- | --- |
+| Go modules | Review `hatch diff --file go.mod` for the tested library pair. Update the two required versions in the application, retain unrelated dependencies and run `go mod tidy`. |
+| Worker lifecycle | Review `internal/app`, `internal/events` and `main.go` together. The host owns process signals. The worker reports readiness and remains available to requests already admitted during HTTP draining. |
+| HTTP | Compare `internal/server`, `api/spec.go` and `internal/apicontract`. Preserve custom routes and allowed origins. Migrate authentication to the router options and register both explorers when using probes. |
+| Event links | Compare `api/resources` and `api/schemas`. Merge the two AsyncAPI documentation routes, `x-hatch-publish` and receipt metadata. Check all custom producers and retain your own operation IDs where they are declared in the recipe. |
+| Correlation | Review `internal/usecase`, the HTTP correlation middleware, receipt types and storage expectations. Keep reading older persisted records that lack a correlation ID. |
+| Tests | Bring over the applicable service tests, especially `internal/eventcontract/contract_test.go`, after the corresponding implementation is present. |
+
+For a worker without HTTP, omit the API changes. Older APIs may pass `hatch doctor` but fail `hatch contracts` because the current recipe expects the documentation endpoints or publisher metadata. Rebuilding indexes alone cannot create a missing handler.
+
+## Validate before switching
+
+```sh
+hatch api regenerate-indexes --dry-run
+hatch contracts
+GOWORK=off hatch doctor
+```
+
+Omit the API command for workers. Inspect any index differences and rerun without `--dry-run` if appropriate. Test changes with disposable data and separate ports. For a rebuilt API with probes, run `hatch contracts --live`. Use `hatch smoke` only where a sample write is acceptable.
+
+Keep the prior binary and a compatible backup when changing persisted data. An application rollback cannot reverse a schema migration or restore a discarded volume. Check [local setup](SETUP.md) before rotating credentials and [the event guide](EVENTS.md) before changing payloads.

@@ -11,6 +11,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/drblury/apiweaver/responder"
 )
 
 // Collection is mounted behind the application's OpenAPI request validator.
@@ -29,32 +32,39 @@ func (c Collection) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+c.Path+"/{id}", c.remove)
 }
 
-func respond(w http.ResponseWriter, status int, data any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(data)
+var responses = responder.NewResponder()
+
+// Only predefined, client-safe messages reach the responder. Older versions
+// of APIWeaver also include the request query in problem instances.
+func writeProblem(w http.ResponseWriter, r *http.Request, status int, detail string) {
+	if r.URL.RawQuery != "" {
+		r = r.Clone(r.Context())
+		r.URL.RawQuery = ""
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	responses.HandleAPIError(w, r, status, errors.New(detail))
 }
 
-func problem(w http.ResponseWriter, err error) bool {
+func storeProblem(w http.ResponseWriter, r *http.Request, err error) bool {
 	if err == nil {
 		return false
 	}
 	switch {
 	case errors.Is(err, ErrNotFound):
-		http.Error(w, "record not found", http.StatusNotFound)
+		writeProblem(w, r, http.StatusNotFound, "Record not found.")
 	case errors.Is(err, ErrConflict):
-		http.Error(w, "record changed, fetch it again", http.StatusPreconditionFailed)
+		writeProblem(w, r, http.StatusPreconditionFailed, "The record changed or was removed. Fetch it again before retrying.")
 	case errors.Is(err, ErrFull):
-		http.Error(w, "local collection full", http.StatusServiceUnavailable)
+		writeProblem(w, r, http.StatusServiceUnavailable, "The local collection is full.")
 	default:
-		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
+		writeProblem(w, r, http.StatusServiceUnavailable, "The record store is unavailable.")
 	}
 	return true
 }
 
-func respondRecord(w http.ResponseWriter, status int, r Record) {
-	w.Header().Set("ETag", fmt.Sprintf("%q", strconv.FormatInt(r.Revision, 10)))
-	respond(w, status, r)
+func respondRecord(w http.ResponseWriter, r *http.Request, status int, record Record) {
+	w.Header().Set("ETag", fmt.Sprintf("%q", strconv.FormatInt(record.Revision, 10)))
+	responses.RespondWithJSON(w, r, status, record)
 }
 
 // A client may supply one strong ETag from a read, or * for any current record.
@@ -74,16 +84,16 @@ func revision(w http.ResponseWriter, r *http.Request) (int64, bool) {
 			return n, true
 		}
 	}
-	http.Error(w, "expected a single ETag from GET", http.StatusBadRequest)
+	writeProblem(w, r, http.StatusBadRequest, "Use a single strong ETag from GET or * for If-Match.")
 	return 0, false
 }
 
 func (c Collection) read(w http.ResponseWriter, r *http.Request) {
 	record, err := c.Store.Get(r.Context(), r.PathValue("id"))
-	if problem(w, err) {
+	if storeProblem(w, r, err) {
 		return
 	}
-	respondRecord(w, http.StatusOK, record)
+	respondRecord(w, r, http.StatusOK, record)
 }
 
 func (c Collection) list(w http.ResponseWriter, r *http.Request) {
@@ -92,13 +102,13 @@ func (c Collection) list(w http.ResponseWriter, r *http.Request) {
 	if q.Has("limit") {
 		n, err := strconv.Atoi(q.Get("limit"))
 		if err != nil || n < 1 || n > 100 {
-			http.Error(w, "limit must be 1 to 100", http.StatusBadRequest)
+			writeProblem(w, r, http.StatusBadRequest, "Use a limit between 1 and 100.")
 			return
 		}
 		limit = n
 	}
 	records, err := c.Store.List(r.Context(), q.Get("after"), limit+1)
-	if problem(w, err) {
+	if storeProblem(w, r, err) {
 		return
 	}
 	page := struct {
@@ -109,24 +119,32 @@ func (c Collection) list(w http.ResponseWriter, r *http.Request) {
 		page.Items = records[:limit]
 		page.Next = page.Items[limit-1].ID
 	}
-	respond(w, http.StatusOK, page)
+	responses.RespondWithJSON(w, r, http.StatusOK, page)
 }
 
 func (c Collection) write(w http.ResponseWriter, r *http.Request) {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-	body := bytes.TrimSpace(raw)
-	if err != nil || len(body) == 0 || body[0] != '{' || !json.Valid(body) {
-		http.Error(w, "expected a JSON object up to 1 MiB", http.StatusBadRequest)
+	// The router enforces APP_SERVER_BODY_LIMIT before OpenAPI validation.
+	// Bound standalone calls at Hatch's maximum supported setting as well.
+	const maxRequestBytes = 64 << 20
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeProblem(w, r, http.StatusRequestEntityTooLarge, "The request body exceeds the configured limit.")
+		return
+	}
+	// Validate the envelope without re-encoding numbers or changing stored bytes.
+	if err != nil || !bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) || !utf8.Valid(body) || !json.Valid(body) {
+		writeProblem(w, r, http.StatusBadRequest, "Provide one JSON object.")
 		return
 	}
 	if r.Method == http.MethodPost {
 		record, err := c.Store.Create(r.Context(), body)
-		if problem(w, err) {
+		if storeProblem(w, r, err) {
 			return
 		}
 		w.Header().Set("Location", c.Path+"/"+record.ID)
 		c.notify(w, r, "created", record)
-		respondRecord(w, http.StatusCreated, record)
+		respondRecord(w, r, http.StatusCreated, record)
 		return
 	}
 	rev, ok := revision(w, r)
@@ -134,11 +152,11 @@ func (c Collection) write(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record, err := c.Store.Replace(r.Context(), r.PathValue("id"), rev, body)
-	if problem(w, err) {
+	if storeProblem(w, r, err) {
 		return
 	}
 	c.notify(w, r, "updated", record)
-	respondRecord(w, http.StatusOK, record)
+	respondRecord(w, r, http.StatusOK, record)
 }
 
 func (c Collection) remove(w http.ResponseWriter, r *http.Request) {
@@ -147,7 +165,7 @@ func (c Collection) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record, err := c.Store.Delete(r.Context(), r.PathValue("id"), rev)
-	if problem(w, err) {
+	if storeProblem(w, r, err) {
 		return
 	}
 	c.notify(w, r, "deleted", record)

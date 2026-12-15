@@ -35,9 +35,9 @@ func (p Project) SampleRequest() string {
 	case !p.WithAPIWeaver:
 		return ""
 	case p.Orders():
-		return `hatch request POST /orders --data '{"sku":"clay","quantity":3,"unit_price_cents":1299}'`
+		return `hatch request POST /orders --wait -i --data '{"sku":"clay","quantity":3,"unit_price_cents":1299}'`
 	case p.Examples():
-		return `hatch request POST /examples --data '{"name":"hello"}'`
+		return `hatch request POST /examples --wait -i --data '{"name":"hello"}'`
 	case p.WithKVAPI:
 		return `hatch request PUT /kv/greeting --include --data '{"value":"hello","ttl_seconds":60}'`
 	case len(p.Resources) > 0:

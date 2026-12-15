@@ -1,0 +1,23 @@
+x-hatch-path: /info/asyncapi.html
+get:
+  tags:
+    - APIInfo
+  summary: Get AsyncAPI documentation as HTML
+  description: Retrieve the AsyncAPI documentation as an interactive HTML page
+  operationId: getAsyncAPIHTML
+  responses:
+    "200":
+      description: The AsyncAPI documentation page
+      content:
+        text/html:
+          schema:
+            type: string
+    "400":
+      description: Bad request
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
+
+  # This API has no security
+  security: []

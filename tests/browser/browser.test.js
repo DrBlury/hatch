@@ -67,6 +67,15 @@ async function startService(t) {
     ],
     { cwd, env },
   );
+  // Patch only the disposable service when working on sibling modules.
+  const local = [
+    ["apiweaver", env.HATCH_TEST_APIWEAVER_DIR],
+    ["protoflow", env.HATCH_TEST_PROTOFLOW_DIR],
+  ].filter(([, path]) => path);
+  for (const [module, path] of local) {
+    execFileSync("go", ["mod", "edit", "-replace", `github.com/drblury/${module}=${resolve(root, path)}`], { cwd, env });
+  }
+  if (local.length) execFileSync("go", ["mod", "tidy"], { cwd, env });
   execFileSync("go", ["build", "-mod=readonly", "-o", service, "."], { cwd, env });
   const token = (await readFile(join(cwd, ".env"), "utf8")).match(/^HATCH_API_TOKEN=([a-f0-9]{64})$/m)?.[1];
   assert.ok(token, "missing local API token");
@@ -146,9 +155,18 @@ async function frontend(p, api, token) {
       method: "PUT", headers: { ...headers, "If-Match": etag },
       body: JSON.stringify({ title: "Edited" }),
     });
-    return { denied: denied.status, receipt: placed.headers.get("Location"), etag, updated: updated.status };
+    return {
+      denied: denied.status,
+      receipt: placed.headers.get("Location"),
+      requestID: placed.headers.get("X-Request-ID"),
+      event: placed.headers.get("Hatch-Event"),
+      etag,
+      updated: updated.status,
+    };
   }, { api, token });
   assert.equal(result.denied, 401);
+  assert.match(result.requestID, /^[0-9A-Z]{26}$/);
+  assert.equal(result.event, "published");
   assert.match(result.receipt, /^\/orders\/[^/]+$/);
   assert.equal(result.etag, '"1"');
   assert.equal(result.updated, 200);
@@ -180,15 +198,32 @@ async function explorer(p, api, width, token) {
   assert.match(await p.locator("#feedback").innerText(), /HATCH_API_TOKEN/);
   await input.fill("wrong-token");
   await send(401);
+  const rejection = JSON.parse(await p.locator("#output").innerText());
+  assert.equal(rejection.status, 401);
+  assert.ok(rejection.traceId && (await p.locator("#headers").innerText()).includes(rejection.traceId));
   await input.fill(token);
   await p.locator("#copy").click();
   await p.waitForFunction(() => window.copiedExample?.includes("$HATCH_API_TOKEN"));
   const copied = await p.evaluate(() => window.copiedExample);
   assert.ok(!copied.includes(token), "curl example exposed the secret");
   await send(202);
+  const headers = await p.locator("#headers").innerText();
+  const requestID = headers.match(/X-Request-ID ([0-9A-Z]{26})/)?.[1];
+  assert.ok(requestID, "no request ID on accepted order");
+  assert.match(headers, /Hatch-Event published/);
+  // Make delivery visibly asynchronous even on a fast in-memory transport.
+  // Only delay the first GET. The submission and final receipt are real.
+  await p.route(api + "/orders/*", route => {
+    assert.equal(route.request().method(), "GET");
+    return route.fulfill({ status: 404, json: { status: 404, title: "Not ready" } });
+  }, { times: 1 });
   await p.locator("#follow").click();
   await wait(200);
-  assert.equal(JSON.parse(await p.locator("#output").innerText()).total_cents, 3897);
+  assert.match(await p.locator("#delivery").innerText(), /matches the original request ID/);
+  const receipt = JSON.parse(await p.locator("#output").innerText());
+  assert.equal(receipt.total_cents, 3897);
+  assert.equal(receipt.correlation_id, requestID);
+  assert.ok(!(await p.locator("#headers").innerText()).includes(requestID), "receipt read reused the submission ID");
   if (width > 800) {
     await p.locator("#filter").fill("tickets");
     assert.equal(await p.locator("#routes button").count(), 5);
@@ -235,6 +270,39 @@ async function explorer(p, api, width, token) {
   await select("GET /kv/{key}");
   await send(404);
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width);
+}
+
+async function events(p, api, width) {
+  await p.goto(api + "/info/openapi.html#createOrder");
+  await p.locator("#topic-link").filter({ hasText: "orders.created" }).click();
+  await p.waitForURL(api + "/info/asyncapi.html#orders.created");
+  await p.locator("#channels button").first().waitFor();
+  assert.equal(await p.locator("#open-spec").evaluate((a) => a.href), api + "/info/asyncapi.json");
+  assert.equal(await p.locator("#address").innerText(), "orders.created");
+  assert.equal(await p.locator("#messages a").first().evaluate((a) => a.href), api + "/info/openapi.html#createOrder");
+  await p.locator("#local button").click();
+  await p.waitForFunction(() => window.copiedExample === "hatch try orders.created --example");
+  await p.locator("#journey a").filter({ hasText: "orders.priced" }).click();
+  await p.locator("#address").filter({ hasText: "orders.priced" }).waitFor();
+  await p.locator("#journey a").filter({ hasText: "orders.created" }).click();
+  await p.locator("#address").filter({ hasText: "orders.created" }).waitFor();
+  await p.locator("#filter").fill("orders.priced");
+  const matches = p.locator("#channels button:visible");
+  assert.equal(await matches.count(), 1);
+  await matches.first().click();
+  assert.equal(await p.locator("#address").innerText(), "orders.priced");
+  assert.match(await p.locator("#messages").textContent(), /total_cents/);
+  await p.reload();
+  await p.locator("#address").filter({ hasText: "orders.priced" }).waitFor();
+  await p.locator("#filter").fill("nothing matches");
+  assert.equal(await matches.count(), 0);
+  await p.locator("#filter").fill("simulator.input");
+  await matches.first().click();
+  assert.equal(await p.locator("#address").innerText(), "simulator.input");
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width);
+  await p.locator("#http-link").click();
+  await p.waitForURL(api + "/info/openapi.html*");
+  await p.locator("#body").waitFor();
 }
 
 test("generated monitoring and API pages", async (t) => {
@@ -291,6 +359,7 @@ test("generated monitoring and API pages", async (t) => {
           assert.ok(!retained.includes(token), "token persisted in browser storage");
           await p.reload();
           assert.ok(!(await p.locator("#token").inputValue()), "token persisted after reload");
+          await events(p, api, width);
           assert.deepEqual(errors, []);
         });
       }

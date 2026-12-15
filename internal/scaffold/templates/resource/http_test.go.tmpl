@@ -10,7 +10,22 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/drblury/apiweaver/responder"
 )
+
+func checkProblem(t *testing.T, w *httptest.ResponseRecorder, status int) {
+	t.Helper()
+	var problem responder.ProblemDetails
+	if w.Code != status || w.Header().Get("Content-Type") != "application/problem+json" ||
+		json.Unmarshal(w.Body.Bytes(), &problem) != nil || problem.Status != status ||
+		problem.Title == "" || problem.Detail == "" || problem.TraceID == "" {
+		t.Fatalf("expected a %d JSON problem, got %d %.400s", status, w.Code, w.Body)
+	}
+	if id := w.Header().Get("X-Request-ID"); id != "" && id != problem.TraceID {
+		t.Fatalf("request ID %q differs from trace ID %q", id, problem.TraceID)
+	}
+}
 
 func TestCollection(t *testing.T) {
 	mux := http.NewServeMux()
@@ -36,6 +51,9 @@ func TestCollection(t *testing.T) {
 		mux.ServeHTTP(w, req)
 		if w.Code != want {
 			t.Fatalf("%s %s: %d %s, expected %d", method, path, w.Code, w.Body, want)
+		}
+		if want >= 400 {
+			checkProblem(t, w, want)
 		}
 		return w
 	}
@@ -75,6 +93,51 @@ func TestCollection(t *testing.T) {
 	call("GET", first, "", "", 404)
 	if published != 4 {
 		t.Fatalf("%d notifications", published)
+	}
+}
+
+type failedStore struct {
+	Store
+	failure error
+}
+
+func (s failedStore) Get(context.Context, string) (Record, error) {
+	return Record{}, s.failure
+}
+
+func TestStoreProblems(t *testing.T) {
+	for _, failure := range []error{ErrFull, errors.New("private credentials")} {
+		mux := http.NewServeMux()
+		Collection{Path: "/records", Store: failedStore{failure: failure}}.Mount(mux)
+		req := httptest.NewRequest(http.MethodGet, "/records/abc?token=private", nil)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		checkProblem(t, w, http.StatusServiceUnavailable)
+		if strings.Contains(w.Body.String(), "private") || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("leaked internal error or cacheable response")
+		}
+	}
+}
+
+func TestRecordBodyLimitAndPrecision(t *testing.T) {
+	store := NewMemory()
+	mux := http.NewServeMux()
+	Collection{Path: "/records", Store: store}.Mount(mux)
+	body := " \n" + `{"amount":9007199254740993,"text":"` + strings.Repeat("x", 1<<20) + `"}` + "\n"
+	post := func(limit int64) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/records", strings.NewReader(body))
+		req.ContentLength = -1
+		w := httptest.NewRecorder()
+		http.MaxBytesHandler(mux, limit).ServeHTTP(w, req)
+		return w
+	}
+	checkProblem(t, post(int64(len(body)-1)), http.StatusRequestEntityTooLarge)
+	if w := post(int64(len(body))); w.Code != http.StatusCreated {
+		t.Fatalf("body at configured limit returned %d", w.Code)
+	}
+	page, err := store.List(t.Context(), "", 2)
+	if err != nil || len(page) != 1 || string(page[0].Data) != body {
+		t.Fatalf("expected one unchanged stored input, found %d records, err %v", len(page), err)
 	}
 }
 

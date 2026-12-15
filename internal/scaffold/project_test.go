@@ -42,7 +42,7 @@ func TestTemplatesAndTransports(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, name := range []string{"main.go", "go.mod", "README.md", ".gitignore", ".dockerignore", "taskfile.yml", ".pre-commit-config.yaml", "Dockerfile", "docker-compose.yml", ".github/workflows/ci.yml", Manifest, ".env", ".env.example", registry, "internal/app/app.go", "internal/app/bootstrap.go", "internal/app/config.go", "internal/usecase/usecase.go", "internal/events/events_setup.go", "internal/events/config.go", "internal/events/validator.go", "cmd/try/main.go", "internal/tryflow/try_test.go"} {
+				for _, name := range []string{"main.go", "go.mod", "README.md", "CONTRIBUTING.md", "internal/eventcontract/contract_test.go", AsyncAPIFile, ".gitignore", ".dockerignore", "taskfile.yml", ".pre-commit-config.yaml", "Dockerfile", "docker-compose.yml", ".github/workflows/ci.yml", Manifest, ".env", ".env.example", registry, "internal/app/app.go", "internal/app/bootstrap.go", "internal/app/config.go", "internal/usecase/usecase.go", "internal/events/events_setup.go", "internal/events/config.go", "internal/events/validator.go", "cmd/try/main.go", "internal/tryflow/try_test.go"} {
 					if len(f[name]) == 0 {
 						t.Errorf("%s missing or empty", name)
 					}

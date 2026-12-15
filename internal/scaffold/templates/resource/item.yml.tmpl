@@ -1,3 +1,12 @@
+{{- define "problem" }}
+      headers:
+        X-Request-ID:
+          schema: {type: string}
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
+{{- end -}}
 x-hatch-path: "{{.Route}}/{id}"
 parameters:
   - name: id
@@ -12,6 +21,8 @@ get:
     "200":
       description: Current record
       headers:
+        X-Request-ID:
+          schema: {type: string}
         ETag:
           schema: {type: string}
       content:
@@ -19,11 +30,12 @@ get:
           schema:
             $ref: "../../schemas/_index.yml#/{{.Name}}"
     "404":
-      description: Record not found
+      description: Record not found{{template "problem"}}
     "503":
-      description: Storage unavailable
+      description: Storage unavailable{{template "problem"}}
 put:
-  operationId: replace{{.Upper}}
+  {{if .Publish}}x-hatch-publish: {{printf "%q" .Publish}}
+  {{end}}operationId: replace{{.Upper}}
   summary: Replace a {{.Name}} record
   tags: ["{{.Name}}"]
   parameters:
@@ -41,6 +53,8 @@ put:
     "200":
       description: Updated record
       headers:
+        X-Request-ID:
+          schema: {type: string}
         ETag:
           schema: {type: string}
         {{if .Publish}}Hatch-Event:
@@ -50,15 +64,20 @@ put:
           schema:
             $ref: "../../schemas/_index.yml#/{{.Name}}"
     "400":
-      description: Invalid request
+      description: Invalid request{{template "problem"}}
+    "413":
+      description: Request exceeds the configured body limit{{template "problem"}}
+    "415":
+      description: A JSON content type is required{{template "problem"}}
     "404":
-      description: Record not found
+      description: Record not found{{template "problem"}}
     "412":
-      description: Revision changed
+      description: Revision changed{{template "problem"}}
     "503":
-      description: Storage unavailable
+      description: Storage unavailable{{template "problem"}}
 delete:
-  operationId: delete{{.Upper}}
+  {{if .Publish}}x-hatch-publish: {{printf "%q" .Publish}}
+  {{end}}operationId: delete{{.Upper}}
   summary: Delete a {{.Name}} record
   tags: ["{{.Name}}"]
   parameters:
@@ -69,14 +88,16 @@ delete:
   responses:
     "204":
       description: Deleted
-      {{if .Publish}}headers:
-        Hatch-Event:
+      headers:
+        X-Request-ID:
+          schema: {type: string}
+        {{if .Publish}}Hatch-Event:
           schema: {type: string, enum: [published, failed]}{{end}}
     "400":
-      description: Invalid ETag
+      description: Invalid ETag{{template "problem"}}
     "404":
-      description: Record not found
+      description: Record not found{{template "problem"}}
     "412":
-      description: Revision changed
+      description: Revision changed{{template "problem"}}
     "503":
-      description: Storage unavailable
+      description: Storage unavailable{{template "problem"}}

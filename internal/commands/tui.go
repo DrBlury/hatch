@@ -54,6 +54,15 @@ func launch(cmd *cobra.Command, _ []string) error {
 				return err
 			}
 			options.Current = &p
+			if p.WithAPIWeaver {
+				options.Routes = func() ([]scaffold.HTTPRoute, error) {
+					doc, err := indexedAPI(cmd.Context(), dir)
+					if err != nil {
+						return nil, err
+					}
+					return scaffold.HTTPRoutes(doc), nil
+				}
+			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -89,6 +98,28 @@ func launch(cmd *cobra.Command, _ []string) error {
 		sub = doctorCmd()
 	case "live":
 		sub = statusCmd()
+	case "smoke":
+		sub = smokeCmd()
+	case "routes":
+		switch r.Operation {
+		case "export":
+			sub = apiExportCmd()
+		case "check", "live":
+			sub = contractsCmd()
+			if r.Operation == "live" {
+				args = []string{"--live"}
+			}
+		default:
+			sub = apiRoutesCmd()
+		}
+	case "events":
+		sub = eventsCmd()
+		switch r.Operation {
+		case "example":
+			args = []string{"--example", r.Topic}
+		case "json", "check":
+			args = []string{"--" + r.Operation}
+		}
 	case "stack":
 		sub = stackCmd()
 		args = []string{r.Operation}

@@ -87,6 +87,15 @@ func (m *wizard) sideWidth() int {
 func (m *wizard) inputWidth() int { return max(3, m.canvasWidth()-m.sideWidth()-9) }
 
 func (m *wizard) mode() string {
+	if m.action == "routes" {
+		return "OpenAPI"
+	}
+	if m.action == "events" {
+		return "AsyncAPI"
+	}
+	if m.action == "smoke" {
+		return "Live smoke test"
+	}
 	return map[string]string{"configure": "Local setup", "quick": "Quick start", "init": "New service", "add": "Add handler", "resource": "New collection", "try": "Try an event", "stack": "Docker Compose", "browse": "Templates", "discover": "Integrations"}[m.action]
 }
 
@@ -143,6 +152,10 @@ func (m *wizard) heading() string {
 		return m.field.label
 	}
 	switch m.current() {
+	case routeActions:
+		return plain(m.endpoint.Method + " " + m.endpoint.Path)
+	case topicActions:
+		return m.topic
 	case home:
 		if m.options.Current != nil {
 			return "Project actions"
@@ -163,6 +176,8 @@ func (m *wizard) heading() string {
 			return "Review your collection"
 		case "try":
 			return "Review your event"
+		case "smoke":
+			return smokeTarget(m.options.Current).label
 		case "stack":
 			return "Review command"
 		}
@@ -171,6 +186,21 @@ func (m *wizard) heading() string {
 }
 
 func (m *wizard) subtitle() string {
+	switch m.current() {
+	case endpoints:
+		return "Search by path, operation, access or topic. Enter opens a route."
+	case routeActions:
+		return routeDetail(m.endpoint)
+	case contracts:
+		if len(m.report.Channels) == 0 {
+			return "No topics yet. Add a handler to document your first event."
+		}
+		return "Select a topic to inspect its message or run a local test."
+	case topicActions:
+		return m.eventFlow(m.topic)
+	case payload:
+		return m.eventHint()
+	}
 	if m.current() == environment && m.input.Focused() {
 		if m.field.id == "secrets" {
 			return "Variable names only. Hatch generates the values."
@@ -195,6 +225,9 @@ func (m *wizard) subtitle() string {
 		}
 		if m.action == "try" {
 			return "Run your Go code with in-memory storage and messaging."
+		}
+		if m.action == "smoke" {
+			return smokeTarget(m.options.Current).detail
 		}
 		if m.action == "stack" {
 			return "Run Docker Compose in the current project."
@@ -235,7 +268,6 @@ func (m *wizard) subtitle() string {
 		browse:       "Choose a starting point and customize it.",
 		discover:     "Pick an integration to start a new service with it enabled.",
 		event:        "Choose a registered handler to run without a broker.",
-		payload:      "Edit the sample to send through the selected handler.",
 		stack:        "Choose a Docker Compose operation. Review before running.",
 	}[m.current()]
 }
@@ -270,7 +302,7 @@ func (m *wizard) contextNote() string {
 	case change:
 		return "For example, tickets.changed includes the action, record ID, revision and data."
 	case payload:
-		return "Input topic  ·  " + m.topic
+		return m.eventFlow(m.topic)
 	}
 	return ""
 }
@@ -349,6 +381,9 @@ func (m *wizard) row(row item, index, width int) string {
 	}
 	if m.current() == environment || m.action == "configure" && m.current() == review {
 		labelWidth = min(22, max(12, width/2-2))
+	}
+	if m.current() == endpoints {
+		labelWidth = min(36, max(21, width/2-2))
 	}
 	if m.current() == profiles {
 		labelWidth = 14
@@ -473,6 +508,12 @@ func (m *wizard) list(w, h int) []string {
 		if m.action == "stack" {
 			detail = "hatch stack " + m.operation
 		}
+		if m.action == "smoke" {
+			detail = "hatch smoke   ·   Check running stack is available for read-only checks."
+		}
+		if m.action == "try" {
+			detail = m.eventFlow(m.topic)
+		}
 	}
 	if m.current() == home && m.options.Current == nil && h >= 15 {
 		lines = append(lines, "")
@@ -501,6 +542,14 @@ func (m *wizard) list(w, h int) []string {
 			switch m.current() {
 			case starter, browse:
 				label = "EVENT FLOW"
+			case contracts, event:
+				if !strings.HasPrefix(selected.id, "#") {
+					label = "EVENT FLOW"
+				}
+			case endpoints:
+				if !strings.HasPrefix(selected.id, "#") {
+					label = "OPERATION"
+				}
 			case profiles:
 				label = "INCLUDED"
 			case environment:
@@ -516,6 +565,13 @@ func (m *wizard) list(w, h int) []string {
 		}
 		for _, s := range note(detail, w-2, h-len(lines)) {
 			lines = append(lines, "  "+muted.Render(s))
+		}
+		if m.current() == contracts || m.current() == event || m.current() == topicActions {
+			topic := selected.id
+			if m.current() == topicActions {
+				topic = m.topic
+			}
+			lines = m.previewMessage(lines, topic, w, h)
 		}
 	}
 	return section(lines, w, h)
@@ -604,6 +660,9 @@ func (m *wizard) footer(w int) string {
 		apply = "confirm"
 		if m.cursor > 0 {
 			apply = "edit"
+			if m.action == "smoke" {
+				apply = "cancel"
+			}
 		}
 	}
 	if m.editing {

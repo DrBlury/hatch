@@ -4,9 +4,9 @@
 [![Go Version](https://img.shields.io/github/go-mod/go-version/drblury/hatch?filename=go.mod)](https://go.dev/)
 [![License](https://img.shields.io/github/license/drblury/hatch)](LICENSE)
 
-**Go from an empty directory to a running Go service in one command.** Hatch builds the API, [Protoflow](https://github.com/DrBlury/protoflow) handlers, storage, local infrastructure and tests. The result is a Go module you own, with a recipe you can share.
+**Go from an empty directory to a running Go service in one command.** Hatch builds the [APIWeaver](https://github.com/DrBlury/apiweaver) HTTP API, [Protoflow](https://github.com/DrBlury/protoflow) handlers, storage, local infrastructure and tests. The result is a Go module you own, with a recipe you can share.
 
-[Quick start](#quick-start) · [Terminal](docs/CHARM_INTEGRATION.md) · [Local setup](docs/SETUP.md) · [Starters](#choose-a-starter) · [Integrations](docs/INTEGRATIONS.md) · [Recipes](#reuse-a-recipe) · [Guide](docs/GETTING_STARTED.md)
+[Quick start](#quick-start) · [Follow an order](docs/WORKFLOW.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Local setup](docs/SETUP.md) · [Starters](#choose-a-starter) · [Integrations](docs/INTEGRATIONS.md) · [Recipes](#reuse-a-recipe) · [Guide](docs/GETTING_STARTED.md)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="assets/terminal.png">
@@ -39,11 +39,15 @@ The profiles include an orders API with bearer authentication, health probes, me
 ```sh
 hatch init storefront --profile backend --with-simulator --secret SESSION_KEY --up
 cd storefront
-hatch status
-hatch request POST /orders -d '{"sku":"clay","quantity":3,"unit_price_cents":1299}'
+hatch contracts --live
+hatch request POST /orders --wait -i -d '{"sku":"clay","quantity":3,"unit_price_cents":1299}'
 ```
 
-The API accepts the order and returns a `location`. Run `hatch request /orders/<id>` with that path. The pricing handler multiplies 3 by 1,299 and the receipt handler saves `"total_cents": 3897` in PostgreSQL. If the first read returns 404, retry when the handlers finish.
+APIWeaver validates the order. Protoflow delivers `orders.created` to the pricing handler and `orders.priced` to the receipt handler. The CLI submits just once, then follows the receipt until PostgreSQL returns **3,897 cents**. Its `correlation_id` matches the first `X-Request-ID`.
+
+[![HTTP explorer showing the completed order and its matching request ID](assets/receipt.png)](docs/WORKFLOW.md)
+
+`hatch contracts --live` is read-only. For a repeatable end-to-end test, run `hatch smoke --json`. It submits its own sample order, verifies the receipt and leaves it in the local database.
 
 Run `hatch config` for the dashboard URL and other local addresses. `hatch request` reads the token from the private `.env`. You can keep it out of shell history.
 
@@ -55,6 +59,21 @@ Run `hatch config` for the dashboard URL and other local addresses. `hatch reque
 *Captured from a generated service processing orders. Filter by handler or topic, open a row for latency and throughput, or pause updates to inspect a sample.*
 
 Stop containers with `hatch down`. Your volumes stay intact. To work on Go code, run `hatch dev --deps`. Press `Tab` for local URLs, `/` to filter logs and `q` to stop. Save an edit to rebuild. A compile error leaves the previous service running.
+
+### Trace a change across the service
+
+Open `hatch` inside a project. Search **HTTP routes** for `POST /orders`, choose **Follow event** and inspect the example. Follow the next topic or choose **Try locally** to edit the payload and run the actual handlers on an isolated channel.
+
+[![Hatch showing the order’s event flow and sample payload in the terminal](assets/terminal-events.png)](docs/EVENTS.md)
+
+```sh
+hatch api routes orders.created
+hatch events
+hatch try orders.created --example
+hatch contracts
+```
+
+The [order walkthrough](docs/WORKFLOW.md) connects both browser explorers to the CLI. The [event guide](docs/EVENTS.md) shows how to add a publisher, export OpenAPI and AsyncAPI documents and test custom handlers. For an existing service, [compare it with current templates](docs/UPGRADING.md) before merging changes.
 
 ### Tune the setup
 
@@ -155,6 +174,8 @@ cd hatch
 go install ./cmd/hatch
 go test ./...
 ```
+
+Every new module includes its own `CONTRIBUTING.md`, CI workflow and embedded contract tests. To develop across repositories, see [testing local library changes](CONTRIBUTING.md#test-local-library-changes).
 
 Use `go test -short ./...` for a fast generator check. The full suite also builds and exercises generated modules. Use `task integration` for live transports and `task stores` for databases, key-value stores and tools. See the [contributing guide](CONTRIBUTING.md) for individual transports, CI and snapshot builds.
 

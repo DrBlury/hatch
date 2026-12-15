@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"strings"
 
+	"github.com/drblury/hatch/internal/apicontract"
 	"github.com/drblury/hatch/internal/serviceconfig"
 )
 
@@ -25,6 +26,9 @@ func (p Project) Render() (Files, error) {
 		return nil, err
 	}
 	out := Files{"internal/serviceconfig/config.go": serviceconfig.Source}
+	if p.WithAPIWeaver {
+		out["internal/apicontract/load.go"] = apicontract.Source
+	}
 	const prefix = "templates/project/"
 	err := fs.WalkDir(templates, "templates/project", func(file string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -72,6 +76,10 @@ func (p Project) Render() (Files, error) {
 			return nil, err
 		}
 	}
+	out[AsyncAPIFile], err = p.renderEvents(out)
+	if err != nil {
+		return nil, fmt.Errorf("event contract: %w", err)
+	}
 	out[Manifest], err = p.Encode()
 	return out, err
 }
@@ -110,15 +118,15 @@ func (p Project) include(name string) bool {
 		return p.Tool("grafana")
 	case name == "ops/nats.conf":
 		return p.KV == "nats" || p.Transport == "nats" || p.Transport == "nats-jetstream"
-	case name == "internal/server/auth.go" || name == "internal/server/auth_test.go":
+	case name == "internal/server/auth_test.go":
 		return p.Bearer()
 	case name == "ops/prometheus.yml":
 		return p.Tool("prometheus")
 	case strings.HasPrefix(name, "pkg/logging/"):
 		return p.WithOTEL
-	case strings.HasPrefix(name, apiHandlers+"/explorer."), strings.HasPrefix(name, "api/resources/info/"), strings.HasPrefix(name, "api/resources/probes/"), strings.HasPrefix(name, "api/schemas/types/"):
+	case strings.HasPrefix(name, "api/resources/info/"), strings.HasPrefix(name, "api/resources/probes/"), strings.HasPrefix(name, "api/schemas/types/"):
 		return p.WithInfraEndpoints
-	case strings.HasPrefix(name, "api/"), strings.HasPrefix(name, "internal/server/"), name == "internal/app/http_server.go":
+	case strings.HasPrefix(name, "api/"), strings.HasPrefix(name, "internal/server/"), name == "internal/app/http_server.go", name == "internal/app/http_server_test.go":
 		return p.WithAPIWeaver
 	case strings.HasPrefix(name, "internal/simulator/"), name == "handlers/simulator_handler.go":
 		return p.WithSimulator

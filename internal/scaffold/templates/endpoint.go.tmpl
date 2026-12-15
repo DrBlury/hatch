@@ -1,8 +1,11 @@
 package apihandler
 
 import (
-	{{if or .Endpoint.RequestBody (ne .Example "null")}}
+	{{if or .Endpoint.RequestBody .Example}}
 	"encoding/json"
+	{{end}}
+	{{if .Endpoint.RequestBody}}
+	"errors"
 	{{end}}
 	"net/http"
 )
@@ -10,20 +13,24 @@ import (
 func (h *APIHandler) {{.Method}}(w http.ResponseWriter, r *http.Request) {
 	{{if .Endpoint.RequestBody}}
 	var input map[string]json.RawMessage
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input == nil {
-		http.Error(w, "invalid JSON object", http.StatusBadRequest)
+	if !h.ReadRequestBody(w, r, &input) {
+		return
+	}
+	if input == nil {
+		h.HandleAPIError(w, r, http.StatusBadRequest, errors.New("expected a single JSON object"))
 		return
 	}
 	{{if .Endpoint.Publish}}
 	if err := h.AppLogic.Publish(r.Context(), "{{.Endpoint.Publish}}", input); err != nil {
-		http.Error(w, "queue unavailable", http.StatusServiceUnavailable)
+		h.HandleAPIError(w, r, http.StatusServiceUnavailable, errors.New("event service unavailable"))
 		return
 	}
+	w.Header().Set("Hatch-Event", "published")
 	{{end}}
 	{{end}}
 	{{if .Echo}}
 	h.RespondWithJSON(w, r, {{.Status}}, input)
-	{{else if ne .Example "null"}}
+	{{else if .Example}}
 	// Use the example from the response schema until this query has a data source.
 	h.RespondWithJSON(w, r, {{.Status}}, json.RawMessage({{printf "%q" .Example}}))
 	{{else}}

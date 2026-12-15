@@ -1,0 +1,23 @@
+x-hatch-path: /info/asyncapi.json
+get:
+  tags:
+    - APIInfo
+  summary: Get AsyncAPI specification as JSON
+  description: Retrieve the AsyncAPI specification in JSON format
+  operationId: getAsyncAPIJSON
+  responses:
+    "200":
+      description: The AsyncAPI specification
+      content:
+        application/json:
+          schema:
+            type: object
+    "400":
+      description: Bad request
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
+
+  # This API has no security
+  security: []

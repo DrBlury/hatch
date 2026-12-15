@@ -1,48 +1,44 @@
 package server
 
 import (
-	"net/http"
-	"slices"
-	"strings"
+ "net/http"
+ "strings"
 
-	"github.com/drblury/apiweaver/router"
-	"{{.Module}}/internal/serviceconfig"
+ "{{.Module}}/internal/serviceconfig"
+ "github.com/drblury/apiweaver/responder"
+ "github.com/drblury/apiweaver/router"
+ "github.com/drblury/protoflow"
 )
 
 func RouterConfig(c *serviceconfig.Config) router.Config {
-	return router.Config{
-		Timeout:         c.ServerTimeout,
-		HideHeaders:     []string{"Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "X-Api-Key"},
-		QuietdownRoutes: []string{"/healthz", "/readyz", "/info/status"},
-	}
+ return router.Config{
+  Timeout: c.ServerTimeout,
+  QuietdownRoutes: []string{"/healthz", "/readyz", "/info/status"},
+  CORS: router.CORSConfig{
+   Origins: strings.Fields(c.Value("APP_SERVER_CORS_ORIGINS", "")),
+   Methods: []string{"GET","HEAD","POST","PUT","DELETE","PATCH"},
+   Headers: []string{"Content-Type","Authorization","If-Match","If-None-Match","X-Request-ID"},
+   ExposedHeaders: []string{"Location","ETag","Hatch-Event","X-Request-ID"},
+  },
+ }
 }
 
-// Browser preflights must run before bearer auth and OpenAPI method validation.
-// The origin allowlist also applies to error responses so a frontend can react
-// to authentication failures and stale writes.
-func BrowserOrigins(next http.Handler, c *serviceconfig.Config) http.Handler {
-	origins := strings.Fields(c.Value("APP_SERVER_CORS_ORIGINS", ""))
-	if len(origins) == 0 {
-		return next
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		origin := r.Header.Get("Origin")
-		w.Header().Add("Vary", "Origin")
-		allowed := len(r.Header.Values("Origin")) == 1 && slices.Contains(origins, origin)
-		if allowed {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Expose-Headers", "Location, ETag, Hatch-Event")
-		}
-		if r.Method == http.MethodOptions && origin != "" && r.Header.Get("Access-Control-Request-Method") != "" {
-			if !allowed {
-				w.WriteHeader(http.StatusForbidden)
-				return
-			}
-			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, DELETE, PATCH")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-Match, If-None-Match")
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+// Correlate forwards the server's request ID across the broker boundary.
+// The business ID and individual message IDs remain independent.
+func Correlate(next http.Handler) http.Handler {
+ return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  ctx:=protoflow.ContextWithCorrelationID(r.Context(),responder.RequestIDFromContext(r.Context()))
+  next.ServeHTTP(w,r.WithContext(ctx))
+ })
 }
+
+{{if .Bearer}}
+// Auth protects application routes, including new ones added after generation.
+// Public exceptions match only GET and HEAD on these exact paths.
+func Auth(token string) router.Option {
+ return router.WithBearerToken(token{{if .WithInfraEndpoints}},
+  "/healthz","/readyz","/info/status","/info/version",
+  "/info/openapi.html","/info/openapi.json","/info/asyncapi.html","/info/asyncapi.json",
+ {{end}})
+}
+{{end}}

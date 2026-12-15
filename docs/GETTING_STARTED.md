@@ -18,7 +18,7 @@ If the shell cannot find Hatch, check `go env GOBIN`. If empty, add the `bin` di
 
 ## Start a configured service
 
-For SQLite and bbolt, run `hatch init shop --profile local --dev`. For a containerized service with NATS JetStream, PostgreSQL and Redis, use `hatch init shop --profile backend --up`. From inside `shop`, run `hatch status` and `hatch request POST /orders -d '{"sku":"book","quantity":2,"unit_price_cents":1299}'`. The [setup guide](SETUP.md) shows how to select infrastructure, allocate ports and generate credentials. The examples below use custom starters with default ports and open application routes.
+For SQLite and bbolt, run `hatch init shop --profile local --dev`. For a containerized service with NATS JetStream, PostgreSQL and Redis, use `hatch init shop --profile backend --up`. From inside `shop`, run `hatch status` and `hatch request POST /orders --wait -i -d '{"sku":"book","quantity":2,"unit_price_cents":1299}'`. The [setup guide](SETUP.md) shows how to select infrastructure, allocate ports and generate credentials. The examples below use custom starters with default ports and open application routes.
 
 ## Choose a workflow
 
@@ -34,9 +34,9 @@ hatch try orders.created --data '{"id":"demo","sku":"clay","quantity":3,"unit_pr
 
 The local run prints `orders.created` and `orders.priced` with a total of 3,897 cents. Both registered Go handlers run. The temporary transport and receipt store are discarded afterward. A handler you write can still make external calls, so use `try` only in a module you trust.
 
-Start `hatch dev` and open the [API explorer](http://localhost:8080/info/openapi.html). Select **POST /orders**, send the example and choose **Open record**. A 404 immediately after acceptance can mean processing is still in progress. Repeat the GET to check again.
+Start `hatch dev` and open the [API explorer](http://localhost:8080/info/openapi.html). Select **POST /orders**, send the example and choose **Open receipt**. The explorer retries a pending receipt for a few seconds. Check that the request ID matches, then use **Events** to see how `orders.created` becomes `orders.priced`. The [order walkthrough](WORKFLOW.md) covers the same flow from the CLI.
 
-![The embedded API explorer after submitting an order](../assets/explorer.png)
+![The embedded API explorer after submitting an order](../assets/http.png)
 
 The explorer reads the service's own [OpenAPI document](http://localhost:8080/info/openapi.json). It supports local requests, path parameters, JSON bodies, ETags, response inspection and copying a curl command. No client assets are fetched from a CDN. Changes made from this page affect the running service.
 
@@ -52,7 +52,7 @@ Run `hatch init` for the [terminal wizard](CHARM_INTEGRATION.md) or use flags fo
 | `--module` | Go import path. Defaults to the project name. |
 | `--transport` | Select a queue or broker and the matching local environment. |
 | `--with-api` | Mount an HTTP server with OpenAPI request validation. `minimal --with-api` starts with no sample business routes. |
-| `--with-probes` | Include the API, readiness, health, version, status and OpenAPI pages. |
+| `--with-probes` | Include the API, readiness, health, version, status, OpenAPI and AsyncAPI pages. |
 | `--with-examples` | Add the example message and receipt handlers. An example-backed API exposes `/examples`. |
 | `--with-simulator` | Periodically send messages to `simulator.input` and consume confirmations. |
 | `--database` | Select `memory`, `optional`, `sqlite`, `postgres`, `mysql`, `mariadb`, `cockroachdb` or `mongodb` for receipts and collections. |
@@ -203,12 +203,14 @@ Use `hatch stack down` to stop the stack and retain volumes. The generated Compo
 
 ## Configure and diagnose
 
-Run `hatch setup` after cloning. Use `hatch setup -i` to change machine-local values. `hatch doctor --live` also probes running endpoints.
+Run `hatch setup` after cloning. Use `hatch setup -i` to change machine-local values. `hatch doctor --live` also probes running endpoints and compares the embedded contracts of current probe-enabled APIs.
 
 The generated application reads single-line `KEY=value` entries from `.env` when present. It supports comments, single or double quotes and literal dollar signs. The process environment takes precedence, including explicit empty values. Compose also reads `.env` and applies its own interpolation rules. Keep secrets outside the recipe.
 
 - `hatch validate --verbose` checks settings without opening broker or database connections. Supply an explicit path to require a particular file.
-- `hatch inspect --json` prints the saved recipe. `hatch doctor --skip-tests` checks the module, registrations, configuration and OpenAPI indexes. The default `hatch doctor` also executes the module's Go tests.
+- `hatch contracts` checks local wiring and both contracts without compiling a project. `hatch contracts --live` compares them with the running API. `hatch smoke` makes one test write. [See the differences](WORKFLOW.md#choose-a-check).
+- `hatch api routes`, `hatch api export`, `hatch events --json` and `hatch contracts` accept `--from path/to/recipe.yaml` to preview a new service. Use `hatch diff` to [review an existing one](UPGRADING.md).
+- `hatch inspect --json` prints the saved recipe. `hatch doctor --skip-tests` checks the module, registrations, configuration and OpenAPI indexes. On current projects it also validates linked message schemas. The default `hatch doctor` also executes the module's Go tests.
 - `APP_SERVER_PORT`, `WEBUI_PORT` and `METRICS_PORT` default to 8080, 8081 and 9090. Set distinct free ports. `WEBUI_ENABLED` and `METRICS_ENABLED` control the two monitoring listeners.
 - `PROTOFLOW_RETRY_MAX_RETRIES` defaults to 5. The initial interval is 1 second and the maximum is 16 seconds. Set retries to 0 to disable the retry middleware. Configure `POISON_QUEUE` for failed messages.
 - The in-memory receipt store holds up to 1,000 IDs. With `--with-database`, run `task up-mongo` and set `MONGO_URL=mongodb://localhost:27017` for native use. Run `task stack-mongo` to use Compose for both the service and MongoDB. `task down` stops both.

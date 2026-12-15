@@ -1,0 +1,108 @@
+# Follow an order from HTTP to a receipt
+
+Use this walkthrough to see where a submitted order goes, test one handler in isolation and decide what to check before shipping a change. It uses [APIWeaver](https://github.com/DrBlury/apiweaver) for HTTP and [Protoflow](https://github.com/DrBlury/protoflow) for message delivery. Hatch generates a standalone module with both libraries pinned in `go.mod`.
+
+## Start the stack
+
+Use Go 1.26 or newer and Docker Compose v2. The backend profile starts a protected orders API, NATS JetStream, PostgreSQL and Redis on local ports.
+
+```sh
+go install github.com/drblury/hatch/cmd/hatch@main
+hatch init storefront --profile backend --secret SESSION_KEY --up
+cd storefront
+hatch status --wait 30s
+hatch config
+```
+
+`SESSION_KEY` is an extra random application secret available to your own code. The API uses a separate `HATCH_API_TOKEN`. The private `.env` stays in the project directory and outside version control. `hatch config` shows actual ports and public addresses. The documentation, health checks, metrics and dashboard are intended for local use.
+
+To run without containers, start with `hatch init storefront --profile local --dev` instead. This uses SQLite, bbolt and an in-process channel. You need a C compiler and CGO. Run the remaining commands from `storefront` in a second terminal.
+
+## Inspect the route before sending anything
+
+```sh
+hatch contracts --live
+hatch api routes orders.created
+hatch events
+```
+
+The route list identifies `POST /orders`, its bearer requirement and the topic it publishes. The event map shows which handler consumes that topic and what it sends next. The generated service can expose additional operations based on the recipe.
+
+| Boundary | What to look for |
+| --- | --- |
+| HTTP | APIWeaver validates the request against the embedded OpenAPI document and assigns `X-Request-ID`. |
+| Submission | The service allocates an order ID and publishes `orders.created`. Successful acceptance returns `202` and a local `Location`. |
+| Pricing | Protoflow invokes `price` and forwards `orders.priced` with a total in integer cents. |
+| Persistence | The `receipts` handler stores a record by order ID. Its `correlation_id` carries the original HTTP request ID. |
+| Read | A GET at the returned location reads the completed receipt. This separate request has its own HTTP request ID. |
+
+## Submit once
+
+```sh
+hatch request POST /orders --wait -i \
+  -d '{"sku":"clay","quantity":3,"unit_price_cents":1299}'
+```
+
+The CLI reads the local token. `-i` shows the status and selected headers of both requests. `--wait` polls the validated receipt location for up to 30 seconds. Set `--timeout 1m` for a slower stack. If you see a timeout after acceptance, use the suggested `hatch request /orders/<id>` command to continue reading. A second POST creates another order.
+
+A successful receipt has `state` set to `priced`, `total_cents` equal to `3897` and a `correlation_id` matching the submission’s `X-Request-ID`. Keep the order ID separate when investigating retries. It identifies the record, while each message also has its own ID.
+
+## Explore in the browser
+
+Use the addresses shown by `hatch config`. Select **POST /orders** in the API explorer. On a protected service enter the local API token in the masked field. Sending a request here makes a real write. The captures below use a demonstration service named Stoneware.
+
+![An order accepted in the embedded API explorer with the submission ID and receipt location](../assets/http.png)
+
+Choose **Open receipt**. The browser retries the read briefly when the consumer is still processing the order. The result shows whether the receipt’s correlation ID matches the submission.
+
+![Receipt for the same order with 3897 cents and matching request ID](../assets/receipt.png)
+
+Use the topic link to open **Events**. Select `orders.created` and follow the output to `orders.priced`. The event page shows the schema, example and linked HTTP operations. Copy a local command when the topic has a compatible consumer.
+
+![AsyncAPI explorer showing the order’s producer, consumer, next topic and example](../assets/events.png)
+
+## Reproduce the handler locally
+
+```sh
+hatch events --example orders.created
+hatch try orders.created --example
+```
+
+The example includes an order ID because it represents the message **after** the HTTP adapter. The local runner uses your handlers with a separate in-process channel and in-memory stores. It does not submit another HTTP order. Direct calls your own handlers make to outside systems still execute.
+
+In a terminal, open `hatch` and choose **HTTP routes**. Search `/orders.created`, open the route, choose **Follow event** and then **Try locally**. Edit the sample and confirm the review. The event browser also offers the option to follow a downstream topic.
+
+## Choose a check
+
+| Command | Scope | Effect |
+| --- | --- | --- |
+| `hatch contracts` | Recipe, generated Go registrations, API indexes, linked publishers and request schemas | Reads project files only |
+| `hatch contracts --live` | Local checks and complete served OpenAPI and AsyncAPI documents | Two unauthenticated GETs on a probe-enabled API |
+| `hatch status --wait 30s` | Reachable application and selected dependencies | Readiness and connection checks |
+| `hatch doctor --skip-tests` | Module, environment, registrations, event contract and OpenAPI validation | Skips project execution |
+| `hatch doctor --live` | Doctor, live readiness, served contracts when available and Go tests | Executes your tests |
+| `hatch smoke --json` | Live write, read and verification against this service | Retains a sample order or job. Catalog and cache flows remove the temporary record after success. |
+
+`hatch smoke` prefers order or job submission, then catalog, then cache. For a service with probes it checks readiness and compares both contracts before sending a write. It never follows HTTP redirects. Use `hatch try` for a worker with no built-in HTTP flow.
+
+## Share a contract or reproduce a recipe
+
+```sh
+hatch contracts
+hatch api export > openapi.json
+hatch events --check --json > asyncapi.json
+```
+
+`hatch api export` bundles and validates the local YAML, including manual edits. `hatch events --json` derives the document from the recipe. `--check` verifies the checked-in event document and wiring before export. Review user-defined examples and descriptions before sharing files.
+
+From the Hatch repository, inspect a recipe in memory without building the module or creating a private environment.
+
+```sh
+hatch contracts --from examples/fulfillment.yaml
+hatch api routes --from examples/fulfillment.yaml
+hatch events --from examples/fulfillment.yaml
+```
+
+## Stop and investigate
+
+Use `hatch down` inside the generated service to stop containers while keeping named volumes. For a native dev session, press `q` first. If the running document differs, rebuild with `hatch up` or restart the dev session after fixing the local checks. If an older service lacks event routes, follow the [upgrade guide](UPGRADING.md). See [delivery and recovery](ARCHITECTURE.md#delivery-and-recovery) for retry, outbox and persistence boundaries.

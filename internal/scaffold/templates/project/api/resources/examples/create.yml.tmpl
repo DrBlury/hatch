@@ -2,6 +2,8 @@ x-hatch-path: /{{if .Orders}}orders{{else}}examples{{end}}
 post:
   summary: Submit {{if .Orders}}an order{{else}}an example{{end}} for processing
   operationId: {{if .Orders}}createOrder{{else}}createExample{{end}}
+  x-hatch-publish: {{if .Orders}}orders.created{{else}}example.input{{end}}
+  x-hatch-receipt: true
   tags: [{{if .Orders}}Orders{{else}}Examples{{end}}]
   requestBody:
     required: true
@@ -13,6 +15,11 @@ post:
     "{{if .Orders}}202{{else}}201{{end}}":
       description: Follow the Location header to retrieve the receipt after processing
       headers:
+        X-Request-ID:
+          description: Carry this identifier through the event handlers and receipt
+          schema: {type: string}
+        Hatch-Event:
+          schema: {type: string, enum: [published]}
         Location:
           schema:
             type: string
@@ -28,5 +35,25 @@ post:
               message: {type: string}
     "400":
       description: Invalid request
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
+    "413":
+      description: Body exceeds the configured limit
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
+    "415":
+      description: Expected application/json
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
     "503":
       description: Queue unavailable
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"

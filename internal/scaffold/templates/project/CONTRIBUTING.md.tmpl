@@ -1,0 +1,56 @@
+# Developing {{.ProjectName}}
+
+Start with the [local setup](README.md) and [service recipe](hatch.yaml). This module owns its handlers, storage and configuration. The generators live in [Hatch](https://github.com/DrBlury/hatch). They are optional once the project has been built.
+
+## First run
+
+Use Go 1.26 or newer. {{if .CGO}}Install a C compiler and enable CGO for SQLite. {{end}}The test suite runs without Compose or a private environment.
+
+```sh
+go mod download
+go test -mod=readonly ./...
+go build -mod=readonly -o bin/service .
+```
+
+Run `hatch setup` once per clone. `hatch config` shows actual ports. Use `hatch dev{{if .HasServices}} --deps{{end}}` to rebuild on save or `hatch up` for the full container stack. Stop one before starting the other. `hatch down` preserves named volumes.
+
+Keep `.env` private. The recipe and `.env.example` contain shareable defaults. To add an environment setting, update the config parser, sample environment and deployment configuration together. Treat generated passwords as local development credentials. Keep the project's environment with its persistent volumes. Replacing a password in `.env` alone cannot rotate a password inside an initialized database.
+
+## Make a small change
+
+1. Decide which input and output contracts will change. Run `hatch events`{{if .WithAPIWeaver}} and `hatch api routes`{{end}} to find the affected consumers.
+2. Add a failing test in the package that owns the behavior. Keep domain work in [internal/usecase](internal/usecase) and handle transport details at the edges.
+3. Preview scaffolding with `--dry-run`. Commit changes to [hatch.yaml](hatch.yaml), generated code and the [event document](internal/eventcontract/asyncapi.json) together. Preserve handwritten logic when replaying an older service.
+4. Run `hatch contracts` from the module. Inspect the diff and run the checks below. {{if .WithInfraEndpoints}}After rebuilding, `hatch contracts --live` verifies both served documents without sending a write.{{end}}
+
+### Events
+
+[Protoflow](https://github.com/DrBlury/protoflow) registers consumers in [handlers/registry.go](handlers/registry.go). Use one consumer per logical topic. For example, preview a new JSON consumer with `hatch add AuditTrail --type json --consume audit.received --dry-run`.
+
+- Pass the incoming context through storage calls and outgoing publications. Return failures to the transport. Keep retries idempotent by recording the business key with the write.
+- Exercise success, invalid input, cancellation and repeated delivery. A local `hatch try` runs real handler code in an isolated channel. Any external side effects you add can still run.
+- Use `hatch events --check` to verify generated wiring. After an intentional recipe change, inspect `hatch events --write --dry-run` before regenerating. Handwritten code and registrations require their own tests.
+{{if .WithAPIWeaver}}
+### HTTP
+
+[APIWeaver](https://github.com/DrBlury/apiweaver) validates requests against [api](api) and serves the registered routes. The schema loader reads local resource and schema files. Reference them with relative paths. Rebuild indexes with `hatch api regenerate-indexes` after adding or moving YAML files.
+
+- Test the status, response body, headers and failure behavior. Keep client-safe explanations in problem responses and implementation details in service logs. {{if .Bearer}}Check rejection of absent and incorrect tokens on application routes.{{end}}
+- A route that publishes an event must match the topic and message schema of its consumer. Check `hatch api export` and `hatch events --json` before changing field names, types or requirements.
+- For stored collections, send the quoted `ETag` from a read as `If-Match` on updates or deletes. A `412` means the revision changed. Read the record again before deciding how to merge.
+{{if .Submissions}}- On a delayed receipt, use the returned `Location`. Follow the submission’s `X-Request-ID` through the handlers to `correlation_id`. Repeating the original POST can create another record.
+{{end}}{{end}}
+## Before review
+
+```sh
+gofmt -l .
+go mod verify
+go mod tidy -diff
+go vet ./...
+go test -race -count=1 -mod=readonly ./...
+go build -mod=readonly -o bin/service .
+```
+
+The race detector needs a supported platform and C toolchain. The [CI workflow](.github/workflows/ci.yml) runs these checks including tests of the embedded contracts. Include reproduction steps, compatibility implications and the checks you ran in your change description. Flag changes to persisted records and include a migration and rollback plan before applying them to shared data.
+
+For generator updates, use `hatch diff` to identify changed files. Inspect one current template with `hatch diff --file handlers/registry.go`. The comparison cannot distinguish custom code from an older template. Review and merge changes deliberately, keeping local data, dependencies and secrets intact.

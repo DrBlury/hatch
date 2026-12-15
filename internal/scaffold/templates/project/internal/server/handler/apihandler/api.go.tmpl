@@ -1,15 +1,15 @@
 package apihandler
 
 import (
-	{{if .Submissions}}
-	"encoding/json"
-	{{end}}
 	"log/slog"
 	"net/http"
 	{{if and .Submissions (not .Orders)}}
 	"strings"
 	{{end}}
 
+	{{if .WithInfraEndpoints}}
+	"{{.Module}}/internal/eventcontract"
+	{{end}}
 	"{{.Module}}/internal/usecase"
 
 	"github.com/drblury/apiweaver/info"
@@ -27,10 +27,12 @@ type APIHandler struct {
 func NewAPIHandler(logic *usecase.AppLogic, version any, logger *slog.Logger, baseURL string, swagger info.SwaggerProvider) *APIHandler {
 	return &APIHandler{
 		InfoHandler: info.NewInfoHandler(
-			info.WithInfoResponder(responder.NewResponder(responder.WithLogger(logger))),
+			// The router enforces the configured limit before validation.
+info.WithInfoResponder(responder.NewResponder(responder.WithLogger(logger),responder.WithMaxBodyBytes(0),responder.WithStrictJSON())),
 			info.WithBaseURL(baseURL), info.WithInfoProvider(func() any { return version }),
 			{{if .WithInfraEndpoints}}
-			info.WithOpenAPITemplate(explorer),
+			info.WithHatchExplorer("{{.ProjectName}}"),
+			info.WithAsyncAPIProvider(eventcontract.JSON),info.WithOfflineAsyncAPI(),
 			{{end}}
 			info.WithSwaggerProvider(swagger), info.WithReadinessChecks(logic.Ready),
 		),
@@ -54,12 +56,7 @@ func (h *APIHandler) Routes() http.Handler {
 	mux.HandleFunc("GET "+basePath+"/{id}", h.Receipt)
 	{{end}}
 	{{if .WithInfraEndpoints}}
-	mux.HandleFunc("GET /info/status", h.GetStatus)
-	mux.HandleFunc("GET /info/version", h.GetVersion)
-	mux.HandleFunc("GET /info/openapi.json", h.GetOpenAPIJSON)
-	mux.HandleFunc("GET /info/openapi.html", h.GetOpenAPIHTML)
-	mux.HandleFunc("GET /healthz", h.GetHealthz)
-	mux.HandleFunc("GET /readyz", h.GetReadyz)
+	h.Register(mux)
 	{{end}}
 	return mux
 }
@@ -69,13 +66,12 @@ func (h *APIHandler) Submit(w http.ResponseWriter, r *http.Request) {
 	id := protoflow.NewEventID()
 	{{if .Orders}}
 	var input usecase.Order
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		http.Error(w, "invalid order", http.StatusBadRequest)
+	if !h.ReadRequestBody(w, r, &input) {
 		return
 	}
 	input.ID = id
 	if _, err := usecase.Price(input); err != nil {
-		http.Error(w, "invalid order", http.StatusBadRequest)
+		h.HandleErrors(w,r,responder.PublicError(http.StatusBadRequest, "Check the SKU, quantity and unit price.",err))
 		return
 	}
 	err := h.AppLogic.Publish(r.Context(), "orders.created", input)
@@ -84,28 +80,30 @@ func (h *APIHandler) Submit(w http.ResponseWriter, r *http.Request) {
 		Name        string `json:"name"`
 		Description string `json:"description"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || strings.TrimSpace(input.Name) == "" {
-		http.Error(w, "name is required", http.StatusBadRequest)
+	if !h.ReadRequestBody(w,r,&input) {return}
+if strings.TrimSpace(input.Name)==""{
+ h.HandleErrors(w,r,responder.PublicError(http.StatusBadRequest,"Enter a name.",nil))
 		return
 	}
 	err := h.AppLogic.Publish(r.Context(), "example.input", map[string]string{"id": id, "name": input.Name, "message": input.Description})
 	{{end}}
 	if err != nil {
-		http.Error(w, "queue unavailable", http.StatusServiceUnavailable)
+		h.HandleErrors(w,r,responder.PublicError(http.StatusServiceUnavailable, "The event service is unavailable.", err))
 		return
 	}
 	w.Header().Set("Location", basePath+"/"+id)
+	w.Header().Set("Hatch-Event","published")
 	h.RespondWithJSON(w, r, {{if .Orders}}http.StatusAccepted{{else}}http.StatusCreated{{end}}, map[string]string{"id": id, "state": "accepted", "location": basePath + "/" + id, "message": "{{if .Orders}}Order accepted{{else}}Example created successfully{{end}}"})
 }
 
 func (h *APIHandler) Receipt(w http.ResponseWriter, r *http.Request) {
 	receipt, ok, err := h.AppLogic.Store.Lookup(r.Context(), r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
+		h.HandleErrors(w,r,responder.PublicError(http.StatusServiceUnavailable, "The receipt store is unavailable.", err))
 		return
 	}
 	if !ok {
-		http.Error(w, "receipt not found", http.StatusNotFound)
+		h.HandleErrors(w,r,responder.PublicError(http.StatusNotFound, "No receipt is available yet.", err))
 		return
 	}
 	h.RespondWithJSON(w, r, http.StatusOK, receipt)

@@ -1,37 +1,50 @@
 package usecase
 
 import (
-	"fmt"
-	"testing"
+ "context"
+ "errors"
+ "fmt"
+ "testing"
+
+ "github.com/drblury/protoflow"
 )
 
 func TestReceiptWindow(t *testing.T) {
-	ctx := t.Context()
-	s := NewAppLogic(nil).Store
-	for i := 0; i <= 1000; i++ {
-		if err := s.Save(ctx, Receipt{ID: fmt.Sprint(i), State: "done"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, found, err := s.Lookup(ctx, "0"); found || err != nil {
-		t.Fatalf("old receipt: %t, %v", found, err)
-	}
-	if r, found, err := s.Lookup(ctx, "1000"); !found || err != nil || r.State != "done" {
-		t.Fatalf("last receipt: %+v, %v", r, err)
-	}
+ ctx := t.Context()
+ s := NewAppLogic(nil).Store
+ for i := 0; i <= 1000; i++ {
+  if err := s.Save(ctx, Receipt{ID: fmt.Sprint(i), State: "done"}); err != nil {
+   t.Fatal(err)
+  }
+ }
+ if _, found, err := s.Lookup(ctx, "0"); found || err != nil {
+  t.Fatalf("old receipt: %t, %v", found, err)
+ }
+ if r, found, err := s.Lookup(ctx, "1000"); !found || err != nil || r.State != "done" {
+  t.Fatalf("last receipt: %+v, %v", r, err)
+ }
+}
+
+type testProducer struct { err error; topic, correlation string }
+func (p *testProducer) Ready(context.Context) error {return p.err}
+func (p *testProducer) WaitReady(context.Context) error {return p.err}
+func (p *testProducer) PublishJSON(ctx context.Context,topic string,_ any,_ protoflow.Metadata)error{
+ p.topic,p.correlation=topic,protoflow.CorrelationIDFromContext(ctx)
+ return nil
 }
 
 func TestReadiness(t *testing.T) {
-	logic := NewAppLogic(nil)
-	logic.Expect("first", "second")
-	ready:=make(chan struct{})
-	logic.Running=ready
-	if !logic.Expects("second") || logic.Expects("unknown"){t.Fatal("unexpected subscription list")}
-	if logic.Ready(t.Context()) == nil {
-		t.Fatal("ready too early")
-	}
-	close(ready)
-	if err := logic.Ready(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+ logic := NewAppLogic(nil)
+ logic.Expect("first", "second")
+ if !logic.Expects("second") || logic.Expects("unknown"){t.Fatal("unexpected subscription list")}
+ ctx:=protoflow.ContextWithCorrelationID(t.Context(),"request-7")
+ if logic.Ready(ctx)==nil || logic.Await(ctx)==nil {t.Fatal("ready without a producer")}
+ p:=&testProducer{err:errors.New("starting")}
+ logic.Producer=p
+ if logic.Ready(ctx)==nil || logic.Publish(ctx,"first",1)==nil || p.topic!="" {t.Fatal("published too early")}
+ p.err=nil
+ if err:=logic.Ready(ctx);err!=nil {t.Fatal(err)}
+ if err:=logic.Publish(ctx,"first",1);err!=nil||p.topic!="first"||p.correlation!="request-7" {t.Fatalf("publish: %+v, %v",p,err)}
+ p.err=errors.New("draining")
+ if logic.Ready(ctx)==nil{t.Fatal("still ready while draining")}
 }

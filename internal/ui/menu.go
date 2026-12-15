@@ -13,8 +13,6 @@ type item struct {
 	id, label, note, detail string
 	checked                 bool
 	lock                    string
-	sample                  string
-	cloud                   bool
 }
 
 type toggle struct {
@@ -35,7 +33,7 @@ func (m *wizard) toggles() []toggle {
 	needsAPI := slices.Contains([]string{"api", "catalog", "cache", "orders"}, p.Template) || len(p.Schemas)+len(p.Endpoints)+len(p.Resources) > 0
 	return []toggle{
 		{"HTTP API", &p.WithAPIWeaver, "Serve validated requests with APIWeaver.", locked(needsAPI, "Required by the selected template or an existing route.")},
-		{"Probes & API docs", &p.WithInfraEndpoints, "Health, readiness and a local OpenAPI explorer.", ""},
+		{"Probes & API docs", &p.WithInfraEndpoints, "Health, readiness and local OpenAPI and AsyncAPI explorers.", ""},
 		{"Simulator", &p.WithSimulator, "Send a sample event every five seconds.", locked(p.Template == "pipeline", "The pipeline starts with simulated events.")},
 		{"Example handlers", &p.WithExamples, "Send jobs through a two-stage example workflow.", locked(p.Template == "api", "The API template needs its example handlers.")},
 		{"Dashboard", &p.WebUIEnabled, "See live handler counts, rates and latency.", ""},
@@ -70,7 +68,11 @@ func homeItems(p *scaffold.Project) []item {
 		if p.WithAPIWeaver {
 			add("resource", "Add a collection", "Generate five HTTP operations, storage and tests.")
 		}
-		if len(events(p)) > 0 {
+		add("events", "Event contracts", "Explore topics and payloads, check wiring or print AsyncAPI.")
+		if p.WithAPIWeaver {
+			add("routes", "HTTP routes", "Browse operations, follow published events or check both contracts.")
+		}
+		if p.SampleMessage() != "" || len(p.Handlers) > 0 {
 			add("try", "Try an event", "Run a message through the project on an isolated channel.")
 		}
 		add("doctor", "Check service", "Validate wiring and configuration, then run Go tests.")
@@ -81,38 +83,15 @@ func homeItems(p *scaffold.Project) []item {
 		add("config", "View configuration", "Check ports, settings and credential names. Values stay private.")
 		add("setup", "Configure environment", "Edit .env ports and settings, generate missing credentials or rotate app secrets.")
 		add("live", "Check running stack", "Probe the running API and local dependencies.")
+		if target := smokeTarget(p); target.route != "" {
+			add("smoke", "Live smoke test", target.detail)
+		}
 	}
 	add("init", "Create a service", "Build a standalone Go module in this directory.")
 	add("quick", "Quick start", "Choose a complete local, backend or full stack, then review and start.")
 	add("browse", "Explore templates", "Pick a working service and customize it.")
 	add("discover", "Browse integrations", "Choose a broker, database, key-value store or tool.")
 	add("quit", "Exit", "Return to the terminal.")
-	return rows
-}
-
-func events(p *scaffold.Project) []item {
-	var rows []item
-	add := func(topic, label, data string, cloud bool) {
-		rows = append(rows, item{id: topic, label: topic, note: label, sample: data, cloud: cloud})
-	}
-	if p.Orders() {
-		add("orders.created", "Price three items at 1,299 cents each.", `{"id":"demo","sku":"clay","quantity":3,"unit_price_cents":1299}`, false)
-	}
-	if p.Worker() {
-		add("jobs.in", "Fingerprint a sample job.", `{"id":"one","message":"hello"}`, false)
-	}
-	if p.Examples() {
-		add("example.input", "Submit a named job.", `{"id":"one","name":"hello"}`, false)
-	}
-	if p.WithSimulator {
-		add("simulator.input", "Trace the simulator and audit handlers.", `{"id":"one","sequence":1}`, false)
-	}
-	if p.Template == "cache" {
-		add("cache.put", "Store a value for 60 seconds.", `{"key":"greeting","value":"hello","ttl_seconds":60}`, false)
-	}
-	for _, h := range p.Handlers {
-		add(h.Consume, h.Name+"  ·  "+h.Type, `{"id":"one"}`, h.Type == "cloudevents")
-	}
 	return rows
 }
 
@@ -192,7 +171,11 @@ func (m *wizard) items() []item {
 			rows = append(rows, item{id: v, label: v, note: descriptions[v]})
 		}
 	case event:
-		return events(m.options.Current)
+		return m.topicRows(true)
+	case contracts, topicActions:
+		return m.contractRows()
+	case endpoints, routeActions:
+		return m.routeRows()
 	case stack:
 		if m.options.Current.HasServices() {
 			rows = append(rows, item{id: "deps", label: "Start dependencies", note: "Run the Go service natively with its local dependencies."})
@@ -203,6 +186,13 @@ func (m *wizard) items() []item {
 			item{id: "logs", label: "Recent logs", note: "Show the last 80 lines for each container."},
 			item{id: "down", label: "Stop stack", note: "Remove project containers. Keep all data volumes."})
 	case review:
+		if m.action == "smoke" {
+			target := smokeTarget(m.options.Current)
+			return []item{
+				{id: "confirm", label: "Run live test", note: target.route, detail: target.detail},
+				{id: "cancel", label: "Back to project", note: "Skip the write", detail: "Use Check running stack for a read-only health check."},
+			}
+		}
 		cta := map[string]string{"configure": "Apply to .env", "init": "Create service", "add": "Add handler", "resource": "Create collection", "try": "Run locally", "stack": "Run stack command"}[m.action]
 		if m.action == "init" {
 			switch m.operation {
@@ -251,7 +241,7 @@ func (m *wizard) filtered() []item {
 		return all
 	}
 	words := strings.Fields(strings.ToLower(m.filter))
-	return slices.DeleteFunc(all, func(x item) bool {
+	matches := slices.DeleteFunc(all, func(x item) bool {
 		hay := strings.ToLower(x.label + " " + x.id + " " + x.note + " " + x.detail)
 		for _, w := range words {
 			if !strings.Contains(hay, w) {
@@ -260,6 +250,15 @@ func (m *wizard) filtered() []item {
 		}
 		return false
 	})
+	// An exact topic or command beats a mention in another row's description.
+	// Keep the remaining rows in their original order.
+	query := strings.TrimSpace(m.filter)
+	if i := slices.IndexFunc(matches, func(x item) bool { return strings.EqualFold(x.id, query) || strings.EqualFold(x.label, query) }); i > 0 {
+		exact := matches[i]
+		copy(matches[1:i+1], matches[:i])
+		matches[0] = exact
+	}
+	return matches
 }
 func short(s step) string {
 	if v := map[step]string{name: "Name", starter: "Template", module: "Module", transport: "Transport", database: "Database", keys: "Key-value", tools: "Tools", features: "Features", environment: "Setup", handlerName: "Handler", kind: "Format", consume: "Listen", publish: "Forward", resourceName: "Collection", route: "Path", fields: "Fields", change: "Publish", event: "Topic", payload: "Payload", stack: "Action"}[s]; v != "" {
@@ -270,6 +269,10 @@ func short(s step) string {
 func (m *wizard) value(s step) string {
 	p := m.project
 	switch s {
+	case endpoints:
+		return m.endpoint.Method + " " + m.endpoint.Path
+	case contracts:
+		return m.topic
 	case name:
 		return p.ProjectName
 	case starter:

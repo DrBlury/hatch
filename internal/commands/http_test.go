@@ -146,9 +146,21 @@ func TestOrdersEndToEnd(t *testing.T) {
 	for _, route := range []string{"/readyz", "/healthz", "/info/status", "/info/version"} {
 		request(base(0)+route, "", 200)
 	}
+	t.Setenv("APP_SERVER_PORT", fmt.Sprint(selected[0]))
+	t.Setenv("WEBUI_PORT", fmt.Sprint(selected[1]))
+	t.Setenv("METRICS_PORT", fmt.Sprint(selected[2]))
+	runCLI(t, "contracts", "--live")
+	runCLI(t, "doctor", "--skip-tests", "--live")
 	html := request(base(0)+"/info/openapi.html", "", 200)
 	if !bytes.Contains(html, []byte("API explorer")) || bytes.Contains(html, []byte("https://")) {
 		t.Fatal("missing standalone API explorer")
+	}
+	if page := request(base(0)+"/info/asyncapi.html", "", 200); !bytes.Contains(page, []byte(`id="channels"`)) {
+		t.Fatal("missing standalone event explorer")
+	}
+	events := request(base(0)+"/info/asyncapi.json", "", 200)
+	if !bytes.Contains(events, []byte("orders.created")) || !bytes.Contains(events, []byte("tickets.in")) {
+		t.Fatal("missing event channels")
 	}
 	doc := request(base(0)+"/info/openapi.json", "", 200)
 	if !bytes.Contains(doc, []byte("/tickets/{id}")) || !bytes.Contains(doc, []byte("/orders")) {
@@ -161,7 +173,7 @@ func TestOrdersEndToEnd(t *testing.T) {
 		t.Fatalf("bad submission: %s %v", accepted, err)
 	}
 	receipt := request(base(0)+result.Location, "", 200)
-	if !bytes.Contains(receipt, []byte(`"total_cents":3897`)) {
+	if !bytes.Contains(receipt, []byte(`"total_cents":3897`)) || !bytes.Contains(receipt, []byte(`"correlation_id":`)) {
 		t.Fatalf("receipt: %s", receipt)
 	}
 	request(base(0)+"/tickets", `{"wrong":1}`, 400)

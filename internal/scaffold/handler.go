@@ -88,7 +88,7 @@ func literalString(expr ast.Expr) string {
 	return value
 }
 
-// CloudEvents forward by assigning evt.Type inside the generated handler.
+// CloudEvents use a new envelope. Older handlers changed evt.Type in place.
 // Other Protoflow handlers have an explicit PublishQueue.
 func cloudOutput(fn ast.Expr) string {
 	if fn == nil {
@@ -96,6 +96,11 @@ func cloudOutput(fn ast.Expr) string {
 	}
 	var output string
 	ast.Inspect(fn, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && len(call.Args) > 0 {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "NewCloudEvent" {
+				output = literalString(call.Args[0])
+			}
+		}
 		assign, ok := n.(*ast.AssignStmt)
 		if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
 			return true
@@ -109,30 +114,42 @@ func cloudOutput(fn ast.Expr) string {
 	return output
 }
 
-func (h Handler) Add(f Files) error {
-	if err := h.Validate(); err != nil {
-		return err
+type registeredHandler struct {
+	name, consume, publish, file, kind string
+}
+
+func registrationKind(expr ast.Expr) string {
+	switch typ := expr.(type) {
+	case *ast.IndexExpr:
+		return registrationKind(typ.X)
+	case *ast.IndexListExpr:
+		return registrationKind(typ.X)
+	case *ast.SelectorExpr:
+		return typ.Sel.Name
+	case *ast.Ident:
+		return typ.Name
 	}
-	if _, ok := f[registry]; !ok {
-		return fmt.Errorf("missing %s, run hatch add inside a generated service", registry)
-	}
-	regName := "Register" + h.Name
-	graph := map[string]string{}
-	var duplicateName string
+	return ""
+}
+
+// Use the same literal registrations for duplicate checks, event documentation
+// and drift detection. Dynamic registrations remain application code.
+func (f Files) registeredHandlers(reserved string) ([]registeredHandler, error) {
+	var found []registeredHandler
 	for _, name := range f.Names() {
 		if path.Dir(name) != "handlers" || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		file, err := parser.ParseFile(token.NewFileSet(), name, f[name], 0)
+		file, err := parser.ParseFile(token.NewFileSet(), name, f[name], parser.SkipObjectResolution)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if file.Name.Name != "handlers" {
-			return fmt.Errorf("unexpected package in %s", name)
+			return nil, fmt.Errorf("unexpected package in %s", name)
 		}
 		for _, decl := range file.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && strings.EqualFold(fn.Name.Name, regName) {
-				return fmt.Errorf("%s is already defined in %s", regName, name)
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && strings.EqualFold(fn.Name.Name, reserved) {
+				return nil, fmt.Errorf("%s is already defined in %s", reserved, name)
 			}
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
@@ -165,19 +182,35 @@ func (h Handler) Add(f Files) error {
 				}
 			}
 			if in != "" {
-				if strings.EqualFold(id, h.Name) {
-					duplicateName = name
-				}
 				if cloud {
 					out = cloudOutput(handler)
 				}
-				graph[in] = out
+				found = append(found, registeredHandler{id, in, out, name, registrationKind(lit.Type)})
 			}
 			return true
 		})
 	}
-	if duplicateName != "" {
-		return fmt.Errorf("handler name %s is already used in %s", h.Lower(), duplicateName)
+	return found, nil
+}
+
+func (h Handler) Add(f Files) error {
+	if err := h.Validate(); err != nil {
+		return err
+	}
+	if _, ok := f[registry]; !ok {
+		return fmt.Errorf("missing %s, run hatch add inside a generated service", registry)
+	}
+	regName := "Register" + h.Name
+	registered, err := f.registeredHandlers(regName)
+	if err != nil {
+		return err
+	}
+	graph := map[string]string{}
+	for _, current := range registered {
+		if strings.EqualFold(current.name, h.Name) {
+			return fmt.Errorf("handler name %s is already used in %s", h.Lower(), current.file)
+		}
+		graph[current.consume] = current.publish
 	}
 	if _, found := graph[h.Consume]; found {
 		return fmt.Errorf("topic %s already has a consumer", h.Consume)

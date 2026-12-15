@@ -1,0 +1,88 @@
+package eventcontract_test
+
+import (
+ "encoding/json"
+ "strings"
+ "testing"
+
+ {{if .WithAPIWeaver}}"{{.Module}}/api"{{end}}
+ "{{.Module}}/internal/eventcontract"
+)
+
+type reference struct{Ref string `json:"$ref"`}
+
+type eventDoc struct{
+ AsyncAPI string
+ Channels map[string]struct{
+  Address string
+  Messages map[string]struct{
+   Name string
+   ContentType string
+   Operation string `json:"x-hatch-operation-id"`
+   Operations []string `json:"x-hatch-operation-ids"`
+  }
+ }
+ Operations map[string]struct{
+  Action string
+  Channel reference
+  Messages []reference
+  Forward string `json:"x-hatch-forward"`
+ }
+}
+
+// TestEmbeddedContracts runs against the same embedded documents used by the
+// binary. It needs no running broker, Docker daemon or Hatch installation.
+func TestEmbeddedContracts(t *testing.T) {
+ raw,err:=eventcontract.JSON()
+ if err!=nil{t.Fatal(err)}
+ var doc eventDoc
+ if err=json.Unmarshal(raw,&doc);err!=nil{t.Fatal(err)}
+ if doc.AsyncAPI!="3.0.0"||doc.Channels==nil||doc.Operations==nil{t.Fatal("missing AsyncAPI document")}
+ links:=map[string]string{}
+ messages:=map[string]bool{}
+ for topic,ch:=range doc.Channels{
+  if topic==""||ch.Address!=topic||len(ch.Messages)==0{t.Errorf("incomplete topic %q",topic)}
+  if _,ok:=doc.Operations["send."+topic];!ok{
+   if _,ok:=doc.Operations["receive."+topic];!ok{t.Errorf("orphaned topic %s",topic)}
+  }
+  for key,msg:=range ch.Messages{
+   if msg.Name==""||msg.ContentType==""{t.Errorf("incomplete message %s on %s",key,topic)}
+   messages["#/channels/"+topic+"/messages/"+key]=true
+   for _,id:=range append(msg.Operations,msg.Operation){
+    if id==""{continue}
+    if _,ok:=doc.Operations["send."+topic];!ok{t.Errorf("%s has no sender for %s",id,topic)}
+    if previous,ok:=links[id];ok{t.Errorf("duplicate publisher %s on %s and %s",id,previous,topic)}
+    links[id]=topic
+   }
+  }
+ }
+ for id,op:=range doc.Operations{
+  prefix:="#/channels/"
+  topic:=strings.TrimPrefix(op.Channel.Ref,prefix)
+  ch,found:=doc.Channels[topic]
+  if !found||op.Channel.Ref!=prefix+topic||id!=op.Action+"."+topic||(op.Action!="send"&&op.Action!="receive"){
+   t.Errorf("broken operation %s for %s",id,op.Channel.Ref)
+  }
+  if len(op.Messages)!=len(ch.Messages){t.Errorf("missing messages for %s",id)}
+  seen:=map[string]bool{}
+  for _,m:=range op.Messages{
+   if seen[m.Ref]||!messages[m.Ref]||!strings.HasPrefix(m.Ref,op.Channel.Ref+"/messages/"){t.Errorf("invalid message %s on %s",m.Ref,id)}
+   seen[m.Ref]=true
+  }
+  if op.Forward!=""{
+   if _,found:=doc.Operations["send."+op.Forward];!found{t.Errorf("%s forwards to missing topic %s",id,op.Forward)}
+  }
+ }
+ {{if .WithAPIWeaver}}
+ spec,err:=api.Spec()
+ if err!=nil{t.Fatal(err)}
+ for path,item:=range spec.Paths.Map(){
+  for method,op:=range item.Operations(){
+   topic,_:=op.Extensions["x-hatch-publish"].(string)
+   if topic!=links[op.OperationID]{t.Errorf("%s %s publishes %q, AsyncAPI declares %q",method,path,topic,links[op.OperationID])}
+   delete(links,op.OperationID)
+  }
+ }
+ {{end}}
+ for id,topic:=range links{t.Errorf("missing HTTP operation %s publishing to %s",id,topic)}
+}

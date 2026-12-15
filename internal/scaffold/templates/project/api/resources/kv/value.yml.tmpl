@@ -19,8 +19,18 @@ get:
             properties:
               key: {type: string}
               value: {type: string}
-    "404": {description: Missing or expired key}
-    "503": {description: Store unavailable}
+    "404":
+      description: Missing or expired key
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
+    "503":
+      description: Store unavailable
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
 put:
   operationId: putKey
   summary: Store a string with an optional expiry
@@ -38,12 +48,39 @@ put:
             ttl_seconds: {type: integer, minimum: 0, maximum: 2592000, example: 60, description: Zero means no expiry.}
   responses:
     "204": {description: Value stored}
-    "400": {description: Invalid input}
-    "503": {description: Store unavailable}
+    "400":
+      description: Invalid input
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
+    "413":
+      description: Body exceeds the configured limit
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
+    "415":
+      description: Expected application/json
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
+    "503":
+      description: Store unavailable
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"
 delete:
   operationId: deleteKey
   summary: Remove a key
   tags: [Keys]
   responses:
     "204": {description: Key absent}
-    "503": {description: Store unavailable}
+    "503":
+      description: Store unavailable
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../../schemas/_index.yml#/ProblemDetails"

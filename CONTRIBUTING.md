@@ -17,7 +17,11 @@ Work on a feature branch. Include a regression test for behavior changes and upd
 | --- | --- |
 | Commands, process execution, diagnostics | [internal/commands](internal/commands) |
 | Project recipes, filesystem edits, conflict detection | [internal/scaffold](internal/scaffold) |
-| Starters, handlers, resource storage and browser pages | [embedded templates](internal/scaffold/templates) |
+| Starter code, handler and resource templates | [embedded templates](internal/scaffold/templates) |
+| HTTP loading, bundled exports and event links | [shared loader](internal/apicontract), [HTTP contract](internal/scaffold/http_contract.go), [payload checks](internal/scaffold/http_payload.go) |
+| Event messages, handler registration and drift | [event generator](internal/scaffold/events.go), [synchronization](internal/scaffold/event_sync.go) |
+| Browser explorers and HTTP behavior | [APIWeaver](https://github.com/DrBlury/apiweaver/blob/main/CONTRIBUTING.md) |
+| Message delivery, broker adapters and readiness | [Protoflow](https://github.com/DrBlury/protoflow/blob/main/CONTRIBUTING.md) |
 | Shared service settings | [internal/serviceconfig](internal/serviceconfig) |
 | Interactive setup and development console | [internal/ui](internal/ui) |
 | Rebuilds and process management | [internal/dev](internal/dev) |
@@ -25,6 +29,38 @@ Work on a feature branch. Include a regression test for behavior changes and upd
 | Reusable recipes | [examples](examples) |
 
 Keep the generator independent of the current working tree. Templates ship inside the CLI, including dotfiles. Format Go files with `gofmt` and exercise the rendered code. A template can parse successfully while producing Go that fails at build time.
+
+## Change a contract
+
+1. Reproduce the problem with a small recipe in a temporary directory. Capture a regression in the layer that owns it. Exercise both the preview and the written project. A dry run must leave the tree untouched.
+2. Keep the generated request schema, response status, error body and example consistent. For an event publisher, test the actual bytes emitted and a consumer that decodes them. Check the original request ID, resource ID and message ID separately.
+3. Exercise `hatch contracts`, `hatch events --check` and, for APIs, `hatch api export`. Test a malformed file and a stale service. Verify that a failed check cannot create sample data or overwrite work. Preserve manual edits outside managed regions.
+4. Include a starter with the feature disabled. Open the smallest supported terminal and test keyboard navigation with motion disabled. Keep tokens out of logs, screenshots, example files and command arguments.
+5. Check the generated module in isolation, including its [embedded contract tests](internal/scaffold/templates/project/internal/eventcontract/contract_test.go.tmpl). Document migration steps for services already using the previous release.
+
+## Test local library changes
+
+Install your Hatch checkout and run these commands from its root. The example assumes neighboring APIWeaver and Protoflow checkouts. Point the first two variables at the exact source revisions you intend to test.
+
+```sh
+go install ./cmd/hatch
+apiweaver_dir="$(cd ../apiweaver && pwd)"
+protoflow_dir="$(cd ../protoflow && pwd)"
+scratch="$(mktemp -d)"
+cd "$scratch"
+hatch init studio --template orders --auth bearer --auto-ports
+cd studio
+go work init . "$apiweaver_dir" "$protoflow_dir"
+hatch doctor
+hatch try orders.created --example
+hatch dev
+```
+
+Only a `go.work` in the project root activates workspace mode. `hatch dev` watches linked APIWeaver and Protoflow sources and embedded explorer assets. Other workspace members are built by Go and can be reloaded with `r`. `hatch try` and `hatch doctor` use the same local workspace. `GOWORK=off hatch doctor` exercises the declared dependencies. Initial generation and container builds remain independent of the development workspace.
+
+In a second terminal in the generated service, run `hatch contracts --live` followed by `hatch smoke --json`. Look for an HTTP request ID on a receipt totaling 3,897 cents. Interrupt the dev process and check that all owned ports close. Use `hatch diff` to review differences. Keep `go.work`, `go.work.sum` and local replacement paths out of commits.
+
+If a change spans repositories, validate the libraries independently before updating [the module template](internal/scaffold/templates/project/go.mod.tmpl). Use concrete versions available from Go's module proxy. Check the [CLI module](go.mod) for a matching Protoflow pin. Run the tests again without the local workspace. Include the tested revisions and any [upgrade steps](docs/UPGRADING.md) in the review.
 
 ## Run checks
 
@@ -62,6 +98,8 @@ npm ci --ignore-scripts
 npx playwright install chromium firefox webkit
 HATCH_TEST_BROWSER=chromium,firefox,webkit npm test
 ```
+
+To test local checkouts, set `HATCH_TEST_APIWEAVER_DIR` and `HATCH_TEST_PROTOFLOW_DIR` to their absolute paths for `npm test`. These overrides affect only the temporary service. Repeat without them to check what developers install.
 
 The default engine is Chromium. CI runs all three engines in the official Playwright image. When upgrading Playwright, update the matching image tag and digest in [ci.yml](.github/workflows/ci.yml) with the lockfile. The suite builds Hatch, generates a service, creates a fresh browser context for each screen size, runs dashboard and API interactions and rejects external asset requests. On macOS keep the normal login home. The suite skips WebKit when the default user keychain is unavailable.
 
