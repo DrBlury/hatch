@@ -52,7 +52,9 @@ async function startService(t) {
   const service = join(dir, "service" + exe);
   const cwd = join(dir, "dispatch");
   const env = { ...process.env, GOWORK: "off" };
-  execFileSync("go", ["build", "-o", hatch, "./cmd/hatch"], { cwd: root, env });
+  // The container runs as a different user from the mounted checkout. This temporary
+  // test fixture needs no VCS stamp. Release and normal builds retain theirs.
+  execFileSync("go", ["build", "-buildvcs=false", "-o", hatch, "./cmd/hatch"], { cwd: root, env });
   execFileSync(hatch, ["init", "dispatch", "--template", "orders", "--with-simulator"], { cwd: dir, env });
   execFileSync(
     hatch,
