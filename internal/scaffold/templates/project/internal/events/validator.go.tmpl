@@ -1,9 +1,25 @@
 package events
 
-import "github.com/drblury/protoflow"
+import (
+	"errors"
 
-// NewValidator can return a project-specific validator. Protoflow skips
-// validation when no validator is configured.
-func NewValidator() (protoflow.ProtoValidator, error) {
-	return nil, nil
+	"google.golang.org/protobuf/proto"
+)
+
+// Validator checks outgoing protobuf messages without decoding JSON events
+// on the same router. Typed inputs are checked by their own handlers.
+type Validator struct{}
+
+func (Validator) Validate(value any) error {
+	msg, ok := value.(proto.Message)
+	if !ok || msg == nil {
+		return errors.New("expected a protobuf message")
+	}
+	if err := proto.CheckInitialized(msg); err != nil {
+		return err
+	}
+	if validatable, ok := msg.(interface{ Validate() error }); ok {
+		return validatable.Validate()
+	}
+	return nil
 }

@@ -1,48 +1,32 @@
----
+x-hatch-path: /{{if .Orders}}orders{{else}}examples{{end}}
 post:
-  summary: Create example resource
-  operationId: createExample
-  description: |
-    Create a new example resource.
-  tags:
-    - Examples
-  security:
-    - bearerAuth: []
+  summary: Submit {{if .Orders}}an order{{else}}an example{{end}} for processing
+  operationId: {{if .Orders}}createOrder{{else}}createExample{{end}}
+  tags: [{{if .Orders}}Orders{{else}}Examples{{end}}]
   requestBody:
     required: true
     content:
       application/json:
         schema:
-          $ref: "../../schemas/_index.yml#/ExampleRequest"
+          $ref: "../../schemas/_index.yml#/{{if .Orders}}OrderRequest{{else}}ExampleRequest{{end}}"
   responses:
-    "201":
-      description: Example resource created successfully
+    "{{if .Orders}}202{{else}}201{{end}}":
+      description: Follow the Location header to retrieve the receipt after processing
+      headers:
+        Location:
+          schema:
+            type: string
       content:
         application/json:
           schema:
             type: object
+            required: [id, state, location, message]
             properties:
-              id:
-                type: string
-                example: "123e4567-e89b-12d3-a456-426614174000"
-              message:
-                type: string
-                example: "Example created successfully"
+              id: {type: string}
+              state: {type: string}
+              location: {type: string}
+              message: {type: string}
     "400":
-      description: Invalid request payload
-      content:
-        application/problem+json:
-          schema:
-            $ref: "../../schemas/_index.yml#/ProblemDetails"
-    "401":
-      description: Unauthorized
-      content:
-        application/problem+json:
-          schema:
-            $ref: "../../schemas/_index.yml#/ProblemDetails"
-    "500":
-      description: Internal server error
-      content:
-        application/problem+json:
-          schema:
-            $ref: "../../schemas/_index.yml#/ProblemDetails"
+      description: Invalid request
+    "503":
+      description: Queue unavailable

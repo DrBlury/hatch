@@ -1,0 +1,211 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir, userInfo } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { test } from "node:test";
+import { chromium, firefox, webkit } from "playwright";
+
+const root = resolve(import.meta.dirname, "../..");
+const engines = { chromium, firefox, webkit };
+const screens = [
+  [1280, 920, "light"],
+  [375, 812, "dark"],
+  [320, 725, "light"],
+];
+
+function canLaunchWebKit() {
+  if (process.platform !== "darwin") return true;
+  if (process.env.HOME !== userInfo().homedir || process.env.CFFIXED_USER_HOME) return false;
+  try {
+    return Boolean(
+      execFileSync("/usr/bin/security", ["default-keychain", "-d", "user"], { encoding: "utf8" }).trim(),
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function ports() {
+  const reserved = [];
+  try {
+    for (let i = 0; i < 2; ++i) {
+      const socket = createServer();
+      reserved.push(socket);
+      socket.listen(0, "127.0.0.1");
+      await once(socket, "listening");
+    }
+    return reserved.map((s) => s.address().port);
+  } finally {
+    reserved.forEach((s) => s.close());
+  }
+}
+
+async function startService(t) {
+  const dir = await mkdtemp(join(tmpdir(), "hatch-browser-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const exe = process.platform === "win32" ? ".exe" : "";
+  const hatch = join(dir, "hatch" + exe);
+  const service = join(dir, "service" + exe);
+  const cwd = join(dir, "dispatch");
+  const env = { ...process.env, GOWORK: "off" };
+  execFileSync("go", ["build", "-o", hatch, "./cmd/hatch"], { cwd: root, env });
+  execFileSync(hatch, ["init", "dispatch", "--template", "orders", "--with-simulator"], { cwd: dir, env });
+  execFileSync(
+    hatch,
+    [
+      "api",
+      "add-resource",
+      "Ticket",
+      "--properties",
+      "title:string:required,priority:integer,closed:boolean",
+    ],
+    { cwd, env },
+  );
+  execFileSync("go", ["build", "-mod=readonly", "-o", service, "."], { cwd, env });
+  const [api, web] = await ports();
+  const proc = spawn(service, [], {
+    cwd,
+    stdio: ["ignore", "ignore", "inherit"],
+    env: {
+      APP_SERVER_PORT: String(api),
+      WEBUI_PORT: String(web),
+      WEBUI_ENABLED: "true",
+      METRICS_ENABLED: "false",
+      SIMULATOR_INTERVAL: "300ms",
+      MONGO_URL: "",
+      PUB_SUB_SYSTEM: "channel",
+    },
+  });
+  const exited = once(proc, "exit");
+  t.after(async () => {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      proc.kill("SIGTERM");
+      const force = setTimeout(() => proc.kill("SIGKILL"), 15000);
+      try {
+        await exited;
+      } finally {
+        clearTimeout(force);
+      }
+    }
+  });
+  const origin = "http://127.0.0.1:";
+  for (let i = 0; i < 150; ++i) {
+    assert.equal(proc.exitCode, null, "service exited");
+    try {
+      const res = await fetch(origin + api + "/readyz", { signal: AbortSignal.timeout(1000) });
+      await res.text();
+      if (res.ok) return { api: origin + api, web: origin + web };
+    } catch {}
+    await delay(100);
+  }
+  throw Error("service did not become ready");
+}
+
+async function dashboard(p, web) {
+  await p.goto(web);
+  await p.getByText("Live", { exact: true }).waitFor();
+  await p.waitForFunction(() => Number(document.getElementById("total").textContent) > 0);
+  await p.locator("#pause").click();
+  await p.getByText("Paused", { exact: true }).waitFor();
+  await p.locator("#query").fill("simulator.input");
+  assert.equal(await p.locator("details").count(), 1);
+  await p.locator("summary").click();
+  await p.locator("#pause").click();
+  await p.getByText("Live", { exact: true }).waitFor();
+  assert.equal(await p.locator("details[open]").count(), 1);
+  await p.locator("#query").fill("no such topic");
+  await p.locator("#list .empty").filter({hasText:"No matching handlers"}).waitFor();
+}
+
+async function explorer(p, api, width) {
+  await p.goto(api + "/info/openapi.html");
+  const wait = async (s) =>
+    p.waitForFunction((s) => document.getElementById("status").innerText.startsWith(s), String(s));
+  const select = async (name) => {
+    if (width < 800) await p.locator("#picker").selectOption({ label: name });
+    else await p.getByRole("button", { name, exact: true }).click();
+  };
+  const send = async (code) => {
+    await p.locator("#send").click();
+    await wait(code);
+  };
+  await p.locator("#body").waitFor();
+  assert.equal(JSON.parse(await p.locator("#body").inputValue()).quantity, 3);
+  await send(202);
+  await p.locator("#follow").click();
+  await wait(200);
+  assert.equal(JSON.parse(await p.locator("#output").innerText()).total_cents, 3897);
+  if (width > 800) {
+    await p.locator("#filter").fill("tickets");
+    assert.equal(await p.locator("#routes button").count(), 5);
+    await p.locator("#filter").fill("");
+  }
+  await select("POST /tickets");
+  await p.locator("#body").fill('{"');
+  await p.locator("#send").click();
+  assert.match(await p.locator("#feedback").innerText(), /valid JSON/);
+  await p.locator("#body").fill("{}");
+  await send(400);
+  await p.locator("#reset").click();
+  await send(201);
+  const ticket = JSON.parse(await p.locator("#output").innerText());
+  assert.equal(ticket.revision, 1);
+  await select("PUT /tickets/{id}");
+  await p.locator("#params input").nth(0).fill(ticket.id);
+  await p.locator("#params input").nth(1).fill('"1"');
+  await p.locator("#body").fill('{"title":"Updated ticket","priority":2}');
+  await send(200);
+  assert.equal(JSON.parse(await p.locator("#output").innerText()).revision, 2);
+  await send(412);
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width);
+  await select("DELETE /tickets/{id}");
+  await p.locator("#params input").nth(0).fill(ticket.id);
+  p.once("dialog", (d) => d.accept());
+  await send(204);
+  await select("GET /tickets/{id}");
+  await p.locator("#params input").first().fill(ticket.id);
+  await send(404);
+}
+
+test("generated monitoring and API pages", async (t) => {
+  const { api, web } = await startService(t);
+  for (const name of (process.env.HATCH_TEST_BROWSER || "chromium").split(",")) {
+    await t.test(name, async (t) => {
+      if (name === "webkit" && !canLaunchWebKit()) {
+        t.skip("WebKit requires the normal login home and default keychain");
+        return;
+      }
+      assert.ok(engines[name], "unsupported browser");
+      const browser = await engines[name].launch({ headless: true });
+      t.after(() => browser.close());
+      for (const [width, height, colorScheme] of screens) {
+        await t.test(width + "px " + colorScheme, async (t) => {
+          const ctx = await browser.newContext({
+            viewport: { width, height },
+            colorScheme,
+            deviceScaleFactor: 1,
+          });
+          t.after(() => ctx.close());
+          const p = await ctx.newPage();
+          p.setDefaultTimeout(7500);
+          const errors = [];
+          p.on("pageerror", (err) => errors.push(err.message));
+          await p.route("**/*", (route) => {
+            const url = new URL(route.request().url());
+            if ([api, web].includes(url.origin)) return route.continue();
+            errors.push("external request " + url.origin);
+            return route.abort();
+          });
+          await dashboard(p, web);
+          assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width);
+          await explorer(p, api, width);
+          assert.deepEqual(errors, []);
+        });
+      }
+    });
+  }
+});

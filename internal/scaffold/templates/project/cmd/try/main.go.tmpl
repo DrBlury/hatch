@@ -1,0 +1,32 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+
+	"{{.Module}}/internal/tryflow"
+)
+
+func main() {
+	cloud := flag.Bool("cloudevent", false, "Wrap the JSON payload in a CloudEvent")
+	flag.Parse()
+	if flag.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: go run ./cmd/try [-cloudevent] topic < payload")
+		os.Exit(2)
+	}
+	data, err := io.ReadAll(io.LimitReader(os.Stdin, (1<<20)+1))
+	if err == nil && len(data) > 1<<20 {
+		err = fmt.Errorf("input exceeds 1 MiB")
+	}
+	if err == nil {
+		err = tryflow.Run(context.Background(), flag.Arg(0), data, *cloud, os.Stdout)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Println("✓ Handled locally")
+}

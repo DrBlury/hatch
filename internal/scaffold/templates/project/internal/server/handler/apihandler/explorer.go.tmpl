@@ -1,0 +1,11 @@
+package apihandler
+
+import (
+	_ "embed"
+	"html/template"
+)
+
+//go:embed explorer.html
+var explorerHTML string
+
+var explorer = template.Must(template.New("openapi").Parse(explorerHTML))

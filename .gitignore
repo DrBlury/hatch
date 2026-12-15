@@ -1,6 +1,6 @@
 # Binaries
-hatch
-hatch.exe
+/hatch
+/hatch.exe
 *.exe
 *.exe~
 *.dll
@@ -13,6 +13,7 @@ hatch.exe
 # Output
 *.out
 coverage.out
+coverage.html
 
 # Go workspace file
 go.work
@@ -39,3 +40,6 @@ test-proj/
 testproject/
 *-test/
 test-*/
+
+# Optional browser tests
+tests/browser/node_modules/

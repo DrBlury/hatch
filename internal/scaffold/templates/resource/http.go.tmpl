@@ -1,0 +1,173 @@
+package resource
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+)
+
+// Collection is mounted behind the application's OpenAPI request validator.
+type Collection struct {
+	Path    string
+	Store   Store
+	Topic   string
+	Publish func(context.Context, string, any) error
+}
+
+func (c Collection) Mount(mux *http.ServeMux) {
+	mux.HandleFunc("POST "+c.Path, c.write)
+	mux.HandleFunc("GET "+c.Path, c.list)
+	mux.HandleFunc("GET "+c.Path+"/{id}", c.read)
+	mux.HandleFunc("PUT "+c.Path+"/{id}", c.write)
+	mux.HandleFunc("DELETE "+c.Path+"/{id}", c.remove)
+}
+
+func respond(w http.ResponseWriter, status int, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(data)
+}
+
+func problem(w http.ResponseWriter, err error) bool {
+	if err == nil {
+		return false
+	}
+	switch {
+	case errors.Is(err, ErrNotFound):
+		http.Error(w, "record not found", http.StatusNotFound)
+	case errors.Is(err, ErrConflict):
+		http.Error(w, "record changed, fetch it again", http.StatusPreconditionFailed)
+	case errors.Is(err, ErrFull):
+		http.Error(w, "local collection full", http.StatusServiceUnavailable)
+	default:
+		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
+	}
+	return true
+}
+
+func respondRecord(w http.ResponseWriter, status int, r Record) {
+	w.Header().Set("ETag", fmt.Sprintf("%q", strconv.FormatInt(r.Revision, 10)))
+	respond(w, status, r)
+}
+
+// A client may supply one strong ETag from a read, or * for any current record.
+func revision(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	values := r.Header.Values("If-Match")
+	if len(values) == 0 {
+		return 0, true
+	}
+	tag := strings.TrimSpace(values[0])
+	if len(values) == 1 && tag == "*" {
+		return -1, true
+	}
+	if len(values) == 1 && len(tag) > 2 && tag[0] == '"' && tag[len(tag)-1] == '"' {
+		digits := tag[1 : len(tag)-1]
+		n, err := strconv.ParseInt(digits, 10, 64)
+		if err == nil && n > 0 && strconv.FormatInt(n, 10) == digits {
+			return n, true
+		}
+	}
+	http.Error(w, "expected a single ETag from GET", http.StatusBadRequest)
+	return 0, false
+}
+
+func (c Collection) read(w http.ResponseWriter, r *http.Request) {
+	record, err := c.Store.Get(r.Context(), r.PathValue("id"))
+	if problem(w, err) {
+		return
+	}
+	respondRecord(w, http.StatusOK, record)
+}
+
+func (c Collection) list(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := 25
+	if q.Has("limit") {
+		n, err := strconv.Atoi(q.Get("limit"))
+		if err != nil || n < 1 || n > 100 {
+			http.Error(w, "limit must be 1 to 100", http.StatusBadRequest)
+			return
+		}
+		limit = n
+	}
+	records, err := c.Store.List(r.Context(), q.Get("after"), limit+1)
+	if problem(w, err) {
+		return
+	}
+	page := struct {
+		Items []Record `json:"items"`
+		Next  string   `json:"next,omitempty"`
+	}{Items: records}
+	if len(records) > limit {
+		page.Items = records[:limit]
+		page.Next = page.Items[limit-1].ID
+	}
+	respond(w, http.StatusOK, page)
+}
+
+func (c Collection) write(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	body := bytes.TrimSpace(raw)
+	if err != nil || len(body) == 0 || body[0] != '{' || !json.Valid(body) {
+		http.Error(w, "expected a JSON object up to 1 MiB", http.StatusBadRequest)
+		return
+	}
+	if r.Method == http.MethodPost {
+		record, err := c.Store.Create(r.Context(), body)
+		if problem(w, err) {
+			return
+		}
+		w.Header().Set("Location", c.Path+"/"+record.ID)
+		c.notify(w, r, "created", record)
+		respondRecord(w, http.StatusCreated, record)
+		return
+	}
+	rev, ok := revision(w, r)
+	if !ok {
+		return
+	}
+	record, err := c.Store.Replace(r.Context(), r.PathValue("id"), rev, body)
+	if problem(w, err) {
+		return
+	}
+	c.notify(w, r, "updated", record)
+	respondRecord(w, http.StatusOK, record)
+}
+
+func (c Collection) remove(w http.ResponseWriter, r *http.Request) {
+	rev, ok := revision(w, r)
+	if !ok {
+		return
+	}
+	record, err := c.Store.Delete(r.Context(), r.PathValue("id"), rev)
+	if problem(w, err) {
+		return
+	}
+	c.notify(w, r, "deleted", record)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Mutation and notification run in sequence. Report a delivery failure without
+// pretending the stored mutation failed and prompting a duplicate retry.
+func (c Collection) notify(w http.ResponseWriter, r *http.Request, action string, record Record) {
+	if c.Topic == "" {
+		return
+	}
+	change := struct {
+		Action string `json:"action"`
+		Record Record `json:"record"`
+	}{action, record}
+	if err := c.Publish(r.Context(), c.Topic, change); err != nil {
+		w.Header().Set("Hatch-Event", "failed")
+		slog.ErrorContext(r.Context(), "Change notification failed", "topic", c.Topic, "action", action, "id", record.ID)
+		return
+	}
+	w.Header().Set("Hatch-Event", "published")
+}

@@ -1,0 +1,87 @@
+name: CI
+on:
+  push:
+    branches: [main, develop, "feature/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hatch-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Go ${{ matrix.go }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            go: "1.26.x"
+            flags: "-race"
+          - os: ubuntu-latest
+            go: "1.27.x"
+            flags: "-race"
+          - os: macos-latest
+            go: "1.26.x"
+            flags: ""
+          - os: windows-latest
+            go: "1.26.x"
+            flags: ""
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ matrix.go }}
+      - run: go mod download
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test -count=1 -timeout=18m ${{ matrix.flags }} ./...
+      - run: go build -mod=readonly ./cmd/hatch
+      - name: Check formatting and module files
+        if: matrix.os == 'ubuntu-latest' && matrix.go == '1.26.x'
+        run: |
+          test -z "$(gofmt -l cmd commands internal)"
+          go mod tidy -diff
+
+  compose:
+    name: Generated service with Docker Compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+      - name: Test real transports and MongoDB recovery
+        env:
+          HATCH_TEST_COMPOSE: ${{ github.event_name == 'workflow_dispatch' && 'all' || 'sqlite,nats-jetstream' }}
+        run: go test -count=1 -timeout=30m -run '^TestComposeStacks$' -v ./internal/commands
+
+  browser:
+    name: Generated dashboard and API explorer
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: tests/browser/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: tests/browser
+      - run: npx playwright install --with-deps chromium firefox webkit
+        working-directory: tests/browser
+      - run: npm test
+        working-directory: tests/browser
+        env:
+          HATCH_TEST_BROWSER: chromium,firefox,webkit

@@ -1,0 +1,17 @@
+# Two Protobuf stages, using structpb.Struct as a flexible starter type.
+version: 1
+name: relay
+module: example.com/relay
+template: minimal
+transport: nats-jetstream
+features:
+  dashboard: true
+  metrics: true
+handlers:
+  - name: Relay
+    type: proto
+    consume: inbound.events
+    publish: outbound.events
+  - name: Receive
+    type: proto
+    consume: outbound.events

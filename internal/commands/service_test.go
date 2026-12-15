@@ -29,25 +29,45 @@ func TestGeneratedService(t *testing.T) {
 		{"simulation", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := runInit(tc.name, "channel", tc.extras, tc.extras, false, false, tc.extras, tc.extras, true, true); err != nil {
-				t.Fatal(err)
+			flags := []string{"init", tc.name, "--template", "minimal", "--with-database", "--with-otel"}
+			if tc.extras {
+				flags = append(flags, "--with-examples", "--with-simulator", "--with-api", "--with-probes")
 			}
+			runCLI(t, flags...)
 			t.Chdir(tc.name)
-			cfg, err := loadConfig(".env")
+			cfg, err := effectiveConfig(".env", false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.PubSubSystem != "channel" || cfg.WebUIEnabled || cfg.MetricsEnabled {
+			if cfg.Protoflow.PubSubSystem != "channel" || cfg.Protoflow.WebUIEnabled || cfg.Protoflow.MetricsEnabled {
 				t.Fatal("generated .env does not match the selected transport and monitoring options")
 			}
 			if !tc.extras {
+				// A project without consumers must still pass its own tests.
+				runCLI(t, "doctor")
 				buildGeneratedService(t)
-				for _, kind := range []string{"json", "proto", "cloudevents"} {
-					if err := runHandlerAdd("Order"+kind, kind, "orders."+kind, ""); err != nil {
-						t.Fatal(err)
+				for _, kind := range []string{"json", "proto", "cloudevents", "raw"} {
+					runCLI(t, "add", "Order"+kind, "--type", kind, "--consume", "orders."+kind, "--publish", "out."+kind)
+					runCLI(t, "add", "Sink"+kind, "--type", kind, "--consume", "out."+kind)
+				}
+				runner := filepath.Join(t.TempDir(), "try.exe")
+				cmd := exec.Command("go", "build", "-mod=readonly", "-o", runner, "./cmd/try")
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("build try: %v %s", err, out)
+				}
+				for _, kind := range []string{"json", "proto", "cloudevents", "raw"} {
+					args := []string{"orders." + kind}
+					if kind == "cloudevents" {
+						args = append([]string{"-cloudevent"}, args...)
+					}
+					try := exec.CommandContext(t.Context(), runner, args...)
+					try.Stdin = strings.NewReader(`{"id":"test"}`)
+					if out, err := try.CombinedOutput(); err != nil || !strings.Contains(string(out), "out."+kind) {
+						t.Fatalf("try %s: %v %s", kind, err, out)
 					}
 				}
 			}
+			runCLI(t, "doctor")
 			binary := buildGeneratedService(t)
 			if tc.extras && runtime.GOOS != "windows" {
 				testEventDelivery(t, binary)
@@ -58,7 +78,7 @@ func TestGeneratedService(t *testing.T) {
 
 func buildGeneratedService(t *testing.T) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "service")
+	binary := filepath.Join(t.TempDir(), "service.exe")
 	cmd := exec.Command("go", "build", "-mod=readonly", "-o", binary, ".")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("building generated service: %v\n%s", err, out)

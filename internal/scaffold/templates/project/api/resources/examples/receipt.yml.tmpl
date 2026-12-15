@@ -1,0 +1,25 @@
+x-hatch-path: /{{if .Orders}}orders{{else}}examples{{end}}/{id}
+get:
+  summary: Read a completed receipt
+  operationId: getReceipt
+  tags: [{{if .Orders}}Orders{{else}}Examples{{end}}]
+  parameters:
+    - {name: id, in: path, required: true, schema: {type: string}}
+  responses:
+    "200":
+      description: Processed receipt
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id, state]
+            properties:
+              id: {type: string}
+              state: {type: string}
+              {{if .Orders}}sku: {type: string}
+              quantity: {type: integer}
+              total_cents: {type: integer, format: int64}{{else}}name: {type: string}{{end}}
+    "404":
+      description: Receipt not yet available or unknown ID
+    "503":
+      description: Receipt store unavailable

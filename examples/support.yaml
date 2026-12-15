@@ -1,0 +1,25 @@
+# A small issue tracker. Each successful mutation publishes a change event.
+version: 1
+name: support
+module: example.com/support
+template: minimal
+transport: channel
+features:
+  api: true
+  probes: true
+  dashboard: true
+  metrics: true
+  database: true
+resources:
+  - name: Ticket
+    path: /tickets
+    properties: title:string:required,priority:integer,closed:boolean,labels:array
+    publish: tickets.changed
+handlers:
+  - name: TicketChanged
+    type: json
+    consume: tickets.changed
+    publish: audit.in
+  - name: Audit
+    type: raw
+    consume: audit.in

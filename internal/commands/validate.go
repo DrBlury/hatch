@@ -1,296 +1,149 @@
 package commands
 
 import (
-	"bufio"
+	"errors"
 	"fmt"
 	"os"
-	"strconv"
+	"os/exec"
+	"path/filepath"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/drblury/protoflow"
-	"github.com/drblury/hatch/internal/ui"
+	"github.com/drblury/hatch/internal/scaffold"
+	"github.com/drblury/hatch/internal/serviceconfig"
 	"github.com/spf13/cobra"
-)
-
-var (
-	validateStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("205")).
-			Bold(true)
+	"golang.org/x/mod/modfile"
 )
 
 func NewValidateCmd() *cobra.Command {
-	var (
-		configFile string
-		verbose    bool
-	)
-
+	var path string
+	var verbose bool
 	cmd := &cobra.Command{
-		Use:   "validate [config-file]",
-		Short: "Validate Protoflow configuration",
-		Long: `Validate Protoflow configuration without running the service.
-
-This command checks:
-  - Required fields for selected transport
-  - Retry configuration values
-  - Port ranges
-  - Credential formats
-
-Examples:
-  hatch validate .env
-  hatch validate --config .env --verbose`,
+		Use: "validate [config-file]", Short: "Validate the effective service environment without connecting",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
-				configFile = args[0]
+				if cmd.Flags().Changed("config") {
+					return errors.New("pass a file path or --config, not both")
+				}
+				path = args[0]
+			} else if !cmd.Flags().Changed("config") {
+				if root, err := findProjectRoot(); err == nil {
+					path = filepath.Join(root, ".env")
+				}
 			}
-			if configFile == "" {
-				configFile = ".env"
+			c, err := effectiveConfig(path, len(args) == 0 && !cmd.Flags().Changed("config"))
+			if err != nil {
+				return err
 			}
-
-			return runValidate(configFile, verbose)
+			p := c.Protoflow
+			cmd.Printf("Configuration valid   ·   %s\n", p.PubSubSystem)
+			if verbose {
+				cmd.Printf("  Retries       %d  ·  %s to %s\n", p.RetryMaxRetries, p.RetryInitialInterval, p.RetryMaxInterval)
+				if p.MetricsEnabled {
+					cmd.Printf("  Prometheus    :%d\n", p.MetricsPort)
+				}
+				if p.WebUIEnabled {
+					cmd.Printf("  Dashboard     :%d\n", p.WebUIPort)
+				}
+				if c.ServerPort != 0 {
+					cmd.Printf("  HTTP API      :%d\n", c.ServerPort)
+				}
+				cmd.Printf("  MongoDB       %t\n  OTLP          traces=%t metrics=%t logs=%t\n", c.MongoURL != "", c.Tracing, c.OTelMetrics, c.OTelLogs)
+			}
+			return nil
 		},
 	}
-
-	cmd.Flags().StringVarP(&configFile, "config", "c", ".env", "Configuration file path (.env file)")
-	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Show detailed validation results")
-
+	cmd.Flags().StringVarP(&path, "config", "c", ".env", "Environment file")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Show non-sensitive settings")
 	return cmd
 }
 
-func runValidate(configFile string, verbose bool) error {
-	// Check if file exists
-	if _, err := os.Stat(configFile); os.IsNotExist(err) {
-		return fmt.Errorf("config file not found: %s", configFile)
-	}
-
-	// Show spinner
-	spinner := ui.NewSpinner("Validating configuration...")
-	spinner.Start()
-	defer spinner.Stop()
-
-	// Load and parse config
-	config, err := loadConfig(configFile)
-	if err != nil {
-		spinner.Stop()
-		return fmt.Errorf("failed to load config: %w", err)
-	}
-
-	// Validate config
-	if err := protoflow.ValidateConfig(config); err != nil {
-		spinner.Stop()
-
-		if verbose {
-			fmt.Println()
-			fmt.Println(errorStyle.Render("✗ Configuration validation failed:"))
-			fmt.Println()
-			fmt.Println(err.Error())
-			fmt.Println()
-		} else {
-			fmt.Println()
-			fmt.Println(errorStyle.Render("✗") + " Configuration is invalid")
-			fmt.Println()
-			fmt.Println("Run with --verbose for details")
-			fmt.Println()
+func effectiveConfig(path string, optional bool) (*serviceconfig.Config, error) {
+	defaults := serviceconfig.Defaults{API: true, Telemetry: true, Database: true, Simulator: true}
+	p, err := scaffold.LoadProject(filepath.Join(filepath.Dir(path), scaffold.Manifest))
+	if err == nil {
+		if err = p.Validate(); err != nil {
+			return nil, err
 		}
-
-		return err
+		defaults = p.Defaults()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
-
-	spinner.Stop()
-
-	// Print success message
-	fmt.Println()
-	fmt.Println(successStyle.Render("✓") + " Configuration is valid")
-	fmt.Println()
-
-	if verbose {
-		printConfigSummary(config)
-	}
-
-	return nil
+	return serviceconfig.Load(path, defaults, optional && err == nil)
 }
 
-func loadConfig(filePath string) (*protoflow.Config, error) {
-	// Load environment variables from .env file
-	envVars, err := loadEnvFile(filePath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load .env file: %w", err)
-	}
-
-	// Build config from environment variables
-	config := &protoflow.Config{}
-
-	// Parse basic configuration
-	config.PubSubSystem = envVars["PUB_SUB_SYSTEM"]
-	config.PoisonQueue = getEnvOrDefault(envVars, "POISON_QUEUE", "failed.messages")
-
-	// Parse transport-specific configuration
-	switch config.PubSubSystem {
-	case "kafka":
-		brokersStr := envVars["KAFKA_BROKERS"]
-		if brokersStr != "" {
-			config.KafkaBrokers = strings.Split(brokersStr, ",")
-			// Trim spaces from each broker
-			for i, broker := range config.KafkaBrokers {
-				config.KafkaBrokers[i] = strings.TrimSpace(broker)
+func doctorCmd() *cobra.Command {
+	var skip bool
+	cmd := &cobra.Command{
+		Use: "doctor", Short: "Check the project, configuration, OpenAPI indexes and Go tests", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir, err := findProjectRoot()
+			if err != nil {
+				return err
 			}
-		}
-		config.KafkaConsumerGroup = envVars["KAFKA_CONSUMER_GROUP"]
-	case "rabbitmq":
-		config.RabbitMQURL = envVars["RABBITMQ_URL"]
-	case "nats":
-		config.NATSURL = envVars["NATS_URL"]
-	case "postgres":
-		config.PostgresURL = envVars["POSTGRES_URL"]
-	case "sqlite":
-		config.SQLiteFile = envVars["SQLITE_FILE"]
-	case "aws":
-		config.AWSRegion = envVars["AWS_REGION"]
-		config.AWSAccountID = envVars["AWS_ACCOUNT_ID"]
+			p, err := scaffold.LoadProject(filepath.Join(dir, scaffold.Manifest))
+			if err != nil {
+				return err
+			}
+			plan, err := p.Render()
+			if err != nil {
+				return fmt.Errorf("invalid %s: %w", scaffold.Manifest, err)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+			if err != nil {
+				return err
+			}
+			if modfile.ModulePath(data) != p.Module {
+				return fmt.Errorf("module in go.mod differs from %s", scaffold.Manifest)
+			}
+			if err = scaffold.CheckWiring(dir, plan); err != nil {
+				return err
+			}
+			cmd.Println("✓ Project recipe, module and registrations")
+			c, err := effectiveConfig(filepath.Join(dir, ".env"), true)
+			if err != nil {
+				return err
+			}
+			cmd.Printf("✓ Environment (%s)\n", c.Protoflow.PubSubSystem)
+			if p.WithAPIWeaver {
+				files, err := scaffold.Edit(dir, scaffold.APIFolders, true, scaffold.Reindex)
+				if err != nil {
+					return err
+				}
+				if len(files) > 0 {
+					return fmt.Errorf("stale API indexes, run hatch api regenerate-indexes")
+				}
+				cmd.Println("✓ OpenAPI indexes")
+			}
+			if skip {
+				return nil
+			}
+			goCommand := func(args ...string) (string, error) {
+				proc := exec.CommandContext(cmd.Context(), "go", args...)
+				proc.Dir = dir
+				proc.Env = append(os.Environ(), "GOWORK=off")
+				data, err := proc.CombinedOutput()
+				if err != nil {
+					return "", fmt.Errorf("go %s: %w\n%s", strings.Join(args, " "), err, data)
+				}
+				return strings.TrimSpace(string(data)), nil
+			}
+			if c.Protoflow.PubSubSystem == "sqlite" {
+				enabled, err := goCommand("env", "CGO_ENABLED")
+				if err != nil {
+					return err
+				}
+				if enabled != "1" {
+					return errors.New("SQLite needs CGO_ENABLED=1 and a C compiler")
+				}
+			}
+			if _, err := goCommand("test", "-mod=readonly", "-count=1", "-timeout=2m", "./..."); err != nil {
+				return err
+			}
+			cmd.Println("✓ Go tests and compilation")
+			return nil
+		},
 	}
-
-	// Parse metrics configuration
-	config.MetricsEnabled = getEnvBoolOrDefault(envVars, "METRICS_ENABLED", true)
-	config.MetricsPort = getEnvIntOrDefault(envVars, "METRICS_PORT", 9090)
-
-	// Parse WebUI configuration
-	config.WebUIEnabled = getEnvBoolOrDefault(envVars, "WEBUI_ENABLED", true)
-	config.WebUIPort = getEnvIntOrDefault(envVars, "WEBUI_PORT", 8081)
-
-	return config, nil
-}
-
-func loadEnvFile(filePath string) (map[string]string, error) {
-	file, err := os.Open(filePath)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-
-	envVars := make(map[string]string)
-	scanner := bufio.NewScanner(file)
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-
-		// Skip empty lines and comments
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-
-		// Parse KEY=VALUE format
-		parts := strings.SplitN(line, "=", 2)
-		if len(parts) != 2 {
-			continue
-		}
-
-		key := strings.TrimSpace(parts[0])
-		value := strings.TrimSpace(parts[1])
-
-		// Remove quotes if present
-		if len(value) >= 2 && ((value[0] == '"' && value[len(value)-1] == '"') || (value[0] == '\'' && value[len(value)-1] == '\'')) {
-			value = value[1 : len(value)-1]
-		}
-
-		envVars[key] = value
-	}
-
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-
-	return envVars, nil
-}
-
-func getEnvOrDefault(envVars map[string]string, key, defaultValue string) string {
-	if value, ok := envVars[key]; ok && value != "" {
-		return value
-	}
-	return defaultValue
-}
-
-func getEnvBoolOrDefault(envVars map[string]string, key string, defaultValue bool) bool {
-	if value, ok := envVars[key]; ok && value != "" {
-		if parsed, err := strconv.ParseBool(value); err == nil {
-			return parsed
-		}
-	}
-	return defaultValue
-}
-
-func getEnvIntOrDefault(envVars map[string]string, key string, defaultValue int) int {
-	if value, ok := envVars[key]; ok && value != "" {
-		if parsed, err := strconv.Atoi(value); err == nil {
-			return parsed
-		}
-	}
-	return defaultValue
-}
-
-func printConfigSummary(config *protoflow.Config) {
-	fmt.Println(validateStyle.Render("Configuration Summary:"))
-	fmt.Println()
-	fmt.Printf("  Transport: %s\n", config.PubSubSystem)
-
-	switch config.PubSubSystem {
-	case "kafka":
-		if len(config.KafkaBrokers) > 0 {
-			fmt.Printf("  Brokers: %v\n", config.KafkaBrokers)
-		}
-		if config.KafkaConsumerGroup != "" {
-			fmt.Printf("  Consumer Group: %s\n", config.KafkaConsumerGroup)
-		}
-	case "rabbitmq":
-		if config.RabbitMQURL != "" {
-			fmt.Printf("  URL: %s\n", redactURL(config.RabbitMQURL))
-		}
-	case "nats":
-		if config.NATSURL != "" {
-			fmt.Printf("  URL: %s\n", redactURL(config.NATSURL))
-		}
-	case "aws":
-		if config.AWSRegion != "" {
-			fmt.Printf("  Region: %s\n", config.AWSRegion)
-		}
-	case "sqlite":
-		if config.SQLiteFile != "" {
-			fmt.Printf("  Database: %s\n", config.SQLiteFile)
-		}
-	case "postgres":
-		if config.PostgresURL != "" {
-			fmt.Printf("  URL: %s\n", redactURL(config.PostgresURL))
-		}
-	}
-
-	if config.PoisonQueue != "" {
-		fmt.Printf("  Poison Queue: %s\n", config.PoisonQueue)
-	}
-
-	if config.MetricsEnabled {
-		fmt.Printf("  Metrics: Enabled")
-		if config.MetricsPort > 0 {
-			fmt.Printf(" (port %d)", config.MetricsPort)
-		}
-		fmt.Println()
-	}
-
-	if config.WebUIEnabled {
-		fmt.Printf("  WebUI: Enabled")
-		if config.WebUIPort > 0 {
-			fmt.Printf(" (port %d)", config.WebUIPort)
-		}
-		fmt.Println()
-	}
-
-	fmt.Println()
-}
-
-func redactURL(url string) string {
-	// Simple redaction - replace password with ***
-	// More sophisticated redaction can be added
-	if len(url) > 50 {
-		return url[:20] + "***REDACTED***" + url[len(url)-20:]
-	}
-	return "***REDACTED***"
+	cmd.Flags().BoolVar(&skip, "skip-tests", false, "Check project files only")
+	return cmd
 }

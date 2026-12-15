@@ -1,37 +1,19 @@
-# Binaries
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-*.test
-*.out
-
-# Go workspace file
-go.work
-
-# IDE
-.idea/
-.vscode/
-*.swp
-*.swo
-*~
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Git
-.git/
-.gitignore
-
-# Docker
-Dockerfile
-docker-compose.yml
-.dockerignore
-
-# Project specific
+.git
+.github
 .env
-*.db
+.env.*
+!.env.example
 *.log
-bin/
+*.db
+*.db-*
+*.out
+*.test
+*.exe
+.coverage
+bin
+service
+go.work
+go.work.sum
+.idea
+.vscode
+.DS_Store

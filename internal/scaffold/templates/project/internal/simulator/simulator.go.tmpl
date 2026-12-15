@@ -2,80 +2,34 @@ package simulator
 
 import (
 	"context"
-	"encoding/json"
+	"log/slog"
 	"time"
 
+	"{{.Module}}/handlers"
+	"{{.Module}}/internal/usecase"
+
 	"github.com/drblury/protoflow"
-	"github.com/google/uuid"
-	"github.com/ThreeDotsLabs/watermill/message"
 )
 
-// SimulatorEvent represents a simulated event
-type SimulatorEvent struct {
-	ID        string    `json:"id"`
-	Type      string    `json:"type"`
-	Timestamp time.Time `json:"timestamp"`
-	Data      string    `json:"data"`
-}
-
-// Simulator handles periodic event emission
-type Simulator struct {
-	service *protoflow.Service
-	logger  protoflow.ServiceLogger
-}
-
-// NewSimulator creates a new event simulator
-func NewSimulator(service *protoflow.Service, logger protoflow.ServiceLogger) *Simulator {
-	return &Simulator{
-		service: service,
-		logger:  logger,
+func Run(ctx context.Context, logic *usecase.AppLogic, interval time.Duration, logger *slog.Logger) {
+	if err := logic.Await(ctx); err != nil {
+		return
 	}
-}
-
-// Start begins emitting events every 5 seconds
-func (s *Simulator) Start(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-
-	// Emit initial event
-	s.emitEvent(ctx)
-
-	for {
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for sequence := 1; ctx.Err() == nil; sequence++ {
+		input := handlers.SimulatorInput{ID: protoflow.NewEventID(), Sequence: sequence}
+		if err := logic.Publish(ctx, "simulator.input", input); err != nil {
+			if ctx.Err() == nil {
+				logger.Error("Simulator publish failed", "error", err)
+			}
+		} else {
+			logger.Info("Simulator event sent", "id", input.ID, "sequence", sequence)
+		}
 		select {
 		case <-ctx.Done():
-			s.logger.Info("Simulator stopping", protoflow.LogFields{})
 			return
-		case <-ticker.C:
-			s.emitEvent(ctx)
+		case <-tick.C:
 		}
 	}
-}
-
-// emitEvent publishes a simulated event to the simulator.input queue
-func (s *Simulator) emitEvent(ctx context.Context) {
-	event := SimulatorEvent{
-		ID:        uuid.New().String(),
-		Type:      "simulator.event",
-		Timestamp: time.Now(),
-		Data:      "This is a simulated event emitted every 5 seconds",
-	}
-
-	eventJSON, err := json.Marshal(event)
-	if err != nil {
-		s.logger.Error("Failed to marshal simulator event", err, nil)
-		return
-	}
-
-	if err := s.service.Publish(ctx, "simulator.input", message.NewMessage(event.ID, eventJSON)); err != nil {
-		s.logger.Error("Failed to publish simulator event", err, protoflow.LogFields{
-			"queue": "simulator.input",
-		})
-		return
-	}
-
-	s.logger.Info("Simulator event emitted", protoflow.LogFields{
-		"id":    event.ID,
-		"type":  event.Type,
-		"queue": "simulator.input",
-	})
 }

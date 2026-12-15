@@ -2,36 +2,37 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
+
 	"github.com/drblury/protoflow"
 )
 
-// TODO: Define your input and output types
-type {{ .HandlerName }}Input struct {
-	// TODO: Add your fields
-}
+// RawMessage preserves the original JSON values, including large integer IDs.
+// Replace these types with your domain structs as the contract stabilizes.
+type {{.Name}}Input map[string]json.RawMessage
+type {{.Name}}Output map[string]json.RawMessage
 
-type {{ .HandlerName }}Output struct {
-	// TODO: Add your fields
-}
-
-// Register{{ .HandlerName }} registers the {{ .HandlerName }} handler
-func Register{{ .HandlerName }}(svc *protoflow.Service) error {
-	return protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*{{ .HandlerName }}Input, *{{ .HandlerName }}Output]{
-		Name:         "{{ .HandlerNameLower }}",
-		ConsumeQueue: "{{ .Consume }}",
-{{- if .Publish }}
-		PublishQueue: "{{ .Publish }}",
-{{- end }}
-		Handler: func(ctx context.Context, evt protoflow.JSONMessageContext[*{{ .HandlerName }}Input]) ([]protoflow.JSONMessageOutput[*{{ .HandlerName }}Output], error) {
-			evt.Logger.Info("Processing {{ .HandlerName }}", protoflow.LogFields{
-				// TODO: Add your logging fields
-			})
-
-			// TODO: Implement your business logic
-
-			return []protoflow.JSONMessageOutput[*{{ .HandlerName }}Output]{
-				// TODO: Return your output messages
-			}, nil
-		},
+func Register{{.Name}}(svc *protoflow.Service) error {
+	return protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*{{.Name}}Input, *{{.Name}}Output]{
+		Name: "{{.Lower}}", ConsumeQueue: "{{.Consume}}",
+		{{if .Publish}}
+		PublishQueue: "{{.Publish}}",
+		{{end}}
+		Handler: handle{{.Name}},
 	})
+}
+
+func handle{{.Name}}(_ context.Context, evt protoflow.JSONMessageContext[*{{.Name}}Input]) ([]protoflow.JSONMessageOutput[*{{.Name}}Output], error) {
+	if evt.Payload == nil || *evt.Payload == nil {
+		return nil, protoflow.ErrUnprocessable
+	}
+	evt.Logger.Info("Processed {{.Name}}", protoflow.LogFields{"fields": len(*evt.Payload)})
+	{{if .Publish}}
+	result := {{.Name}}Output(*evt.Payload)
+	return []protoflow.JSONMessageOutput[*{{.Name}}Output]{
+		{Message: &result},
+	}, nil
+	{{else}}
+	return nil, nil
+	{{end}}
 }

@@ -1,136 +1,70 @@
-# Hatch Architecture
+# How Hatch builds a service
 
-## Overview
+Hatch writes a standalone Go module. The generator and the service share a configuration parser at generation time. The running service has no dependency on the Hatch executable.
 
-Hatch is built with a focus on developer experience, using [Charm](https://charm.sh) components to create a beautiful, interactive terminal interface.
+## From input to a project
 
-## Technology Stack
+1. [Cobra commands](../internal/commands) select a starter or decode a strict, versioned YAML recipe. Explicit flags override its defaults. The [terminal wizard](CHARM_INTEGRATION.md) edits the same project and handler types.
+2. [Project.Render](../internal/scaffold/project.go) selects embedded templates, applies feature switches, formats Go sources and builds an in-memory file plan. Additional handlers, schemas, resources and endpoints use the same generator functions as later CLI edits.
+3. [Files](../internal/scaffold/files.go) checks output paths and refuses collisions. `init` writes a private staging directory alongside the destination. Dependency resolution runs with `GOWORK=off`. Hatch renames the staged directory into place only after generation succeeds.
+4. Edits to existing projects read the required source tree through `os.Root`. The planner parses Go registrations, validates route conflicts and stages changed files. It checks existing content before replacing it and rolls back earlier writes if a later commit fails. Keep source control for crash recovery and review.
 
-### Core Libraries
+`--dry-run` stops after planning. It cannot catch unavailable dependencies or type errors in custom packages. `hatch doctor` validates the recipe, compares the module and expected registration points, checks effective settings and API indexes, and runs `go test -mod=readonly`. It does not open a broker connection.
 
-- **[Cobra](https://github.com/spf13/cobra)**: CLI framework for command structure
-- **[Bubble Tea](https://github.com/charmbracelet/bubbletea)**: TUI framework for interactive components
-- **[Lip Gloss](https://github.com/charmbracelet/lipgloss)**: Styling and layout
-- **[Spinner](https://github.com/charmbracelet/spinner)**: Loading indicators
+### What belongs in the recipe
 
-### Dependencies
+`hatch.yaml` contains a version, project name, Go module, starter, transport, feature flags and optional handler, schema, resource and endpoint lists. The CLI records additions so they can be replayed into another directory. Your own source changes, credentials, running data and external dependencies remain outside the recipe.
 
-- **Protoflow Library**: For configuration validation and type definitions
-- **YAML Parser**: For configuration file parsing
+## Service lifecycle
 
-## Architecture Principles
+[The application](../internal/scaffold/templates/project/internal/app) loads configuration, sets up structured logging and optional telemetry, connects to MongoDB if configured, and prepares the application listener. [The events package](../internal/scaffold/templates/project/internal/events) constructs a Protoflow service, binds the generated registry and starts the Watermill router.
 
-1. **Separation of Concerns**: Commands, UI, and scaffolding are separate
-2. **Composability**: UI components can be reused across commands
-3. **Extensibility**: Easy to add new commands and features
-4. **User Experience**: Beautiful, responsive, and helpful
+The registry declares expected subscriptions before startup. The transport adapter marks a subject subscribed only after the underlying subscriber accepts it. The simulator and application publisher wait for that gate. The optional readiness endpoint also checks the configured receipt store. These checks cover initialization and database reachability. Continuous broker availability still depends on the transport.
 
-## Component Structure
+The main process handles SIGINT and SIGTERM. Shutdown cancels the simulator and event service, stops HTTP listeners, disconnects the database and flushes telemetry.
 
-### Commands (`internal/commands/`)
+## Follow an order
 
-Each command is a self-contained Cobra command:
-
-- `init.go`: Project scaffolding
-- `handler.go`: Handler generation
-- `validate.go`: Configuration validation
-
-Commands use UI components for consistent experience.
-
-### UI Components (`internal/ui/`)
-
-Reusable UI components built with Charm:
-
-- `spinner.go`: Loading indicators
-- `table.go`: Tabular data display (future)
-- `progress.go`: Progress bars (future)
-
-### Scaffolding (`internal/scaffold/`)
-
-Code generation logic:
-
-- `project.go`: Project structure generation
-- `handler.go`: Handler boilerplate generation
-
-Uses Go templates for code generation.
-
-### Configuration (`internal/config/`)
-
-Configuration file handling:
-
-- `loader.go`: YAML/JSON config loading
-- Validation integration with Protoflow library
-
-## Command Flow
-
-### Init Command
-
-```
-User Input → Validate → Show Spinner → Generate Files → Success Message
+```mermaid
+sequenceDiagram
+    participant Client
+    participant API
+    participant Price
+    participant Receipts
+    participant Store
+    Client->>API: POST /orders
+    API->>Price: orders.created
+    API-->>Client: 202 + Location
+    Price->>Receipts: orders.priced
+    Receipts->>Store: Upsert receipt by ID
+    Client->>API: GET /orders/{id}
+    API->>Store: Look up receipt
+    Store-->>API: Result or missing
+    API-->>Client: 200 or 404
 ```
 
-### Handler Add Command
+The HTTP adapter validates the request. The pricing function validates again because other producers can publish directly. Amounts use integer cents with bounded inputs. Memory stores the latest 1,000 receipt IDs per process. MongoDB upserts receipts by ID so another instance can read them.
 
-```
-User Input → Validate → Find Project → Generate Handler → Update main.go → Success
-```
+### Delivery and recovery
 
-### Validate Command
+- Transports have different durability and redelivery behavior. The channel transport is local to one process. Broker-backed services should make side effects idempotent.
+- Retry middleware handles transient handler errors. Canceled and explicitly unprocessable messages skip retry. When configured, the poison queue receives failed events. Retention and redrive are operational choices.
+- With MongoDB configured, the outbox middleware records outgoing handler messages by UUID. This is a message log. It supplies neither an atomic transaction with unrelated writes nor a background replay worker.
+- A generated HTTP resource writes the record before publishing a change notification. The `Hatch-Event` header distinguishes publication success from failure. Consumers should handle duplicates. Workflows that need guaranteed delivery should coordinate writes and pending events transactionally.
+- The [local runner](../internal/scaffold/templates/project/internal/tryflow) replaces external transport and storage with an in-process channel and receipt store. It prints each publication and surfaces handler errors directly. Use real transport tests to verify broker behavior.
 
-```
-Load Config → Parse → Validate → Show Results
-```
+## API and storage
 
-## UI Patterns
+[API generation](../internal/scaffold/api.go) writes OpenAPI operations, indexes and matching Go routes. The generated module embeds YAML, resolves references from its own filesystem image and validates the contract in tests. APIWeaver checks requests against that contract. The embedded explorer renders the document locally and sends requests to the same origin.
 
-### Spinners
+[Resource generation](../internal/scaffold/resource.go) adds a collection route, an item route, schemas, a registration and shared code under `internal/resource`. A collection stores the original JSON object alongside its ID and revision. Cursor pagination uses ordered IDs. Conditional PUT and DELETE check the revision under a lock in memory or as part of the MongoDB write filter.
 
-Used for async operations:
+## Monitoring
 
-```go
-spinner := ui.NewSpinner("Creating project...")
-spinner.Start()
-defer spinner.Stop()
-```
+The dashboard samples Protoflow's `/api/handlers` every two seconds and computes rates from consecutive counts. The chart covers the most recent minute of active sampling. Counts refer to handler invocations, so one event can cause several increments. CloudEvents counters unavailable from the underlying library appear as dashes. Prometheus runs on a separate listener. OpenTelemetry uses HTTP/protobuf for the enabled signals.
 
-### Styling
+## Extending the generator
 
-Consistent color scheme:
+Add a starter in [recipe.go](../internal/scaffold/recipe.go), expose it through the common preset list and add conditional output in [project.go](../internal/scaffold/project.go). Keep configuration changes in [serviceconfig](../internal/serviceconfig) so generated applications and CLI checks stay aligned. Add a generated-service test that proves the new behavior from outside the generator.
 
-- **Primary**: `205` (magenta/pink)
-- **Success**: `42` (green)
-- **Error**: `196` (red)
-- **Faint**: Gray for secondary text
-
-### Interactive Mode
-
-Future enhancement using Bubble Tea for:
-
-- Project name input
-- Transport selection
-- Handler configuration
-
-## Error Handling
-
-- Clear error messages
-- Actionable suggestions
-- Graceful degradation
-- Exit codes: 0 (success), 1 (error)
-
-## Future Enhancements
-
-1. **Interactive Mode**: Full Bubble Tea TUI for all commands
-2. **Progress Bars**: For long-running operations
-3. **Tables**: For displaying lists (handlers, configs)
-4. **Themes**: Customizable color schemes
-5. **Plugins**: Extensible command system
-
-## Integration with Protoflow
-
-The CLI integrates with the Protoflow library for:
-
-- Configuration validation
-- Type definitions
-- Best practices
-
-This ensures consistency between CLI-generated code and library usage.
+[Contributor checks](../CONTRIBUTING.md) · [Getting started](GETTING_STARTED.md)

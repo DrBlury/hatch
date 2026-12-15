@@ -1,33 +1,17 @@
 package server
 
 import (
-	"context"
+	"fmt"
 	"net/http"
 	"time"
+
+	"{{.Module}}/internal/serviceconfig"
 )
 
-type Server struct {
-	server *http.Server
-}
-
-const READHEADERTIMEOUT = 5 * time.Second
-
-func NewServer(cfg *Config, mux http.Handler) *Server {
-	server := &http.Server{
-		ReadHeaderTimeout: READHEADERTIMEOUT,
-		Addr:              cfg.Address,
-		Handler:           mux,
+func New(c *serviceconfig.Config, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr: fmt.Sprintf(":%d", c.ServerPort), Handler: handler,
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: c.ServerTimeout,
+		WriteTimeout: c.ServerTimeout + time.Second, IdleTimeout: time.Minute,
 	}
-
-	return &Server{
-		server: server,
-	}
-}
-
-func (s *Server) ListenAndServe() error {
-	return s.server.ListenAndServe()
-}
-
-func (s *Server) Shutdown(ctxShutDown context.Context) error {
-	return s.server.Shutdown(ctxShutDown)
 }

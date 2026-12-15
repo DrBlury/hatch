@@ -1,0 +1,35 @@
+package usecase
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestReceiptWindow(t *testing.T) {
+	ctx := t.Context()
+	s := NewAppLogic(nil).Store
+	for i := 0; i <= 1000; i++ {
+		if err := s.Save(ctx, Receipt{ID: fmt.Sprint(i), State: "done"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, found, err := s.Lookup(ctx, "0"); found || err != nil {
+		t.Fatalf("old receipt: %t, %v", found, err)
+	}
+	if r, found, err := s.Lookup(ctx, "1000"); !found || err != nil || r.State != "done" {
+		t.Fatalf("last receipt: %+v, %v", r, err)
+	}
+}
+
+func TestReadiness(t *testing.T) {
+	logic := NewAppLogic(nil)
+	logic.Expect("first", "second")
+	logic.Subscribed("second")
+	if logic.Ready(t.Context()) == nil {
+		t.Fatal("ready too early")
+	}
+	logic.Subscribed("first")
+	if err := logic.Ready(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}

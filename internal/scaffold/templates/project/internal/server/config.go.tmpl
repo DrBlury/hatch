@@ -1,31 +1,21 @@
 package server
 
 import (
-	"os"
-	"strconv"
+	"strings"
+
+	"github.com/drblury/apiweaver/router"
+	"{{.Module}}/internal/serviceconfig"
 )
 
-type Config struct {
-	Address          string
-	BaseURL          string
-}
-
-func LoadServerConfig() *Config {
-	address := os.Getenv("HTTP_SERVER_ADDRESS")
-	if address == "" {
-		address = ":8080"
+func RouterConfig(c *serviceconfig.Config) router.Config {
+	return router.Config{
+		Timeout: c.ServerTimeout,
+		CORS: router.CORSConfig{
+			Origins: strings.Fields(c.Value("APP_SERVER_CORS_ORIGINS", "")),
+			Methods: []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
+			Headers: []string{"Content-Type", "Authorization"},
+		},
+		HideHeaders:     []string{"Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "X-Api-Key"},
+		QuietdownRoutes: []string{"/healthz", "/readyz", "/info/status"},
 	}
-
-	return &Config{
-		Address: address,
-	}
-}
-
-func getEnvIntOrDefault(key string, defaultValue int) int {
-	if value := os.Getenv(key); value != "" {
-		if parsed, err := strconv.Atoi(value); err == nil {
-			return parsed
-		}
-	}
-	return defaultValue
 }

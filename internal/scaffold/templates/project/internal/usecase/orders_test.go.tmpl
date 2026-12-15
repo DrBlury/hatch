@@ -1,0 +1,27 @@
+package usecase
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestPrice(t *testing.T) {
+	o := Order{ID: "first", SKU: "clay", Quantity: 3, UnitPriceCents: 1299}
+	r, err := Price(o)
+	if err != nil || r.TotalCents != 3897 || r.State != "priced" {
+		t.Fatalf("price: %+v, %v", r, err)
+	}
+	o.SKU = strings.Repeat("ü", 80)
+	if _, err = Price(o); err != nil {
+		t.Fatal(err)
+	}
+	o.SKU += "ü"
+	if _, err = Price(o); err == nil {
+		t.Fatal("oversized SKU accepted")
+	}
+	o.SKU = "clay"
+	o.Quantity = 1 << 62
+	if _, err = Price(o); err == nil {
+		t.Fatal("unbounded quantity accepted")
+	}
+}

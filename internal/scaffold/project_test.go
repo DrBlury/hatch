@@ -1,259 +1,141 @@
 package scaffold
 
 import (
+	"bytes"
+	"go/format"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/drblury/hatch/internal/serviceconfig"
+	"gopkg.in/yaml.v3"
 )
 
-func TestScaffolder_Scaffold(t *testing.T) {
-	tmpDir := t.TempDir()
-	projectPath := filepath.Join(tmpDir, "test-service")
-	projectName := "test-service"
-	transport := "kafka"
-
-	scaffolder := NewScaffolder(projectPath, projectName, transport, false, false, true, true, false, false, true, true)
-
-	err := scaffolder.Scaffold()
+func project(t *testing.T, name string) Project {
+	t.Helper()
+	p, err := Preset(name)
 	if err != nil {
-		t.Fatalf("Scaffold() failed: %v", err)
+		t.Fatal(err)
 	}
+	p.ProjectName = "shop"
+	p.Module = "example.com/team/shop"
+	return p
+}
+func render(t *testing.T, name string) Files {
+	t.Helper()
+	files, err := project(t, name).Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
 
-	// Check that directories were created
-	handlersDir := filepath.Join(projectPath, "handlers")
-	if _, err := os.Stat(handlersDir); os.IsNotExist(err) {
-		t.Error("handlers directory was not created")
-	}
-
-	internalDir := filepath.Join(projectPath, "internal")
-	if _, err := os.Stat(internalDir); os.IsNotExist(err) {
-		t.Error("internal directory was not created")
-	}
-
-	// Check that main.go was created
-	mainPath := filepath.Join(projectPath, "main.go")
-	if _, err := os.Stat(mainPath); os.IsNotExist(err) {
-		t.Error("main.go was not created")
-	}
-
-	// Check main.go content
-	mainContent, _ := os.ReadFile(mainPath)
-	if !strings.Contains(string(mainContent), "test-service") {
-		t.Error("main.go does not contain project name")
-	}
-	if !strings.Contains(string(mainContent), "app.LoadConfig") {
-		t.Error("main.go does not use app.LoadConfig")
-	}
-	if !strings.Contains(string(mainContent), "app.Run") {
-		t.Error("main.go does not use app.Run")
-	}
-
-	// Check that internal/app package was created
-	appGoPath := filepath.Join(projectPath, "internal", "app", "app.go")
-	if _, err := os.Stat(appGoPath); os.IsNotExist(err) {
-		t.Error("internal/app/app.go was not created")
-	}
-
-	// Check that internal/usecase package was created
-	usecasePath := filepath.Join(projectPath, "internal", "usecase", "usecase.go")
-	if _, err := os.Stat(usecasePath); os.IsNotExist(err) {
-		t.Error("internal/usecase/usecase.go was not created")
-	}
-
-	// Check that handlers/registry.go was created
-	registryPath := filepath.Join(projectPath, "handlers", "registry.go")
-	if _, err := os.Stat(registryPath); os.IsNotExist(err) {
-		t.Error("handlers/registry.go was not created")
-	}
-
-	// Check that .env.example was created
-	envExamplePath := filepath.Join(projectPath, ".env.example")
-	if _, err := os.Stat(envExamplePath); os.IsNotExist(err) {
-		t.Error(".env.example was not created")
-	}
-
-	// Check .env.example content
-	envExampleContent, _ := os.ReadFile(envExamplePath)
-	if !strings.Contains(string(envExampleContent), "kafka") {
-		t.Error(".env.example does not contain transport")
-	}
-
-	// Check that go.mod was created
-	goModPath := filepath.Join(projectPath, "go.mod")
-	if _, err := os.Stat(goModPath); os.IsNotExist(err) {
-		t.Error("go.mod was not created")
-	}
-
-	// Check that README.md was created
-	readmePath := filepath.Join(projectPath, "README.md")
-	if _, err := os.Stat(readmePath); os.IsNotExist(err) {
-		t.Error("README.md was not created")
-	}
-
-	// Check that .gitignore was created
-	gitignorePath := filepath.Join(projectPath, ".gitignore")
-	if _, err := os.Stat(gitignorePath); os.IsNotExist(err) {
-		t.Error(".gitignore was not created")
+func TestTemplatesAndTransports(t *testing.T) {
+	for _, s := range Starters {
+		for _, transport := range serviceconfig.Transports {
+			t.Run(s.Name+"/"+transport, func(t *testing.T) {
+				p := project(t, s.Name)
+				p.Transport = transport
+				f, err := p.Render()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range []string{"main.go", "go.mod", "README.md", ".gitignore", ".dockerignore", "taskfile.yml", ".pre-commit-config.yaml", "Dockerfile", "docker-compose.yml", ".github/workflows/ci.yml", Manifest, ".env", ".env.example", registry, "internal/app/app.go", "internal/app/bootstrap.go", "internal/app/config.go", "internal/usecase/usecase.go", "internal/events/events_setup.go", "internal/events/config.go", "internal/events/validator.go", "cmd/try/main.go", "internal/tryflow/try_test.go"} {
+					if len(f[name]) == 0 {
+						t.Errorf("%s missing or empty", name)
+					}
+				}
+				for name, want := range map[string]bool{
+					"api/spec.go": p.WithAPIWeaver, "internal/server/server.go": p.WithAPIWeaver,
+					"api/resources/probes/readyz.yml": p.WithInfraEndpoints, "handlers/worker.go": p.Worker(),
+					"handlers/example.go": p.Examples(), "internal/simulator/simulator.go": p.WithSimulator,
+					"handlers/orders.go": p.Orders(), "internal/database/db.go": p.WithDatabase,
+					"pkg/logging/logging.go": p.WithOTEL, "pkg/logging/metrics/metrics.go": p.WithOTEL, "pkg/logging/tracing/tracing.go": p.WithOTEL,
+				} {
+					if _, ok := f[name]; ok != want {
+						t.Errorf("%s present=%v, want %v", name, ok, want)
+					}
+				}
+				for _, file := range f.Names() {
+					data := f[file]
+					switch filepath.Ext(file) {
+					case ".go":
+						formatted, err := format.Source(data)
+						if err != nil || !bytes.Equal(formatted, data) {
+							t.Errorf("format %s: %v", file, err)
+						}
+					case ".yml", ".yaml":
+						var y any
+						if err := yaml.Unmarshal(data, &y); err != nil {
+							t.Errorf("invalid %s: %v", file, err)
+						}
+					}
+				}
+				if !bytes.Contains(f["go.mod"], []byte("module "+p.Module)) || !bytes.Contains(f["main.go"], []byte(p.Module+"/internal/app")) {
+					t.Fatal("module path was ignored")
+				}
+				if !bytes.Contains(f["main.go"], []byte("app.LoadConfig")) || !bytes.Contains(f["main.go"], []byte("app.Run")) {
+					t.Fatal("missing startup")
+				}
+				if !bytes.Contains(f[".env"], []byte("PUB_SUB_SYSTEM="+transport+"\n")) || !bytes.Equal(f[".env"], f[".env.example"]) {
+					t.Fatal("environment mismatch")
+				}
+				if !bytes.Contains(f["README.md"], []byte("# shop")) || !bytes.Contains(f["README.md"], []byte(transport)) {
+					t.Fatal("README omits project or transport")
+				}
+				if bytes.Contains(f["docker-compose.yml"], []byte("\n  broker:")) != p.Broker() {
+					t.Fatal("wrong broker selection")
+				}
+				if bytes.Contains(f["Dockerfile"], []byte("CGO_ENABLED=1")) != (transport == "sqlite") {
+					t.Fatal("wrong sqlite build settings")
+				}
+				decoded, err := DecodeProject(f[Manifest])
+				if err != nil || !reflect.DeepEqual(decoded, p) {
+					t.Fatalf("round trip: %+v %v", decoded, err)
+				}
+				dir := t.TempDir()
+				if err = f.WriteNew(dir); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PUB_SUB_SYSTEM", p.Transport)
+				cfg, err := serviceconfig.Load(filepath.Join(dir, ".env"), p.Defaults(), false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if cfg.Protoflow.PubSubSystem != p.Transport {
+					t.Fatal("transport mismatch")
+				}
+			})
+		}
 	}
 }
 
-func TestScaffolder_ScaffoldWithExamples(t *testing.T) {
-	tmpDir := t.TempDir()
-	projectPath := filepath.Join(tmpDir, "test-service")
-	projectName := "test-service"
-	transport := "channel"
-
-	scaffolder := NewScaffolder(projectPath, projectName, transport, true, false, true, true, false, false, true, true)
-
-	err := scaffolder.Scaffold()
-	if err != nil {
-		t.Fatalf("Scaffold() failed: %v", err)
+func TestProjectBoundaries(t *testing.T) {
+	for _, name := range []string{"", ".", "..", "a.b", "-opt", "/app", "my/service", "bad name", `bad\path`, "a;touch", "a|b", "*", "\"", "a\nb", "<x>", "NUL", "COM1", strings.Repeat("x", 64)} {
+		if err := ValidateName(name); err == nil {
+			t.Errorf("accepted %q", name)
+		}
 	}
-
-	// Check that example handler was created
-	examplePath := filepath.Join(projectPath, "handlers", "example.go")
-	if _, err := os.Stat(examplePath); os.IsNotExist(err) {
-		t.Error("example.go was not created")
+	for _, name := range []string{"app", "my-app", "orders", "my_app", "service123"} {
+		if err := ValidateName(name); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
-}
-
-func TestScaffolder_GenerateMain(t *testing.T) {
-	tmpDir := t.TempDir()
-	projectPath := filepath.Join(tmpDir, "test-service")
-	os.MkdirAll(projectPath, 0755)
-	os.MkdirAll(filepath.Join(projectPath, "internal", "app"), 0755)
-	os.MkdirAll(filepath.Join(projectPath, "internal", "usecase"), 0755)
-	os.MkdirAll(filepath.Join(projectPath, "handlers"), 0755)
-
-	scaffolder := NewScaffolder(projectPath, "my-service", "rabbitmq", false, false, true, true, false, false, true, true)
-
-	err := scaffolder.generateMain()
-	if err != nil {
-		t.Fatalf("generateMain() failed: %v", err)
+	for _, module := range []string{"../other", "a\nrequire example.com/other v0.1.0", "go/../bad", "bad module", "example.com/Bad@v1", "a\";"} {
+		p := project(t, "minimal")
+		p.Module = module
+		if _, err := p.Render(); err == nil {
+			t.Errorf("accepted invalid module %q", module)
+		}
 	}
-
-	mainPath := filepath.Join(projectPath, "main.go")
-	content, _ := os.ReadFile(mainPath)
-
-	if !strings.Contains(string(content), "my-service") {
-		t.Error("main.go does not contain project name")
+	for _, in := range []string{"template: unknown", "template: orders\nunknown: 1", "template: api\nfeatures:\n  foobar: true", "template: api\n---\nname: hidden", "template: api\ntemplate: worker"} {
+		if _, err := DecodeProject([]byte(in)); err == nil {
+			t.Errorf("bad manifest: %q", in)
+		}
 	}
-	if !strings.Contains(string(content), "app.LoadConfig") {
-		t.Error("main.go does not use app.LoadConfig")
-	}
-	if !strings.Contains(string(content), "app.Run") {
-		t.Error("main.go does not use app.Run")
-	}
-}
-
-func TestScaffolder_GenerateEnv(t *testing.T) {
-	tmpDir := t.TempDir()
-	projectPath := filepath.Join(tmpDir, "test-service")
-	os.MkdirAll(projectPath, 0755)
-
-	scaffolder := NewScaffolder(projectPath, "my-service", "nats", false, false, true, true, false, false, true, true)
-
-	err := scaffolder.generateEnv()
-	if err != nil {
-		t.Fatalf("generateEnv() failed: %v", err)
-	}
-
-	envPath := filepath.Join(projectPath, ".env")
-	content, _ := os.ReadFile(envPath)
-
-	if !strings.Contains(string(content), "nats") {
-		t.Error(".env does not contain transport")
-	}
-	if !strings.Contains(string(content), "NATS_URL") {
-		t.Error(".env does not contain NATS URL")
-	}
-}
-
-func TestScaffolder_GenerateGoMod(t *testing.T) {
-	tmpDir := t.TempDir()
-	projectPath := filepath.Join(tmpDir, "test-service")
-	os.MkdirAll(projectPath, 0755)
-
-	scaffolder := NewScaffolder(projectPath, "my-module", "channel", false, false, true, true, false, false, true, true)
-
-	err := scaffolder.generateGoMod()
-	if err != nil {
-		t.Fatalf("generateGoMod() failed: %v", err)
-	}
-
-	goModPath := filepath.Join(projectPath, "go.mod")
-	content, _ := os.ReadFile(goModPath)
-
-	if !strings.Contains(string(content), "module my-module") {
-		t.Error("go.mod does not contain module name")
-	}
-}
-
-func TestScaffolder_GenerateREADME(t *testing.T) {
-	tmpDir := t.TempDir()
-	projectPath := filepath.Join(tmpDir, "test-service")
-	os.MkdirAll(projectPath, 0755)
-
-	scaffolder := NewScaffolder(projectPath, "my-service", "postgres", false, false, true, true, false, false, true, true)
-
-	err := scaffolder.generateREADME()
-	if err != nil {
-		t.Fatalf("generateREADME() failed: %v", err)
-	}
-
-	readmePath := filepath.Join(projectPath, "README.md")
-	content, _ := os.ReadFile(readmePath)
-
-	if !strings.Contains(string(content), "# my-service") {
-		t.Error("README.md does not contain project name")
-	}
-	if !strings.Contains(string(content), "postgres") {
-		t.Error("README.md does not contain transport")
-	}
-}
-
-func TestScaffolder_GenerateGitignore(t *testing.T) {
-	tmpDir := t.TempDir()
-	projectPath := filepath.Join(tmpDir, "test-service")
-	os.MkdirAll(projectPath, 0755)
-
-	scaffolder := NewScaffolder(projectPath, "my-service", "channel", false, false, true, true, false, false, true, true)
-
-	err := scaffolder.generateGitignore()
-	if err != nil {
-		t.Fatalf("generateGitignore() failed: %v", err)
-	}
-
-	gitignorePath := filepath.Join(projectPath, ".gitignore")
-	content, _ := os.ReadFile(gitignorePath)
-
-	if !strings.Contains(string(content), "*.exe") {
-		t.Error(".gitignore does not contain expected content")
-	}
-}
-
-func TestScaffolder_WriteTemplate(t *testing.T) {
-	tmpDir := t.TempDir()
-	projectPath := filepath.Join(tmpDir, "test-service")
-	os.MkdirAll(projectPath, 0755)
-
-	scaffolder := NewScaffolder(projectPath, "test", "channel", false, false, true, true, false, false, true, true)
-
-	tmpl := "Hello {{ .ProjectName }}"
-	data := map[string]interface{}{
-		"ProjectName": "World",
-	}
-
-	err := scaffolder.writeTemplate("test.txt", tmpl, data)
-	if err != nil {
-		t.Fatalf("writeTemplate() failed: %v", err)
-	}
-
-	filePath := filepath.Join(projectPath, "test.txt")
-	content, _ := os.ReadFile(filePath)
-
-	if !strings.Contains(string(content), "Hello World") {
-		t.Errorf("Template not executed correctly. Got: %s", string(content))
+	if _, err := LoadProject(filepath.Join(t.TempDir(), "absent")); !os.IsNotExist(err) {
+		t.Fatal(err)
 	}
 }

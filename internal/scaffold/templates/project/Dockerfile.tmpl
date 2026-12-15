@@ -1,26 +1,20 @@
-FROM golang:1.26-alpine AS builder
-
-WORKDIR /app
-
-# Copy go mod files
-COPY go.mod go.sum* ./
-RUN go mod download
-
-# Copy source code
+FROM golang:1.26-alpine AS build
+WORKDIR /src
+{{if eq .Transport "sqlite"}}RUN apk add --no-cache gcc musl-dev
+{{end}}COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED={{if eq .Transport "sqlite"}}1{{else}}0{{end}} go build -mod=readonly -trimpath -ldflags="-s -w" -o /service .
 
-# Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build -o {{ .ProjectName }} .
-
-# Final stage - use distroless for minimal attack surface
-FROM gcr.io/distroless/static-debian12:nonroot
-
-WORKDIR /app
-
-COPY --from=builder /app/{{ .ProjectName }} .
-
-EXPOSE 8081 9090
-
-USER nonroot:nonroot
-
-ENTRYPOINT ["/app/{{ .ProjectName }}"]
+FROM alpine:3.23
+RUN mkdir -p /data && chown 65532:65532 /data
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=build /service /usr/local/bin/service
+WORKDIR /data
+USER 65532:65532
+{{if .WithAPIWeaver}}EXPOSE 8080
+{{end}}{{if .WebUIEnabled}}EXPOSE 8081
+{{end}}{{if .MetricsEnabled}}EXPOSE 9090
+{{end}}{{if eq .Transport "http"}}EXPOSE 8082
+{{end}}ENTRYPOINT ["/usr/local/bin/service"]

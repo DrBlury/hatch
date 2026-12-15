@@ -1,533 +1,362 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
-	"io"
+	"os"
+	"slices"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/list"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/term"
+	"github.com/drblury/hatch/internal/scaffold"
+	"github.com/drblury/hatch/internal/serviceconfig"
 )
 
 var (
-	titleStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("205")).
-			Bold(true).
-			Padding(1, 0)
-
-	questionStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")).
-			MarginTop(1).
-			MarginBottom(1)
-
-	selectedStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("205")).
-			Bold(true)
-
-	helpStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			MarginTop(1)
-
-	successStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("42")).
-			Bold(true)
-
-	errorStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("196")).
-			Bold(true)
+	accent      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#F46A2C"))
+	muted       = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#61645E", Dark: "#A7ABA3"})
+	title       = lipgloss.NewStyle().Bold(true)
+	ErrCanceled = errors.New("setup cancelled, no files written")
 )
 
-type InitModel struct {
-	projectNameInput textinput.Model
-	transportList    list.Model
-	withHandlers     bool
-	withSimulator    bool
-	metricsEnabled   bool
-	webUIEnabled     bool
-	withAPIWeaver    bool
-	withInfraEndpoints bool
-	currentStep      step
-	yesNoSelection   bool // true for Yes, false for No
-	width            int
-	height           int
-	err              error
-}
+func Interactive() bool { return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stderr.Fd()) }
 
-type step int
+type step string
 
 const (
-	stepProjectName step = iota
-	stepTransport
-	stepHandlers
-	stepSimulator
-	stepMetrics
-	stepWebUI
-	stepAPIWeaver
-	stepInfraEndpoints
-	stepComplete
+	name        step = "Service name"
+	starter     step = "Choose a template"
+	module      step = "Go module path"
+	transport   step = "Choose a transport"
+	features    step = "Service features"
+	handlerName step = "Handler name"
+	kind        step = "Message format"
+	consume     step = "Consume topic"
+	publish     step = "Publish topic"
+	review      step = "Review"
 )
 
-type InitResult struct {
-	ProjectName        string
-	Transport          string
-	WithHandlers       bool
-	WithSimulator      bool
-	MetricsEnabled     bool
-	WebUIEnabled       bool
-	WithAPIWeaver      bool
-	WithInfraEndpoints bool
+type wizard struct {
+	project                      scaffold.Project
+	handler                      scaffold.Handler
+	steps                        []step
+	index, cursor, width, height int
+	input                        textinput.Model
+	problem                      error
+	confirmed                    bool
 }
 
-var transports = []string{
-	"kafka",
-	"rabbitmq",
-	"nats",
-	"aws",
-	"http",
-	"io",
-	"sqlite",
-	"postgres",
-	"channel",
+type toggle struct {
+	label string
+	value *bool
 }
 
-func NewInitModel() InitModel {
-	ti := textinput.New()
-	ti.Placeholder = "my-service"
-	ti.Focus()
-	ti.CharLimit = 50
-	ti.Width = 50
-
-	items := make([]list.Item, len(transports))
-	for i, t := range transports {
-		items[i] = item{title: t, desc: getTransportDesc(t)}
-	}
-
-	l := list.New(items, itemDelegate{}, 50, 14)
-	l.Title = "Select Transport"
-	l.SetShowStatusBar(false)
-	l.SetFilteringEnabled(true)
-	l.Styles.Title = titleStyle
-	l.Styles.TitleBar = lipgloss.NewStyle().
-		Foreground(lipgloss.Color("205")).
-		Bold(true)
-
-	return InitModel{
-		projectNameInput:   ti,
-		transportList:      l,
-		currentStep:        stepProjectName,
-		withHandlers:       false,
-		withSimulator:      false,
-		metricsEnabled:     true, // Default to enabled
-		webUIEnabled:       true, // Default to enabled
-		withAPIWeaver:      false,
-		withInfraEndpoints: true, // Default to enabled if APIWeaver is selected
-		yesNoSelection:     true, // Default to Yes
+func (m *wizard) toggles() []toggle {
+	p := &m.project
+	return []toggle{
+		{"HTTP API", &p.WithAPIWeaver}, {"Probes & API docs", &p.WithInfraEndpoints},
+		{"Simulator", &p.WithSimulator}, {"Example handlers", &p.WithExamples},
+		{"Dashboard", &p.WebUIEnabled}, {"Prometheus", &p.MetricsEnabled},
+		{"MongoDB support", &p.WithDatabase}, {"OpenTelemetry", &p.WithOTEL},
 	}
 }
 
-func getTransportDesc(transport string) string {
-	descs := map[string]string{
-		"kafka":    "Apache Kafka - Distributed event streaming",
-		"rabbitmq": "RabbitMQ - Message broker",
-		"nats":     "NATS - Lightweight messaging system",
-		"aws":      "AWS SQS/SNS - Cloud messaging",
-		"http":     "HTTP - RESTful event handling",
-		"io":       "IO - Standard I/O streams",
-		"sqlite":   "SQLite - File-based queue",
-		"postgres": "PostgreSQL - Database-backed queue",
-		"channel":  "Channel - In-memory Go channels (testing)",
-	}
-	if desc, ok := descs[transport]; ok {
-		return desc
-	}
-	return "Event transport"
+func Init(p scaffold.Project) (scaffold.Project, error) {
+	m := &wizard{project: p, steps: []step{name, starter, module, transport, features, review}}
+	err := m.run()
+	return m.project, err
 }
 
-func (m InitModel) Init() tea.Cmd {
-	return textinput.Blink
+func Add(h scaffold.Handler) (scaffold.Handler, error) {
+	m := &wizard{handler: h, steps: []step{handlerName, kind, consume, publish, review}}
+	err := m.run()
+	return m.handler, err
 }
 
-func (m InitModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
-		return m, nil
-
-	case tea.KeyMsg:
-		switch msg.String() {
-		case "ctrl+c", "q":
-			return m, tea.Quit
-
-		case "enter":
-			return m.handleEnter()
-
-		case "up", "k":
-			if m.isYesNoStep() {
-				m.yesNoSelection = true
-				return m, nil
-			}
-
-		case "down", "j":
-			if m.isYesNoStep() {
-				m.yesNoSelection = false
-				return m, nil
-			}
-
-		case "y", "Y":
-			if m.isYesNoStep() {
-				m.yesNoSelection = true
-				return m.handleEnter()
-			}
-
-		case "n", "N":
-			if m.isYesNoStep() {
-				m.yesNoSelection = false
-				return m.handleEnter()
-			}
-		}
+func (m *wizard) run() error {
+	m.width, m.height = 78, 24
+	m.open()
+	if _, err := tea.NewProgram(m, tea.WithOutput(os.Stderr), tea.WithInput(os.Stdin)).Run(); err != nil {
+		return err
 	}
-
-	var cmd tea.Cmd
-	switch m.currentStep {
-	case stepProjectName:
-		m.projectNameInput, cmd = m.projectNameInput.Update(msg)
-	case stepTransport:
-		m.transportList, cmd = m.transportList.Update(msg)
+	if !m.confirmed {
+		return ErrCanceled
 	}
-
-	return m, cmd
-}
-
-func (m InitModel) handleEnter() (tea.Model, tea.Cmd) {
-	switch m.currentStep {
-	case stepProjectName:
-		name := strings.TrimSpace(m.projectNameInput.Value())
-		if name == "" {
-			m.err = fmt.Errorf("project name cannot be empty")
-			return m, nil
-		}
-		if err := validateProjectName(name); err != nil {
-			m.err = err
-			return m, nil
-		}
-		m.err = nil
-		m.currentStep = stepTransport
-		return m, nil
-
-	case stepTransport:
-		selected := m.transportList.SelectedItem()
-		if selected == nil {
-			return m, nil
-		}
-		m.currentStep = stepHandlers
-		m.yesNoSelection = true // Reset to Yes for handlers question
-		return m, nil
-
-	case stepHandlers:
-		if m.yesNoSelection {
-			m.withHandlers = true
-			m.currentStep = stepSimulator
-			m.yesNoSelection = true // Reset to Yes for next question
-		} else {
-			m.withHandlers = false
-			m.currentStep = stepComplete
-			return m, tea.Quit
-		}
-		return m, nil
-
-	case stepSimulator:
-		if m.yesNoSelection {
-			m.withSimulator = true
-			m.currentStep = stepMetrics
-			m.yesNoSelection = m.metricsEnabled // Use current value as default
-		} else {
-			m.withSimulator = false
-			m.currentStep = stepMetrics
-			m.yesNoSelection = m.metricsEnabled // Use current value as default
-		}
-		return m, nil
-
-	case stepMetrics:
-		m.metricsEnabled = m.yesNoSelection
-		m.currentStep = stepWebUI
-		m.yesNoSelection = m.webUIEnabled // Use current value as default
-		return m, nil
-
-	case stepWebUI:
-		m.webUIEnabled = m.yesNoSelection
-		m.currentStep = stepAPIWeaver
-		m.yesNoSelection = m.withAPIWeaver // Use current value as default
-		return m, nil
-
-	case stepAPIWeaver:
-		m.withAPIWeaver = m.yesNoSelection
-		if m.withAPIWeaver {
-			m.currentStep = stepInfraEndpoints
-			m.yesNoSelection = m.withInfraEndpoints // Use current value as default
-		} else {
-			m.currentStep = stepComplete
-			return m, tea.Quit
-		}
-		return m, nil
-
-	case stepInfraEndpoints:
-		m.withInfraEndpoints = m.yesNoSelection
-		m.currentStep = stepComplete
-		return m, tea.Quit
-	}
-
-	return m, nil
-}
-
-func (m InitModel) isYesNoStep() bool {
-	return m.currentStep == stepHandlers ||
-		m.currentStep == stepSimulator ||
-		m.currentStep == stepMetrics ||
-		m.currentStep == stepWebUI ||
-		m.currentStep == stepAPIWeaver ||
-		m.currentStep == stepInfraEndpoints
-}
-
-func (m InitModel) View() string {
-	if m.width == 0 {
-		return "Loading..."
-	}
-
-	var s strings.Builder
-
-	// Title
-	s.WriteString(titleStyle.Render("✨ Protoflow Project Initialization ✨"))
-	s.WriteString("\n\n")
-
-	// Error message
-	if m.err != nil {
-		s.WriteString(errorStyle.Render("Error: " + m.err.Error()))
-		s.WriteString("\n\n")
-	}
-
-	switch m.currentStep {
-	case stepProjectName:
-		s.WriteString(questionStyle.Render("What would you like to name your project?"))
-		s.WriteString("\n\n")
-		s.WriteString(m.projectNameInput.View())
-		s.WriteString("\n")
-		s.WriteString(helpStyle.Render("Press Enter to continue"))
-
-	case stepTransport:
-		s.WriteString(questionStyle.Render("Which transport would you like to use?"))
-		s.WriteString("\n\n")
-		s.WriteString(m.transportList.View())
-		s.WriteString("\n")
-		s.WriteString(helpStyle.Render("↑/↓ to navigate, Enter to select"))
-
-	case stepHandlers:
-		s.WriteString(questionStyle.Render("Would you like to generate example handlers?"))
-		s.WriteString("\n\n")
-		if m.yesNoSelection {
-			s.WriteString(selectedStyle.Render("→ Yes"))
-		} else {
-			s.WriteString("  Yes")
-		}
-		s.WriteString("\n")
-		if !m.yesNoSelection {
-			s.WriteString(selectedStyle.Render("→ No"))
-		} else {
-			s.WriteString("  No")
-		}
-		s.WriteString("\n\n")
-		s.WriteString(helpStyle.Render("↑/↓ or Y/N to select, Enter to confirm"))
-
-	case stepSimulator:
-		s.WriteString(questionStyle.Render("Would you like to include an event simulator?"))
-		s.WriteString("\n\n")
-		s.WriteString(helpStyle.Render("The simulator will emit events every 5 seconds"))
-		s.WriteString("\n\n")
-		if m.yesNoSelection {
-			s.WriteString(selectedStyle.Render("→ Yes"))
-		} else {
-			s.WriteString("  Yes")
-		}
-		s.WriteString("\n")
-		if !m.yesNoSelection {
-			s.WriteString(selectedStyle.Render("→ No"))
-		} else {
-			s.WriteString("  No")
-		}
-		s.WriteString("\n\n")
-		s.WriteString(helpStyle.Render("↑/↓ or Y/N to select, Enter to confirm"))
-
-	case stepMetrics:
-		s.WriteString(questionStyle.Render("Would you like to enable metrics?"))
-		s.WriteString("\n\n")
-		s.WriteString(helpStyle.Render("Metrics provide Prometheus-compatible endpoints for monitoring"))
-		s.WriteString("\n\n")
-		if m.yesNoSelection {
-			s.WriteString(selectedStyle.Render("→ Yes"))
-		} else {
-			s.WriteString("  Yes")
-		}
-		s.WriteString("\n")
-		if !m.yesNoSelection {
-			s.WriteString(selectedStyle.Render("→ No"))
-		} else {
-			s.WriteString("  No")
-		}
-		s.WriteString("\n\n")
-		s.WriteString(helpStyle.Render("↑/↓ or Y/N to select, Enter to confirm"))
-
-	case stepWebUI:
-		s.WriteString(questionStyle.Render("Would you like to enable WebUI (API)?"))
-		s.WriteString("\n\n")
-		s.WriteString(helpStyle.Render("WebUI provides a web interface for monitoring and debugging"))
-		s.WriteString("\n\n")
-		if m.yesNoSelection {
-			s.WriteString(selectedStyle.Render("→ Yes"))
-		} else {
-			s.WriteString("  Yes")
-		}
-		s.WriteString("\n")
-		if !m.yesNoSelection {
-			s.WriteString(selectedStyle.Render("→ No"))
-		} else {
-			s.WriteString("  No")
-		}
-		s.WriteString("\n\n")
-		s.WriteString(helpStyle.Render("↑/↓ or Y/N to select, Enter to confirm"))
-
-	case stepAPIWeaver:
-		s.WriteString(questionStyle.Render("Would you like to add APIWeaver (HTTP API)?"))
-		s.WriteString("\n\n")
-		s.WriteString(helpStyle.Render("APIWeaver provides OpenAPI-based HTTP endpoints with generated handlers"))
-		s.WriteString("\n\n")
-		if m.yesNoSelection {
-			s.WriteString(selectedStyle.Render("→ Yes"))
-		} else {
-			s.WriteString("  Yes")
-		}
-		s.WriteString("\n")
-		if !m.yesNoSelection {
-			s.WriteString(selectedStyle.Render("→ No"))
-		} else {
-			s.WriteString("  No")
-		}
-		s.WriteString("\n\n")
-		s.WriteString(helpStyle.Render("↑/↓ or Y/N to select, Enter to confirm"))
-
-	case stepInfraEndpoints:
-		s.WriteString(questionStyle.Render("Would you like to include default infrastructure endpoints?"))
-		s.WriteString("\n\n")
-		s.WriteString(helpStyle.Render("Includes /healthz, /readyz, /info/status, /info/version, and API docs"))
-		s.WriteString("\n\n")
-		if m.yesNoSelection {
-			s.WriteString(selectedStyle.Render("→ Yes"))
-		} else {
-			s.WriteString("  Yes")
-		}
-		s.WriteString("\n")
-		if !m.yesNoSelection {
-			s.WriteString(selectedStyle.Render("→ No"))
-		} else {
-			s.WriteString("  No")
-		}
-		s.WriteString("\n\n")
-		s.WriteString(helpStyle.Render("↑/↓ or Y/N to select, Enter to confirm"))
-
-	case stepComplete:
-		// This shouldn't be shown, but just in case
-		s.WriteString(successStyle.Render("Configuration complete!"))
-	}
-
-	s.WriteString("\n\n")
-	s.WriteString(helpStyle.Render("Press Ctrl+C or Q to quit"))
-
-	return s.String()
-}
-
-func validateProjectName(name string) error {
-	if name == "" {
-		return fmt.Errorf("project name cannot be empty")
-	}
-
-	invalidChars := []string{"/", "\\", ":", "*", "?", "\"", "<", ">", "|"}
-	for _, char := range invalidChars {
-		if strings.Contains(name, char) {
-			return fmt.Errorf("project name cannot contain: %s", char)
-		}
-	}
-
 	return nil
 }
 
-// item represents a list item
-type item struct {
-	title string
-	desc  string
+func (m *wizard) Init() tea.Cmd { return textinput.Blink }
+func (m *wizard) current() step { return m.steps[m.index] }
+func (m *wizard) choices() []string {
+	switch m.current() {
+	case starter:
+		return scaffold.StarterNames()
+	case transport:
+		return serviceconfig.Transports
+	case kind:
+		return scaffold.HandlerKinds
+	case features:
+		var items []string
+		for _, t := range m.toggles() {
+			mark := "[ ]"
+			if *t.value {
+				mark = "[✓]"
+			}
+			items = append(items, mark+" "+t.label)
+		}
+		return items
+	}
+	return nil
+}
+func (m *wizard) open() {
+	m.problem = nil
+	m.cursor = 0
+	m.input = textinput.New()
+	m.input.CharLimit = 200
+	m.input.Width = max(8, min(m.width-9, 65))
+	m.input.Prompt = accent.Render("› ")
+	var v, hint string
+	switch m.current() {
+	case name:
+		v, hint = m.project.ProjectName, "my-service"
+	case module:
+		v, hint = m.project.Module, m.project.ProjectName
+	case starter:
+		m.cursor = max(0, slices.Index(scaffold.StarterNames(), m.project.Template))
+	case transport:
+		m.cursor = max(0, slices.Index(serviceconfig.Transports, m.project.Transport))
+	case handlerName:
+		v, hint = m.handler.Name, "OrderCreated"
+	case kind:
+		m.cursor = max(0, slices.Index(scaffold.HandlerKinds, m.handler.Type))
+	case consume:
+		v, hint = m.handler.Consume, "orders.created"
+	case publish:
+		v, hint = m.handler.Publish, "Optional"
+	}
+	m.input.Placeholder = hint
+	m.input.SetValue(v)
+	if hint != "" {
+		m.input.Focus()
+	}
+}
+func (m *wizard) next() error {
+	value := strings.TrimSpace(m.input.Value())
+	switch m.current() {
+	case name:
+		if err := scaffold.ValidateName(value); err != nil {
+			return err
+		}
+		if m.project.Module == m.project.ProjectName {
+			m.project.Module = ""
+		}
+		m.project.ProjectName = value
+	case starter:
+		chosen := m.choices()[m.cursor]
+		if chosen != m.project.Template {
+			p, _ := scaffold.Preset(chosen)
+			m.project.Template = p.Template
+			m.project.Features = p.Features
+			m.project.Handlers = p.Handlers
+			m.project.Resources = p.Resources
+			m.project.Schemas = p.Schemas
+			m.project.Endpoints = p.Endpoints
+		}
+	case module:
+		if value == "" {
+			value = m.project.ProjectName
+		}
+		m.project.Module = value
+		if err := scaffold.ValidateModule(value); err != nil {
+			return err
+		}
+	case transport:
+		m.project.Transport = m.choices()[m.cursor]
+	case features:
+		if err := m.project.Validate(); err != nil {
+			return err
+		}
+	case handlerName:
+		if err := scaffold.ValidateIdentifier(value); err != nil {
+			return err
+		}
+		m.handler.Name = value
+	case kind:
+		m.handler.Type = m.choices()[m.cursor]
+		if m.handler.Type != "proto" {
+			m.handler.ProtoType = ""
+		}
+	case consume:
+		if value == "" {
+			return errors.New("enter an incoming topic")
+		}
+		m.handler.Consume = value
+	case publish:
+		m.handler.Publish = value
+		if err := m.handler.Validate(); err != nil {
+			return err
+		}
+	case review:
+		m.confirmed = true
+		return nil
+	}
+	m.index++
+	m.open()
+	return nil
 }
 
-func (i item) FilterValue() string { return i.title }
-
-// itemDelegate handles rendering list items
-type itemDelegate struct{}
-
-func (d itemDelegate) Height() int                             { return 1 }
-func (d itemDelegate) Spacing() int                            { return 0 }
-func (d itemDelegate) Update(_ tea.Msg, _ *list.Model) tea.Cmd { return nil }
-func (d itemDelegate) Render(w io.Writer, m list.Model, index int, listItem list.Item) {
-	i, ok := listItem.(item)
-	if !ok {
-		return
+func (m *wizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch key := msg.(type) {
+	case tea.WindowSizeMsg:
+		if key.Width > 0 && key.Height > 0 {
+			m.width, m.height = key.Width, key.Height
+		}
+		m.input.Width = max(8, min(m.width-9, 65))
+	case tea.KeyMsg:
+		m.problem = nil
+		options := m.choices()
+		if len(options) > 0 && key.Type == tea.KeyRunes && len(key.Runes) > 1 && !key.Paste {
+			for _, r := range key.Runes {
+				m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+			}
+			return m, nil
+		}
+		switch key.String() {
+		case "ctrl+c", "esc":
+			return m, tea.Quit
+		case "shift+tab", "ctrl+b":
+			if m.index > 0 {
+				m.index--
+				m.open()
+			}
+			return m, textinput.Blink
+		case "enter":
+			m.problem = m.next()
+			if m.confirmed {
+				return m, tea.Quit
+			}
+			return m, textinput.Blink
+		}
+		if len(options) > 0 {
+			switch key.String() {
+			case "up", "k":
+				m.cursor = (m.cursor + len(options) - 1) % len(options)
+			case "down", "j", "tab":
+				m.cursor = (m.cursor + 1) % len(options)
+			case " ":
+				if m.current() == features {
+					p := &m.project
+					t := m.toggles()[m.cursor]
+					*t.value = !*t.value
+					if !p.WithAPIWeaver && t.value == &p.WithAPIWeaver {
+						p.WithInfraEndpoints = false
+					}
+					if p.WithInfraEndpoints {
+						p.WithAPIWeaver = true
+					}
+				}
+			}
+			return m, nil
+		}
 	}
+	if !m.input.Focused() {
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	return m, cmd
+}
 
-	var style lipgloss.Style
-	if index == m.Index() {
-		style = selectedStyle
+var descriptions = map[string]string{
+	"channel": "In memory, no broker required", "io": "Append-only local file", "sqlite": "Local SQL queue with CGO",
+	"postgres": "PostgreSQL queue", "nats": "NATS Core", "nats-jetstream": "Durable NATS stream",
+	"kafka": "Kafka consumer group", "rabbitmq": "AMQP queues", "aws": "SNS and SQS with a local emulator", "http": "HTTP message delivery",
+	"proto": "Protobuf JSON using structpb.Struct", "json": "Pass a JSON object through", "raw": "Process arbitrary bytes", "cloudevents": "Consume by CloudEvents type",
+}
+
+func (m *wizard) View() string {
+	if m.confirmed {
+		return ""
+	}
+	var b strings.Builder
+	line := func(s string) { b.WriteString("  " + s + "\n") }
+	width := max(16, min(70, m.width-4))
+	wrap := lipgloss.NewStyle().Width(width)
+	line("")
+	line(accent.Render("◒ HATCH") + muted.Render(fmt.Sprintf("   /   %02d of %02d", m.index+1, len(m.steps))))
+	line(title.Render(string(m.current())))
+	line("")
+	help := "enter next"
+	if m.current() == review {
+		if m.steps[0] == name {
+			p := m.project
+			line(wrap.Render(p.Module))
+			line(accent.Render(p.Template) + "   ·   " + p.Transport)
+			var enabled []string
+			for _, t := range m.toggles() {
+				if *t.value {
+					enabled = append(enabled, t.label)
+				}
+			}
+			if len(enabled) > 0 {
+				line(wrap.Render(strings.Join(enabled, " · ")))
+			}
+		} else {
+			h := m.handler
+			line(wrap.Render(h.Name + "   ·   " + h.Type))
+			flow := h.Consume + " → " + h.Name
+			if h.Publish != "" {
+				flow += " → " + h.Publish
+			}
+			line(wrap.Render(flow))
+		}
+		help = "enter confirm"
+	} else if items := m.choices(); len(items) > 0 {
+		n := min(len(items), max(3, m.height-10))
+		start := min(max(0, m.cursor-n+1), len(items)-n)
+		for i := start; i < start+n; i++ {
+			key := items[i]
+			label := key
+			desc := descriptions[key]
+			if m.current() == starter {
+				desc = scaffold.Starters[i].Description
+			}
+			if desc != "" && width > len(desc)+21 {
+				label = fmt.Sprintf("%-16s%s", key, desc)
+			}
+			if m.cursor == i {
+				line(accent.Render("› " + label))
+			} else {
+				line("  " + label)
+			}
+		}
+		if m.current() == starter {
+			line("")
+			line(muted.Render(wrap.Render(scaffold.Starters[m.cursor].Flow)))
+		}
+		help = "↑↓ select   enter next"
+		if m.current() == features {
+			help = "↑↓ move   space toggle   enter next"
+		}
 	} else {
-		style = lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
+		line(m.input.View())
+		if m.current() == module {
+			line(muted.Render("Enter uses the service name"))
+		}
+		if m.current() == publish {
+			line(muted.Render("Leave blank for a final consumer"))
+		}
 	}
-
-	title := style.Render(i.title)
-	desc := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("241")).
-		Render("  " + i.desc)
-
-	fmt.Fprint(w, lipgloss.JoinHorizontal(lipgloss.Left, title, desc))
-}
-
-// RunInitUI runs the interactive init UI and returns the result
-func RunInitUI() (InitResult, error) {
-	m := NewInitModel()
-	p := tea.NewProgram(m, tea.WithAltScreen())
-
-	finalModel, err := p.Run()
-	if err != nil {
-		return InitResult{}, err
+	line("")
+	if m.problem != nil {
+		line(accent.Render(wrap.Render(m.problem.Error())))
 	}
-
-	model, ok := finalModel.(InitModel)
-	if !ok {
-		return InitResult{}, fmt.Errorf("unexpected model type")
+	if m.index > 0 {
+		help += "   shift+tab back"
 	}
-
-	if model.currentStep != stepComplete {
-		return InitResult{}, fmt.Errorf("initialization cancelled")
-	}
-
-	selectedTransport := model.transportList.SelectedItem()
-	if selectedTransport == nil {
-		return InitResult{}, fmt.Errorf("no transport selected")
-	}
-
-	return InitResult{
-		ProjectName:        strings.TrimSpace(model.projectNameInput.Value()),
-		Transport:          selectedTransport.(item).title,
-		WithHandlers:       model.withHandlers,
-		WithSimulator:      model.withSimulator,
-		MetricsEnabled:     model.metricsEnabled,
-		WebUIEnabled:       model.webUIEnabled,
-		WithAPIWeaver:      model.withAPIWeaver,
-		WithInfraEndpoints: model.withInfraEndpoints,
-	}, nil
+	line(muted.Render(wrap.Render(help + "   esc cancel")))
+	return b.String()
 }

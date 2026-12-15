@@ -1,14 +1,29 @@
-module {{ .ProjectName }}
+module {{ .Module }}
 
 go 1.26.0
 
 require (
-	github.com/drblury/protoflow v0.5.2-0.20261215143534-204ed3dbd4f7
-	github.com/spf13/viper v1.18.2{{- if .WithSimulator }}
-	github.com/google/uuid v1.6.0{{- end }}{{- if .WithAPIWeaver }}
-	github.com/drblury/apiweaver v0.2.3
-	github.com/getkin/kin-openapi v0.133.0
-	gopkg.in/yaml.v3 v3.0.1
-	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.66.0{{- end }}{{- if .WithDatabase }}
-	go.mongodb.org/mongo-driver v1.17.6{{- end }}
+ github.com/ThreeDotsLabs/watermill v1.5.1
+ github.com/drblury/protoflow v0.5.2-0.20261215143534-204ed3dbd4f7
+ {{- if .WithAPIWeaver }}
+ github.com/drblury/apiweaver v0.2.3
+ github.com/getkin/kin-openapi v0.133.0
+ gopkg.in/yaml.v3 v3.0.1
+ {{- end }}
+ {{- if .WithDatabase }}
+ go.mongodb.org/mongo-driver v1.17.6
+ {{- end }}
+ {{- if .WithOTEL }}
+ go.opentelemetry.io/contrib/bridges/otelslog v0.16.0
+ {{- if .WithAPIWeaver }}
+ go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.66.0
+ {{- end }}
+ go.opentelemetry.io/otel v1.41.0
+ go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp v0.17.0
+ go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp v1.41.0
+ go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.41.0
+ go.opentelemetry.io/otel/sdk v1.41.0
+ go.opentelemetry.io/otel/sdk/log v0.17.0
+ go.opentelemetry.io/otel/sdk/metric v1.41.0
+ {{- end }}
 )

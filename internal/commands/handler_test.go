@@ -3,130 +3,57 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/drblury/hatch/internal/scaffold"
 )
 
-func TestValidateHandlerName(t *testing.T) {
-	tests := []struct {
-		name    string
-		input   string
-		wantErr bool
-	}{
-		{"valid name", "OrderCreated", false},
-		{"valid with numbers", "Order123", false},
-		{"valid camelCase", "processPayment", false},
-		{"empty name", "", true},
-		{"contains slash", "Order/Created", true},
-		{"contains backslash", "Order\\Created", true},
-		{"contains colon", "Order:Created", true},
-		{"contains asterisk", "Order*Created", true},
-		{"contains question mark", "Order?Created", true},
-		{"contains quotes", "Order\"Created", true},
-		{"contains less than", "Order<Created", true},
-		{"contains greater than", "Order>Created", true},
-		{"contains pipe", "Order|Created", true},
-		{"contains space", "Order Created", true},
+func TestHandlerNames(t *testing.T) {
+	for _, name := range []string{"OrderCreated", "Order123", "processPayment", "Job_Done"} {
+		if err := scaffold.ValidateIdentifier(name); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validateHandlerName(tt.input)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("validateHandlerName(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
-			}
-		})
+	for _, name := range []string{"", "with spaces", "1job", "bad'name", `bad\name`, "../test", "func", ";", "x\n", "x.", "bad-name", "a*b", "a:b", "a?b", "a<b", "a>b", "a|b"} {
+		if err := scaffold.ValidateIdentifier(name); err == nil {
+			t.Errorf("accepted %q", name)
+		}
 	}
 }
 
-func TestFindProjectRoot(t *testing.T) {
-	tmpDir := t.TempDir()
-	originalDir, _ := os.Getwd()
-	defer os.Chdir(originalDir)
-
-	// Create a project structure
-	projectRoot := filepath.Join(tmpDir, "project")
-	subDir := filepath.Join(projectRoot, "sub", "dir")
-	os.MkdirAll(subDir, 0755)
-
-	// Create go.mod in project root
-	goModPath := filepath.Join(projectRoot, "go.mod")
-	os.WriteFile(goModPath, []byte("module test\n"), 0644)
-
-	// Change to subdirectory
-	os.Chdir(subDir)
-
-	// Should find project root
+func TestProjectDetection(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, file := range []string{".env", "go.mod"} {
+		if err := os.WriteFile(file, []byte("module other"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := findProjectRoot(); err == nil {
+			t.Errorf("treated unrelated %s as project", file)
+		}
+	}
+	if _, err := execute(t, "add", "Example", "--consume", "topic"); err == nil {
+		t.Fatal("edited unrelated module")
+	}
+	runCLI(t, "init", "shop", "--template", "minimal", "--skip-tidy")
+	t.Chdir(filepath.Join("shop", "internal", "app"))
 	found, err := findProjectRoot()
-	if err != nil {
-		t.Fatalf("findProjectRoot() failed: %v", err)
+	if err != nil || filepath.Base(found) != "shop" {
+		t.Fatalf("project root %s %v", found, err)
 	}
-
-	// Use filepath.EvalSymlinks to handle /private/var vs /var on macOS
-	foundEval, _ := filepath.EvalSymlinks(found)
-	wantEval, _ := filepath.EvalSymlinks(projectRoot)
-	if foundEval != wantEval {
-		t.Errorf("findProjectRoot() = %v, want %v", found, projectRoot)
+	for _, args := range [][]string{{"add", "Bad", "--type", "unknown", "--consume", "a"}, {"add", "bad/name", "--consume", "b"}, {"add", "Bad", "--interactive=false"}} {
+		if _, err = execute(t, args...); err == nil {
+			t.Errorf("accepted %v", args)
+		}
 	}
-}
-
-func TestFindProjectRoot_WithEnv(t *testing.T) {
-	tmpDir := t.TempDir()
-	originalDir, _ := os.Getwd()
-	defer os.Chdir(originalDir)
-
-	// Create a project structure
-	projectRoot := filepath.Join(tmpDir, "project")
-	subDir := filepath.Join(projectRoot, "sub", "dir")
-	os.MkdirAll(subDir, 0755)
-
-	// Create .env in project root (no go.mod)
-	envPath := filepath.Join(projectRoot, ".env")
-	os.WriteFile(envPath, []byte("PUB_SUB_SYSTEM=channel\n"), 0644)
-
-	// Change to subdirectory
-	os.Chdir(subDir)
-
-	// Should find project root
-	found, err := findProjectRoot()
-	if err != nil {
-		t.Fatalf("findProjectRoot() failed: %v", err)
+	if out := runCLI(t, "add", "First", "--type", "json", "--consume", "in", "--dry-run"); !strings.Contains(out, "handlers/first.go") {
+		t.Fatal(out)
 	}
-
-	// Use filepath.EvalSymlinks to handle /private/var vs /var on macOS
-	foundEval, _ := filepath.EvalSymlinks(found)
-	wantEval, _ := filepath.EvalSymlinks(projectRoot)
-	if foundEval != wantEval {
-		t.Errorf("findProjectRoot() = %v, want %v", found, projectRoot)
+	runCLI(t, "add", "First", "--type", "json", "--consume", "in")
+	if _, err = execute(t, "add", "First", "--type", "json", "--consume", "in"); err == nil {
+		t.Fatal("accepted duplicate")
 	}
-}
-
-func TestFindProjectRoot_NotFound(t *testing.T) {
-	tmpDir := t.TempDir()
-	originalDir, _ := os.Getwd()
-	defer os.Chdir(originalDir)
-
-	// Create a directory without go.mod or .env
-	testDir := filepath.Join(tmpDir, "not-a-project")
-	os.MkdirAll(testDir, 0755)
-	os.Chdir(testDir)
-
-	// Should not find project root
-	_, err := findProjectRoot()
-	if err == nil {
-		t.Error("Expected error when project root not found")
-	}
-}
-
-func TestRunHandlerAdd_InvalidHandlerType(t *testing.T) {
-	err := runHandlerAdd("TestHandler", "invalid-type", "queue", "")
-	if err == nil {
-		t.Error("Expected error for invalid handler type")
-	}
-}
-
-func TestRunHandlerAdd_InvalidHandlerName(t *testing.T) {
-	err := runHandlerAdd("", "proto", "queue", "")
-	if err == nil {
-		t.Error("Expected error for invalid handler name")
+	if _, err = execute(t, "api", "add-endpoint", "Ticket"); err == nil {
+		t.Fatal("added endpoint to non-API project")
 	}
 }

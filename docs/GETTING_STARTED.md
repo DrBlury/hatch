@@ -1,124 +1,179 @@
-# Getting Started with Hatch
+# From a blank directory to a running service
 
-Install Go 1.26 or newer before starting.
+[Hatch](../README.md) is a Go CLI. The generated module has its own source, configuration, tests and build files. Developers working on that module need Hatch only when using its generation and diagnostic commands.
 
-## Installation
+## Install
 
-### From Source
+Use Go 1.26 or newer. A working C compiler is also needed for native SQLite builds and Go's race detector. Docker Compose v2 and [Task](https://taskfile.dev) are optional for local development.
 
-```bash
-git clone https://github.com/drblury/hatch.git
-cd hatch
-go install ./cmd/hatch
-```
-
-### Via Go Install
-
-```bash
+```sh
 go install github.com/drblury/hatch/cmd/hatch@main
+hatch --version
+hatch templates
 ```
 
-## Quick Start
+If the shell cannot find Hatch, check `go env GOBIN`. If empty, add the `bin` directory under `go env GOPATH` to your `PATH`. From a source checkout, use `go install ./cmd/hatch`.
 
-### 1. Initialize a New Project
+## Choose a workflow
 
-```bash
-hatch init my-service --transport channel --with-simulator
+```sh
+hatch templates show orders
+hatch init storefront --module example.com/storefront --template orders
+cd storefront
+hatch doctor
+hatch try orders.created --data '{"id":"demo","sku":"clay","quantity":3,"unit_price_cents":1299}'
 ```
 
-This creates:
-- Project directory structure
-- `main.go` with service setup
-- `.env` and `.env.example` with transport configuration
-- `go.mod` with dependencies
-- Example handlers (if `--with-examples` is set)
+The local run prints `orders.created` and `orders.priced` with a total of 3,897 cents. Both registered Go handlers run. The temporary transport and receipt store are discarded afterward. A handler you write can still make external calls, so use `try` only in a module you trust.
 
-### 2. Navigate to Your Project
+Start `go run .` and open the [API explorer](http://localhost:8080/info/openapi.html). Select **POST /orders**, send the example and choose **Open record**. A 404 immediately after acceptance can mean processing is still in progress. Repeat the GET to check again.
 
-```bash
-cd my-service
-go mod tidy
+![The embedded API explorer after submitting an order](../assets/explorer.png)
+
+The explorer reads the service's own [OpenAPI document](http://localhost:8080/info/openapi.json). It supports local requests, path parameters, JSON bodies, ETags, response inspection and copying a curl command. No client assets are fetched from a CDN. Changes made from this page affect the running service.
+
+### Setup options
+
+Run `hatch init` for the [terminal wizard](CHARM_INTEGRATION.md) or use flags for a script. Feature defaults depend on the starter. For example, `--with-otel=false` removes OpenTelemetry support from `orders`. `hatch templates show orders --json` prints the defaults.
+
+| Flag | Effect |
+| --- | --- |
+| `--template` | `worker` (default), `minimal`, `pipeline`, `api`, `orders` or `catalog` |
+| `--module` | Go import path. Defaults to the project name. |
+| `--transport` | Select a queue or broker and the matching local environment. |
+| `--with-api` | Mount an HTTP server with OpenAPI request validation. `minimal --with-api` starts with no sample business routes. |
+| `--with-probes` | Include the API, readiness, health, version, status and OpenAPI pages. |
+| `--with-examples` | Add the example message and receipt handlers. An example-backed API exposes `/examples`. |
+| `--with-simulator` | Periodically send messages to `simulator.input` and consume confirmations. |
+| `--with-database` | Include MongoDB storage. Connections are opt-in at runtime. |
+| `--with-otel` | Include OTLP/HTTP exporters for traces, metrics and logs. |
+| `--with-webui`, `--with-metrics` | Enable the dashboard and Prometheus listener by default. |
+| `--from` | Read a saved recipe. An explicit name, module, transport or feature flag overrides its value. |
+| `--dry-run` | Validate and print the generation plan without writing files or resolving modules. |
+| `--skip-tidy` | Generate offline and run `go mod tidy` yourself before the first build. |
+
+Hatch refuses to replace an existing directory. If you want another variation, use a different name. To replay a project, run `hatch init second --from storefront/hatch.yaml --module example.com/second` from its parent directory. Custom source edits and local credentials remain in the original directory.
+
+## Connect handlers
+
+Run these commands from a service directory. Each `add` writes handler code, inserts a registration and updates `hatch.yaml`. Preview changes with `--dry-run`.
+
+```sh
+hatch add Relay --type json --consume events.new --publish events.received
+hatch add Archive --type raw --consume events.received
+printf '%s' '{"id":"A7","message":"hello"}' | hatch try events.new
+hatch inspect
 ```
 
-### 3. Configure Your Transport
+| Message type | Starting behavior |
+| --- | --- |
+| `json` | Accept a JSON object and preserve its raw field values. Replace the input and output types with your own structs as the contract stabilizes. |
+| `raw` | Accept message bytes and metadata. An outgoing copy receives a fresh message ID. |
+| `proto` · default | Decode a Protobuf message using `structpb.Struct` or the Go type supplied by `--proto-type`. |
+| `cloudevents` | Consume by event type. Forwarding updates the ID, source, timestamp and type. |
 
-Edit `.env` to match your environment:
-
-```bash
-PUB_SUB_SYSTEM=channel
-WEBUI_ENABLED=true
-WEBUI_PORT=8081
+```sh
+hatch add Notice --type cloudevents --consume device.online --publish device.seen
+hatch try device.online --cloudevent --data '{"device":"lobby"}'
 ```
 
-### 4. Add a Handler
+For generated Protobuf code, pass a qualified type such as `--proto-type example.com/storefront/gen.Order`. The package must exist and implement the Protobuf Go API. Run `go mod tidy` after adding a new dependency. Protobuf handlers use Protobuf JSON. Pipe binary payloads to raw handlers on standard input. The local runner accepts up to 1 MiB.
 
-```bash
-hatch add OrderCreated \
-  --type proto \
-  --consume orders.created \
-  --publish orders.processed
-```
+A generated subscription has one consumer per topic. Use a new topic for the next processing stage. Hatch rejects duplicate consumers, duplicate registration names and routing loops it can identify in the generated code. Keep the `logic.Expect` call when editing `handlers/registry.go` by hand.
 
-### 5. Validate Configuration
+## Work with stored records
 
-```bash
-hatch validate .env
-```
+Try the dedicated starter from a new directory.
 
-### 6. Run Your Service
-
-```bash
+```sh
+hatch init inventory --template catalog
+cd inventory
 go run .
 ```
 
-Open [the handler list](http://localhost:8081/api/handlers) to check simulator traffic. The simulator and the order handler use different queues. Press Ctrl+C to stop.
+In another terminal, create a product.
 
-## Next Steps
-
-- Read the [Architecture Guide](ARCHITECTURE.md)
-- Learn about [Charm Integration](CHARM_INTEGRATION.md)
-- Check out [Contributing Guidelines](../CONTRIBUTING.md)
-
-## Common Workflows
-
-### Creating a Kafka Service
-
-```bash
-hatch init order-service --transport kafka
-cd order-service
-hatch add OrderCreated --type proto --consume orders.created
-hatch validate .env
-go mod tidy
-go run main.go
+```sh
+curl -i http://localhost:8080/products \
+  -H 'Content-Type: application/json' \
+  -d '{"sku":"clay","title":"Sculpting clay","price_cents":1299}'
 ```
 
-### Creating a PostgreSQL Queue Service
+Use the returned `Location` for individual requests. An item has a server-generated `id`, a numeric `revision` and a `data` object containing the submitted fields.
 
-```bash
-hatch init job-processor --transport postgres
-cd job-processor
-hatch add ProcessJob --type json --consume jobs.process
-hatch validate .env
-go mod tidy
-go run main.go
+| Operation | Behavior |
+| --- | --- |
+| `POST /products` | Validate and create a record. Respond with 201, `Location` and `ETag`. |
+| `GET /products?limit=10` | Return `items` in ID order. Pass `next` as `after` to read another page. The default limit is 25 and the maximum is 100. |
+| `GET /products/{id}` | Read the latest version and its quoted ETag. |
+| `PUT /products/{id}` | Replace the full data object and advance the revision. |
+| `DELETE /products/{id}` | Remove the record and return 204. |
+
+Set `If-Match` on PUT or DELETE to the last ETag you read, including the quotes. A stale conditional change returns 412. Omit the header for an unconditional change or use `*` to require that the record exists.
+
+The starter emits `products.changed` events with `action` and `record` fields. The `inventory` handler consumes them. Storage happens first. When a notification is configured, the response header `Hatch-Event` reports `published` or `failed`. The two operations are separate. A failed notification can still mean the record was saved. Reconcile from storage before retrying.
+
+To generate your own collection in any new API-enabled Hatch service, run the following and restart the service.
+
+```sh
+hatch api add-resource Ticket --path /tickets \
+  --properties title:string:required,priority:integer,closed:boolean,labels:array \
+  --publish tickets.changed
+hatch add TicketChanged --type json --consume tickets.changed
+hatch doctor
 ```
 
-## Troubleshooting
+The CLI generates request and response schemas, five operations, a Go route registration, a shared collection implementation and tests. The memory backend refuses additional data at 1,000 records or 16 MiB per collection. MongoDB storage is available when the project includes database support.
 
-### "not in a Protoflow project"
+## Define individual HTTP operations
 
-Make sure you're in a directory with `go.mod` or `.env`, or run commands from the project root.
+Use a custom route when the main job is sending an event. This example accepts an object, validates its fields, publishes it and returns the input with HTTP 202.
 
-### "config file not found"
+```sh
+hatch api generate-schema Shipment --type requests \
+  --properties order_id:string:required,tracking_number:string:required
+hatch add Dispatch --type json --consume shipments.in
+hatch api add-endpoint Dispatch --method post --path /shipments \
+  --request Shipment --publish shipments.in
+hatch doctor
+```
 
-Ensure `.env` exists, or specify the path with `--config`.
+Property types include `string`, `integer`, `number`, `boolean`, `object` and `array` of strings. Mark a field `required` or omit that suffix for an optional field. Add richer constraints directly in the YAML schema.
 
-### Build Errors
+A standalone `add-endpoint` creates an editable Go handler. A JSON input can be echoed, while a distinct `--response` schema supplies an example response until you implement the data source. A parameterized GET without a response schema reports its operation and path values. Use `add-resource` for stored records. Use `--operation-id` when multiple operations would share an identifier.
 
-Make sure you have the Protoflow library available. If using a local path, update the `replace` directive in `go.mod`.
+After editing contracts, run `hatch api regenerate-indexes` and `hatch doctor`. Each resource file's `x-hatch-path` preserves its URL, including path parameters. Go embeds the contract at build time, so restart with a fresh build.
 
-## Getting Help
+## Run transports locally
 
-- Open an issue on GitHub
-- Check the documentation
-- Review examples in the Protoflow repository
+Run `docker compose up --build -d --wait` from the generated project to start the whole stack. Use `docker compose logs -f service` to watch it. For external brokers, `docker compose up -d --wait broker` starts just the dependency so you can run Go on your host.
+
+| Transport | Native settings | Local behavior |
+| --- | --- | --- |
+| `channel` | None | In-process subscribers, no persistence. |
+| `io` | `IO_FILE` | Append to a local message log. Plan for file growth. |
+| `sqlite` | `SQLITE_FILE` | Local SQL queue. Build with CGO and a C compiler. |
+| `http` | `HTTP_SERVER_ADDRESS`, `HTTP_PUBLISHER_URL` | Watermill messages on port 8082. Separate from the application API. |
+| `postgres` | `POSTGRES_URL` | PostgreSQL queue on port 5432. |
+| `nats` | `NATS_URL` | Core NATS on port 4222. |
+| `nats-jetstream` | `NATS_URL` | JetStream using local NATS with streaming enabled. |
+| `kafka` | `KAFKA_BROKERS`, `KAFKA_CONSUMER_GROUP`, `KAFKA_CLIENT_ID` | KRaft broker on port 9092. Fresh groups start at the oldest available offset. |
+| `rabbitmq` | `RABBITMQ_URL` | AMQP on port 5672. |
+| `aws` | `AWS_REGION`, `AWS_ACCOUNT_ID`, `AWS_ENDPOINT_URL` | Moto on port 5000 emulates SNS/SQS with dummy credentials. Keep the emulator endpoint set for local use. |
+
+JetStream and SNS/SQS physical names encode `_` as `__` and `.` as `_d`. The registry and dashboard use the original logical topics. Clearing `AWS_ENDPOINT_URL` selects the real AWS adapter, which requires an intentional account, credentials, permissions and infrastructure setup. Cloud usage can incur charges.
+
+Use `docker compose --profile mongo down` to stop the stack and retain volumes. The generated Compose files bind published host ports to loopback. Native servers listen on their configured ports. Development endpoints have no built-in authentication. Restrict access before deployment and replace development credentials.
+
+## Configure and diagnose
+
+The generated application reads single-line `KEY=value` entries from `.env` when present. It supports comments, single or double quotes and literal dollar signs. The process environment takes precedence, including explicit empty values. Compose also reads `.env` and applies its own interpolation rules. Keep secrets outside the recipe.
+
+- `hatch validate --verbose` checks settings without opening broker or database connections. Supply an explicit path to require a particular file.
+- `hatch inspect --json` prints the saved recipe. `hatch doctor --skip-tests` checks the module, registrations, configuration and OpenAPI indexes. The default `hatch doctor` also executes the module's Go tests.
+- `APP_SERVER_PORT`, `WEBUI_PORT` and `METRICS_PORT` default to 8080, 8081 and 9090. Set distinct free ports. `WEBUI_ENABLED` and `METRICS_ENABLED` control the two monitoring listeners.
+- `PROTOFLOW_RETRY_MAX_RETRIES` defaults to 5. The initial interval is 1 second and the maximum is 16 seconds. Set retries to 0 to disable the retry middleware. Configure `POISON_QUEUE` for failed messages.
+- The in-memory receipt store holds up to 1,000 IDs. With `--with-database`, run `task up-mongo` and set `MONGO_URL=mongodb://localhost:27017` for native use. Run `task stack-mongo` to use Compose for both the service and MongoDB. `task down` stops both.
+- With `--with-otel`, configure `OTEL_EXPORTER_OTLP_ENDPOINT` for OTLP HTTP/protobuf, typically `http://localhost:4318`. Enable traces with `TRACING_ENABLED=true`, metrics with `OTEL_METRICS_ENABLED=true` and logs with `LOGGER=otel-and-console` or `LOGGER=otel`. The collector is external to this stack.
+
+See [Architecture](ARCHITECTURE.md) for delivery guarantees and [Contributing](../CONTRIBUTING.md) to run the test suites.

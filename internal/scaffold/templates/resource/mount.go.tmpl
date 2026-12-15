@@ -1,0 +1,27 @@
+package apihandler
+
+import (
+	"net/http"
+
+	{{if .Project.WithDatabase}}
+	"{{.Project.Module}}/internal/database"
+	{{end}}
+	"{{.Project.Module}}/internal/resource"
+)
+
+func (h *APIHandler) mount{{.Upper}}(mux *http.ServeMux) {
+	var store resource.Store = resource.NewMemory()
+	{{if .Project.WithDatabase}}
+	if db, ok := h.AppLogic.Store.(*database.Database); ok {
+		store = resource.NewMongo(db.DB.Collection("records_{{.Lower}}"))
+	}
+	{{end}}
+	resource.Collection{
+		Path:  "{{.Route}}",
+		Store: store,
+		{{if .Publish}}
+		Topic:   "{{.Publish}}",
+		Publish: h.AppLogic.Publish,
+		{{end}}
+	}.Mount(mux)
+}

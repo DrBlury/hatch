@@ -1,49 +1,34 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/signal"
+	"syscall"
 
-	"{{ .ProjectName }}/internal/app"
-
-	// Import all protoflow transports for auto-registration
 	_ "github.com/drblury/protoflow/transport/transports"
+	"{{.Module}}/internal/app"
 )
 
-// Application metadata that is set at compile time.
 var (
-	version     string
-	buildDate   string
-	description = "{{ .ProjectName }}"
-	commitHash  string
-	commitDate  string
+	version                           = "dev"
+	buildDate, commitHash, commitDate string
 )
 
-// main just loads config and inits logger. Rest is done in app.Run.
 func main() {
-	appCfg, err := app.LoadConfig(
-		version,
-		buildDate,
-		description,
-		commitHash,
-		commitDate,
-	)
-	if err != nil {
-		fmt.Printf("could not load config: %s", err.Error())
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "{{.ProjectName}}:", err)
 		os.Exit(1)
 	}
+}
 
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, os.Interrupt)
-
-	err = app.Run(
-		appCfg,
-		quit,
-	)
-
+func run() error {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	cfg, err := app.LoadConfig()
 	if err != nil {
-		fmt.Printf("error running app: %s", err.Error())
-		os.Exit(1)
+		return err
 	}
+	return app.Run(ctx, cfg, app.Info{Version: version, BuildDate: buildDate, CommitHash: commitHash, CommitDate: commitDate, Details: "{{.ProjectName}}"})
 }

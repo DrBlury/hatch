@@ -2,27 +2,32 @@ package handlers
 
 import (
 	"context"
+
+	pb "{{.ProtoPackage}}"
 	"github.com/drblury/protoflow"
-	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/proto"
 )
 
-// Replace *structpb.Struct with your generated message type when the schema is ready.
-// Register{{ .HandlerName }} registers the {{ .HandlerName }} handler
-func Register{{ .HandlerName }}(svc *protoflow.Service) error {
-	return protoflow.RegisterProtoHandler(svc, protoflow.ProtoHandlerRegistration[*structpb.Struct]{
-		Name:         "{{ .HandlerNameLower }}",
-		ConsumeQueue: "{{ .Consume }}",
-{{- if .Publish }}
-		PublishQueue: "{{ .Publish }}",
-{{- end }}
-		Handler: func(ctx context.Context, evt protoflow.ProtoMessageContext[*structpb.Struct]) ([]protoflow.ProtoMessageOutput, error) {
-			evt.Logger.Info("Processing {{ .HandlerName }}", protoflow.LogFields{
-				// TODO: Add your logging fields
-			})
-
-			// TODO: Implement your business logic
-
-			return nil, nil
-		},
+func Register{{.Name}}(svc *protoflow.Service) error {
+	return protoflow.RegisterProtoHandler(svc, protoflow.ProtoHandlerRegistration[*pb.{{.Message}}]{
+		Name: "{{.Lower}}", ConsumeQueue: "{{.Consume}}",
+		{{if .Publish}}
+		PublishQueue: "{{.Publish}}", ValidateOutgoing: true,
+		{{end}}
+		Handler: handle{{.Name}},
 	})
+}
+
+func handle{{.Name}}(_ context.Context, evt protoflow.ProtoMessageContext[*pb.{{.Message}}]) ([]protoflow.ProtoMessageOutput, error) {
+	if err := proto.CheckInitialized(evt.Payload); err != nil {
+		return nil, err
+	}
+	evt.Logger.Info("Processed {{.Name}}", protoflow.LogFields{"bytes": proto.Size(evt.Payload)})
+	{{if .Publish}}
+	return []protoflow.ProtoMessageOutput{
+		{Message: evt.Payload, Metadata: evt.Metadata},
+	}, nil
+	{{else}}
+	return nil, nil
+	{{end}}
 }

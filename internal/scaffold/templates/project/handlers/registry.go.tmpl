@@ -1,27 +1,36 @@
 package handlers
 
 import (
+	"{{.Module}}/internal/usecase"
+
 	"github.com/drblury/protoflow"
 )
 
-// RegisterAll registers all handlers with the service
-func RegisterAll(svc *protoflow.Service) error {
-	// Register all handlers here
-	// This provides a single entry point for handler registration
-
-	{{- if .WithExamples }}
-	if err := RegisterExampleHandler(svc); err != nil {
+// RegisterAll defines the subscription graph before the router starts.
+func RegisterAll(svc *protoflow.Service, logic *usecase.AppLogic) error {
+	{{if .Worker}}
+	logic.Expect("jobs.in")
+	if err := RegisterWorker(svc); err != nil {
 		return err
 	}
-	{{- end }}
-
-	{{- if .WithSimulator }}
+	{{end}}
+	{{if .Examples}}
+	logic.Expect("example.input", "example.output")
+	if err := RegisterExampleHandler(svc, logic); err != nil {
+		return err
+	}
+	{{end}}
+	{{if .Orders}}
+	logic.Expect("orders.created", "orders.priced")
+	if err := RegisterOrders(svc, logic); err != nil {
+		return err
+	}
+	{{end}}
+	{{if .WithSimulator}}
+	logic.Expect("simulator.input", "simulator.output")
 	if err := RegisterSimulatorHandler(svc); err != nil {
 		return err
 	}
-	{{- end }}
-
-	// Add more handler registrations here as you create them
-
+	{{end}}
 	return nil
 }

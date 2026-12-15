@@ -2,30 +2,21 @@ package tracing
 
 import (
 	"context"
-	"log/slog"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/sdk/resource"
+	"go.opentelemetry.io/otel/sdk/trace"
 )
 
-type Config struct {
-	Enabled            bool
-	OtelEndpoint       string
-	Headers            string
-	OTELTracesExporter string
-	ServiceName        string
-	ServiceVersion     string
-}
-
-// NewOtelTracer initializes OpenTelemetry tracing.
-// This is a stub implementation. For production use, implement full OTEL tracing setup.
-func NewOtelTracer(ctx context.Context, logger *slog.Logger, cfg *Config) error {
-	if cfg == nil || !cfg.Enabled {
-		return nil
+func Start(ctx context.Context, res *resource.Resource, base string) (func(context.Context) error, error) {
+	exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(base+"/v1/traces"))
+	if err != nil {
+		return nil, err
 	}
-
-	// TODO: Implement full OTEL tracing initialization
-	// Example:
-	// - Create OTLP exporter
-	// - Create trace provider
-	// - Register global tracer
-	logger.Info("Tracing enabled but not fully implemented", "endpoint", cfg.OtelEndpoint)
-	return nil
+	provider := trace.NewTracerProvider(trace.WithResource(res), trace.WithBatcher(exporter))
+	otel.SetTracerProvider(provider)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	return provider.Shutdown, nil
 }

@@ -1,0 +1,11 @@
+type: object
+required: [id, revision, data]
+properties:
+  id:
+    type: string
+  revision:
+    type: integer
+    format: int64
+    minimum: 1
+  data:
+    $ref: "../requests/{{.Name}}Input.yml"

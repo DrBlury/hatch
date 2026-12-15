@@ -1,0 +1,186 @@
+package scaffold
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/drblury/hatch/internal/serviceconfig"
+	"golang.org/x/mod/module"
+	"gopkg.in/yaml.v3"
+)
+
+const Manifest = "hatch.yaml"
+
+// Project records the inputs to generation. No .env values or credentials belong here.
+type Project struct {
+	Version     int    `yaml:"version" json:"version"`
+	ProjectName string `yaml:"name" json:"name"`
+	Module      string `yaml:"module" json:"module"`
+	Template    string `yaml:"template" json:"template"`
+	Transport   string `yaml:"transport" json:"transport"`
+	Features    `yaml:"features" json:"features"`
+	Handlers    []Handler  `yaml:"handlers,omitempty" json:"handlers,omitempty"`
+	Schemas     []Schema   `yaml:"schemas,omitempty" json:"schemas,omitempty"`
+	Resources   []Resource `yaml:"resources,omitempty" json:"resources,omitempty"`
+	Endpoints   []Endpoint `yaml:"endpoints,omitempty" json:"endpoints,omitempty"`
+}
+
+type Features struct {
+	WithExamples       bool `yaml:"examples" json:"examples"`
+	WithSimulator      bool `yaml:"simulator" json:"simulator"`
+	WithAPIWeaver      bool `yaml:"api" json:"api"`
+	WithInfraEndpoints bool `yaml:"probes" json:"probes"`
+	WithDatabase       bool `yaml:"database" json:"database"`
+	WithOTEL           bool `yaml:"otel" json:"otel"`
+	MetricsEnabled     bool `yaml:"metrics" json:"metrics"`
+	WebUIEnabled       bool `yaml:"dashboard" json:"dashboard"`
+}
+
+type Starter struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Flow        string   `json:"flow"`
+	Features    Features `json:"features"`
+}
+
+var Starters = []Starter{
+	{"worker", "Take jobs from a queue", "jobs.in → worker", Features{MetricsEnabled: true, WebUIEnabled: true, WithDatabase: true, WithOTEL: true}},
+	{"minimal", "Start with an empty registry", "Add your first handler with hatch add", Features{}},
+	{"pipeline", "Simulate messages and confirm delivery", "simulator.input → simulator → simulator.output → audit", Features{WithSimulator: true, MetricsEnabled: true, WebUIEnabled: true}},
+	{"api", "Submit and look up asynchronous jobs", "POST /examples → example.input → example.output → GET /examples/{id}", Features{WithAPIWeaver: true, WithInfraEndpoints: true, WithExamples: true, MetricsEnabled: true, WebUIEnabled: true}},
+	{"orders", "Price orders and track their receipts", "POST /orders → orders.created → orders.priced → GET /orders/{id}", Features{WithAPIWeaver: true, WithInfraEndpoints: true, WithDatabase: true, WithOTEL: true, MetricsEnabled: true, WebUIEnabled: true}},
+	{"catalog", "Manage products and consume change events", "POST /products → products.changed → inventory   ·   GET /products/{id}", Features{WithAPIWeaver: true, WithInfraEndpoints: true, WithDatabase: true, MetricsEnabled: true, WebUIEnabled: true}},
+}
+
+func StarterNames() []string {
+	names := make([]string, len(Starters))
+	for i, s := range Starters {
+		names[i] = s.Name
+	}
+	return names
+}
+
+func Preset(name string) (Project, error) {
+	for _, s := range Starters {
+		if name == s.Name {
+			p := Project{Version: 1, Template: name, Transport: "channel", Features: s.Features}
+			if name == "catalog" {
+				p.Resources = []Resource{{Name: "Product", Path: "/products", Properties: "sku:string:required,title:string:required,price_cents:integer:required,available:boolean", Publish: "products.changed"}}
+				p.Handlers = []Handler{{Name: "Inventory", Type: "json", Consume: "products.changed"}}
+			}
+			return p, nil
+		}
+	}
+	return Project{}, fmt.Errorf("unknown template %q (choose %s)", name, strings.Join(StarterNames(), ", "))
+}
+
+func (p Project) Orders() bool      { return p.Template == "orders" }
+func (p Project) Examples() bool    { return p.WithExamples }
+func (p Project) Submissions() bool { return p.WithAPIWeaver && (p.Orders() || p.Examples()) }
+func (p Project) Worker() bool      { return p.Template == "worker" }
+func (p Project) Broker() bool {
+	return slices.Contains([]string{"nats", "nats-jetstream", "kafka", "rabbitmq", "postgres", "aws"}, p.Transport)
+}
+func (p Project) Description() string {
+	for _, s := range Starters {
+		if s.Name == p.Template {
+			return s.Description
+		}
+	}
+	return ""
+}
+
+var projectName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`)
+
+func ValidateName(name string) error {
+	if !projectName.MatchString(name) || !filepath.IsLocal(name) || module.CheckFilePath(name) != nil {
+		return errors.New("use 1–63 letters, digits, hyphens or underscores for the project name, starting with a letter or digit")
+	}
+	return nil
+}
+func ValidateModule(name string) error {
+	if err := module.CheckImportPath(name); err != nil {
+		return fmt.Errorf("invalid Go module: %w", err)
+	}
+	if first, _, _ := strings.Cut(name, "/"); strings.Contains(first, ".") {
+		return module.CheckPath(name)
+	}
+	return nil
+}
+
+func (p Project) Validate() error {
+	if p.Version != 1 {
+		return fmt.Errorf("unsupported hatch.yaml version %d (expected 1)", p.Version)
+	}
+	if err := ValidateName(p.ProjectName); err != nil {
+		return err
+	}
+	if err := ValidateModule(p.Module); err != nil {
+		return err
+	}
+	if _, err := Preset(p.Template); err != nil {
+		return err
+	}
+	if !slices.Contains(serviceconfig.Transports, p.Transport) {
+		return fmt.Errorf("invalid transport %q (choose %s)", p.Transport, strings.Join(serviceconfig.Transports, ", "))
+	}
+	if !p.WithAPIWeaver && (p.WithInfraEndpoints || p.Orders() || p.Template == "api" || p.Template == "catalog" || len(p.Resources)+len(p.Endpoints)+len(p.Schemas) > 0) {
+		return errors.New("enable --with-api for probes, API resources and the api or orders template")
+	}
+	if p.Template == "api" && !p.WithExamples {
+		return errors.New("the api template needs examples, use minimal --with-api for an empty API")
+	}
+	if p.Template == "pipeline" && !p.WithSimulator {
+		return errors.New("the pipeline template needs the simulator")
+	}
+	return nil
+}
+
+// DecodeProject starts with the preset so short, hand-written recipes work too.
+func DecodeProject(data []byte) (Project, error) {
+	var key struct {
+		Template string `yaml:"template"`
+	}
+	if err := yaml.Unmarshal(data, &key); err != nil {
+		return Project{}, err
+	}
+	p, err := Preset(key.Template)
+	if err != nil {
+		return p, err
+	}
+	d := yaml.NewDecoder(bytes.NewReader(data))
+	d.KnownFields(true)
+	if err = d.Decode(&p); err != nil {
+		return p, err
+	}
+	if err = d.Decode(new(any)); err != io.EOF {
+		return p, errors.New("expected a single YAML project")
+	}
+	if p.Module == "" {
+		p.Module = p.ProjectName
+	}
+	return p, nil
+}
+func LoadProject(path string) (Project, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Project{}, err
+	}
+	return DecodeProject(data)
+}
+func (p Project) Encode() ([]byte, error) {
+	var b bytes.Buffer
+	enc := yaml.NewEncoder(&b)
+	enc.SetIndent(2)
+	if err := enc.Encode(p); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), enc.Close()
+}

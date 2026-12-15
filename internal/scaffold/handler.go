@@ -1,190 +1,242 @@
 package scaffold
 
 import (
-	_ "embed"
 	"fmt"
-	"os"
-	"path/filepath"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
-	"text/template"
+
+	"golang.org/x/mod/module"
 )
 
-//go:embed templates/handlers/proto.tmpl
-var protoHandlerTemplate string
+var HandlerKinds = []string{"json", "proto", "cloudevents", "raw"}
+var identifier = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+var topic = regexp.MustCompile(`^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$`)
 
-//go:embed templates/handlers/json.tmpl
-var jsonHandlerTemplate string
-
-//go:embed templates/handlers/cloudevents.tmpl
-var cloudeventsHandlerTemplate string
-
-//go:embed templates/handlers/raw.tmpl
-var rawHandlerTemplate string
-
-type HandlerGenerator struct {
-	projectRoot string
-	handlerName string
-	handlerType string
-	consume     string
-	publish     string
+type Handler struct {
+	Name      string `yaml:"name" json:"name"`
+	Type      string `yaml:"type" json:"type"`
+	Consume   string `yaml:"consume" json:"consume"`
+	Publish   string `yaml:"publish,omitempty" json:"publish,omitempty"`
+	ProtoType string `yaml:"proto_type,omitempty" json:"proto_type,omitempty"`
 }
 
-func NewHandlerGenerator(projectRoot, handlerName, handlerType, consume, publish string) *HandlerGenerator {
-	return &HandlerGenerator{
-		projectRoot: projectRoot,
-		handlerName: handlerName,
-		handlerType: handlerType,
-		consume:     consume,
-		publish:     publish,
+func ValidateIdentifier(name string) error {
+	if !identifier.MatchString(name) || !token.IsIdentifier(name) || len(name) > 100 || module.CheckFilePath(name) != nil {
+		return fmt.Errorf("%q must be a Go identifier starting with a letter", name)
 	}
-}
-
-func (g *HandlerGenerator) Generate() error {
-	// Generate handler file
-	if err := g.generateHandlerFile(); err != nil {
-		return err
-	}
-
-	// Update registry.go to register handler
-	if err := g.updateRegistry(); err != nil {
-		return err
-	}
-
 	return nil
 }
-
-func (g *HandlerGenerator) generateHandlerFile() error {
-	var content string
-	var filename string
-
-	switch g.handlerType {
-	case "proto":
-		content = g.generateProtoHandler()
-		filename = fmt.Sprintf("%s.go", strings.ToLower(g.handlerName))
-	case "json":
-		content = g.generateJSONHandler()
-		filename = fmt.Sprintf("%s.go", strings.ToLower(g.handlerName))
-	case "raw":
-		content = g.generateRawHandler()
-		filename = fmt.Sprintf("%s.go", strings.ToLower(g.handlerName))
-	case "cloudevents":
-		content = g.generateCloudEventsHandler()
-		filename = fmt.Sprintf("%s.go", strings.ToLower(g.handlerName))
-	default:
-		return fmt.Errorf("unsupported handler type: %s", g.handlerType)
+func (h Handler) Validate() error {
+	if err := ValidateIdentifier(h.Name); err != nil {
+		return err
 	}
-
-	handlerPath := filepath.Join(g.projectRoot, "handlers", filename)
-	return writeGoFile(handlerPath, []byte(content))
-}
-
-func (g *HandlerGenerator) generateProtoHandler() string {
-	return g.executeTemplate(protoHandlerTemplate, map[string]interface{}{
-		"HandlerName":      g.handlerName,
-		"HandlerNameLower": strings.ToLower(g.handlerName),
-		"Consume":          g.consume,
-		"Publish":          g.publish,
-	})
-}
-
-func (g *HandlerGenerator) generateJSONHandler() string {
-	return g.executeTemplate(jsonHandlerTemplate, map[string]interface{}{
-		"HandlerName":      g.handlerName,
-		"HandlerNameLower": strings.ToLower(g.handlerName),
-		"Consume":          g.consume,
-		"Publish":          g.publish,
-	})
-}
-
-func (g *HandlerGenerator) generateRawHandler() string {
-	return g.executeTemplate(rawHandlerTemplate, map[string]interface{}{
-		"HandlerName":      g.handlerName,
-		"HandlerNameLower": strings.ToLower(g.handlerName),
-		"Consume":          g.consume,
-		"Publish":          g.publish,
-	})
-}
-
-func (g *HandlerGenerator) generateCloudEventsHandler() string {
-	return g.executeTemplate(cloudeventsHandlerTemplate, map[string]interface{}{
-		"HandlerName":      g.handlerName,
-		"HandlerNameLower": strings.ToLower(g.handlerName),
-		"Consume":          g.consume,
-	})
-}
-
-func (g *HandlerGenerator) executeTemplate(tmplContent string, data interface{}) string {
-	tmpl, err := template.New("handler").Parse(tmplContent)
-	if err != nil {
-		// Fallback to error message if template parsing fails
-		return fmt.Sprintf("// Error generating template: %v\n", err)
+	if !slices.Contains(HandlerKinds, h.Type) {
+		return fmt.Errorf("unsupported handler type %q (choose %s)", h.Type, strings.Join(HandlerKinds, ", "))
 	}
-
-	var buf strings.Builder
-	if err := tmpl.Execute(&buf, data); err != nil {
-		return fmt.Sprintf("// Error executing template: %v\n", err)
+	if !topic.MatchString(h.Consume) || h.Publish != "" && !topic.MatchString(h.Publish) {
+		return fmt.Errorf("specify --consume and optional --publish topics using letters, numbers, underscores, hyphens and dots")
 	}
-
-	return buf.String()
-}
-
-func (g *HandlerGenerator) updateRegistry() error {
-	registryPath := filepath.Join(g.projectRoot, "handlers", "registry.go")
-
-	// Read existing registry.go
-	content, err := os.ReadFile(registryPath)
-	if err != nil {
-		// If registry.go doesn't exist, that's okay - handler can be registered manually
-		return nil
+	if h.Publish == h.Consume {
+		return fmt.Errorf("consume and publish topics would create a loop")
 	}
-
-	contentStr := string(content)
-
-	// Check if handler is already registered
-	if strings.Contains(contentStr, fmt.Sprintf("Register%s(svc)", g.handlerName)) {
-		return nil // Already registered
-	}
-
-	// Find the comment about adding more handlers and insert before it
-	// Look for common patterns like "// Add more handler" or "// Example:"
-	insertPattern := "// Add more handler"
-	if !strings.Contains(contentStr, insertPattern) {
-		insertPattern = "// Example:"
-	}
-	if !strings.Contains(contentStr, insertPattern) {
-		// If no pattern found, add before the closing brace
-		insertPattern = "\n\treturn nil\n}"
-	}
-
-	// Create the registration code
-	registrationCode := fmt.Sprintf("\tif err := Register%s(svc); err != nil {\n\t\treturn err\n\t}\n\n", g.handlerName)
-
-	// Insert the registration before the pattern
-	newContent := strings.Replace(
-		contentStr,
-		insertPattern,
-		registrationCode+insertPattern,
-		1,
-	)
-
-	return writeGoFile(registryPath, []byte(newContent))
-}
-
-func extractModuleName(projectRoot string) string {
-	goModPath := filepath.Join(projectRoot, "go.mod")
-	data, err := os.ReadFile(goModPath)
-	if err != nil {
-		return ""
-	}
-
-	// Simple parsing - look for "module " line
-	lines := strings.Split(string(data), "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "module ") {
-			return strings.TrimSpace(strings.TrimPrefix(line, "module "))
+	if h.ProtoType != "" {
+		i := strings.LastIndex(h.ProtoType, ".")
+		if h.Type != "proto" || i < 1 || module.CheckImportPath(h.ProtoType[:i]) != nil || !token.IsExported(h.ProtoType[i+1:]) || ValidateIdentifier(h.ProtoType[i+1:]) != nil {
+			return fmt.Errorf("use --proto-type with a protobuf handler and a qualified message like example.com/orders/gen.Order")
 		}
 	}
+	return nil
+}
+func (h Handler) Lower() string { return strings.ToLower(h.Name) }
+func (h Handler) ProtoPackage() string {
+	if h.ProtoType == "" {
+		return "google.golang.org/protobuf/types/known/structpb"
+	}
+	return h.ProtoType[:strings.LastIndex(h.ProtoType, ".")]
+}
+func (h Handler) Message() string {
+	if h.ProtoType == "" {
+		return "Struct"
+	}
+	return h.ProtoType[strings.LastIndex(h.ProtoType, ".")+1:]
+}
 
-	return ""
+const registry = "handlers/registry.go"
+
+// Prevent names ending in _test, _linux, _arm64 etc. from triggering the
+// Go toolchain's platform and test file selection rules.
+func goFile(name, kind string) string {
+	name = strings.ToLower(name)
+	if strings.ContainsRune(name, '_') {
+		name += "_" + kind
+	}
+	return name + ".go"
+}
+
+func literalString(expr ast.Expr) string {
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return ""
+	}
+	value, _ := strconv.Unquote(lit.Value)
+	return value
+}
+
+// CloudEvents forward by assigning evt.Type inside the generated handler.
+// Other Protoflow handlers have an explicit PublishQueue.
+func cloudOutput(fn ast.Expr) string {
+	if fn == nil {
+		return ""
+	}
+	var output string
+	ast.Inspect(fn, func(n ast.Node) bool {
+		assign, ok := n.(*ast.AssignStmt)
+		if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+			return true
+		}
+		sel, ok := assign.Lhs[0].(*ast.SelectorExpr)
+		if ok && sel.Sel.Name == "Type" {
+			output = literalString(assign.Rhs[0])
+		}
+		return true
+	})
+	return output
+}
+
+func (h Handler) Add(f Files) error {
+	if err := h.Validate(); err != nil {
+		return err
+	}
+	if _, ok := f[registry]; !ok {
+		return fmt.Errorf("missing %s, run hatch add inside a generated service", registry)
+	}
+	regName := "Register" + h.Name
+	graph := map[string]string{}
+	var duplicateName string
+	for _, name := range f.Names() {
+		if path.Dir(name) != "handlers" || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), name, f[name], 0)
+		if err != nil {
+			return err
+		}
+		if file.Name.Name != "handlers" {
+			return fmt.Errorf("unexpected package in %s", name)
+		}
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && strings.EqualFold(fn.Name.Name, regName) {
+				return fmt.Errorf("%s is already defined in %s", regName, name)
+			}
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			var in, out, id string
+			var cloud bool
+			var handler ast.Expr
+			for _, elt := range lit.Elts {
+				pair, ok := elt.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				key, ok := pair.Key.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				switch key.Name {
+				case "ConsumeQueue", "EventType":
+					in = literalString(pair.Value)
+					cloud = key.Name == "EventType"
+				case "PublishQueue":
+					out = literalString(pair.Value)
+				case "Name":
+					id = literalString(pair.Value)
+				case "Handler":
+					handler = pair.Value
+				}
+			}
+			if in != "" {
+				if strings.EqualFold(id, h.Name) {
+					duplicateName = name
+				}
+				if cloud {
+					out = cloudOutput(handler)
+				}
+				graph[in] = out
+			}
+			return true
+		})
+	}
+	if duplicateName != "" {
+		return fmt.Errorf("handler name %s is already used in %s", h.Lower(), duplicateName)
+	}
+	if _, found := graph[h.Consume]; found {
+		return fmt.Errorf("topic %s already has a consumer", h.Consume)
+	}
+	graph[h.Consume] = h.Publish
+	visited := map[string]bool{}
+	for q := h.Consume; q != ""; q = graph[q] {
+		if visited[q] {
+			return fmt.Errorf("publishing to %s would create a message loop", h.Publish)
+		}
+		visited[q] = true
+	}
+	tmpl, err := templates.ReadFile("templates/handlers/" + h.Type + ".tmpl")
+	if err != nil {
+		return err
+	}
+	if err = f.render("handlers/"+goFile(h.Name, "handler"), tmpl, h); err != nil {
+		return err
+	}
+	if err = f.insertBeforeReturn(registry, "RegisterAll", func(fn *ast.FuncDecl) (string, error) {
+		params := fn.Type.Params.List
+		if len(params) == 0 || len(params[0].Names) == 0 {
+			return "", fmt.Errorf("RegisterAll needs a named service argument")
+		}
+		expect := ""
+		if len(params) == 2 && len(params[1].Names) == 1 {
+			expect = fmt.Sprintf("%s.Expect(%q)\n", params[1].Names[0].Name, h.Consume)
+		}
+		return expect + fmt.Sprintf("if err := %s(%s); err != nil {return err}", regName, params[0].Names[0].Name), nil
+	}); err != nil {
+		return err
+	}
+	return f.record(func(p *Project) { p.Handlers = append(p.Handlers, h) })
+}
+
+// Resolve the actual function and final return, preserving existing code and
+// comments. Never fall back to appending to an arbitrary file.
+func (f Files) insertBeforeReturn(name, method string, build func(*ast.FuncDecl) (string, error)) error {
+	source := f[name]
+	set := token.NewFileSet()
+	file, err := parser.ParseFile(set, name, source, parser.SkipObjectResolution)
+	if err != nil {
+		return err
+	}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != method || fn.Body == nil || len(fn.Body.List) == 0 {
+			continue
+		}
+		ret, ok := fn.Body.List[len(fn.Body.List)-1].(*ast.ReturnStmt)
+		if !ok {
+			break
+		}
+		line, err := build(fn)
+		if err != nil {
+			return err
+		}
+		at := set.PositionFor(ret.Pos(), false).Offset
+		return f.set(name, []byte(string(source[:at])+line+"\n"+string(source[at:])))
+	}
+	return fmt.Errorf("could not find a final return in %s in %s", method, name)
 }

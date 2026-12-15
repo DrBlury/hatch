@@ -1,0 +1,51 @@
+package events
+
+import (
+	"context"
+
+	"github.com/IBM/sarama"
+	"github.com/ThreeDotsLabs/watermill"
+	"github.com/ThreeDotsLabs/watermill-kafka/v3/pkg/kafka"
+	"github.com/ThreeDotsLabs/watermill-nats/v2/pkg/nats"
+	"github.com/drblury/protoflow"
+	"github.com/drblury/protoflow/transport"
+)
+
+// Some Watermill defaults are inappropriate for a freshly generated service.
+// In particular, Core NATS must work without pre-provisioned JetStream streams.
+func broker(ctx context.Context, c *protoflow.Config, log watermill.LoggerAdapter) (transport.Transport, error) {
+	var t transport.Transport
+	var err error
+	switch c.PubSubSystem {
+	case "nats":
+		core := nats.JetStreamConfig{Disabled: true}
+		t.Publisher, err = nats.NewPublisher(nats.PublisherConfig{URL: c.NATSURL, JetStream: core}, log)
+		if err != nil {
+			return t, err
+		}
+		t.Subscriber, err = nats.NewSubscriber(nats.SubscriberConfig{URL: c.NATSURL, JetStream: core, Unmarshaler: &nats.NATSMarshaler{}}, log)
+	case "kafka":
+		read, write := kafka.DefaultSaramaSubscriberConfig(), kafka.DefaultSaramaSyncPublisherConfig()
+		// A brand new group must consume messages published while it was joining.
+		read.Consumer.Offsets.Initial = sarama.OffsetOldest
+		read.ClientID, write.ClientID = c.KafkaClientID, c.KafkaClientID
+		t.Publisher, err = kafka.NewPublisher(kafka.PublisherConfig{Brokers: c.KafkaBrokers, Marshaler: kafka.DefaultMarshaler{}, OverwriteSaramaConfig: write}, log)
+		if err != nil {
+			return t, err
+		}
+		t.Subscriber, err = kafka.NewSubscriber(kafka.SubscriberConfig{Brokers: c.KafkaBrokers, ConsumerGroup: c.KafkaConsumerGroup, Unmarshaler: kafka.DefaultMarshaler{}, OverwriteSaramaConfig: read}, log)
+	case "http":
+		return httpTransport(ctx, c, log)
+	case "aws":
+		if c.AWSEndpoint != "" {
+			return localAWS(ctx, c, log)
+		}
+		return protoflow.BuildTransport(ctx, c, log)
+	default:
+		return protoflow.BuildTransport(ctx, c, log)
+	}
+	if err != nil {
+		_ = t.Publisher.Close()
+	}
+	return t, err
+}

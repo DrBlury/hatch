@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
+	"runtime/debug"
+	"syscall"
 
-	"github.com/charmbracelet/lipgloss"
 	"github.com/drblury/hatch/internal/commands"
-	"github.com/spf13/cobra"
 )
 
 var (
@@ -15,38 +17,40 @@ var (
 	date    = "unknown"
 )
 
-var rootStyle = lipgloss.NewStyle().
-	Foreground(lipgloss.Color("205")).
-	Bold(true)
-
-func main() {
-	rootCmd := &cobra.Command{
-		Use:   "hatch",
-		Short: rootStyle.Render("Hatch") + " - Event-driven architecture toolkit",
-		Long: `A beautiful, interactive CLI tool for Protoflow.
-
-Built with Charm components for an exceptional developer experience.
-
-Examples:
-  hatch init my-service
-  hatch add OrderCreated --type proto --consume orders.created
-  hatch validate .env`,
-		Version: fmt.Sprintf("%s (commit: %s, built: %s)", version, commit, date),
-		SilenceUsage: true,
-		SilenceErrors: true,
+func buildVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		if version == "dev" && info.Main.Version != "" && info.Main.Version != "(devel)" {
+			version = info.Main.Version
+		}
+		for _, s := range info.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				if commit == "unknown" {
+					commit = s.Value
+				}
+			case "vcs.time":
+				if date == "unknown" {
+					date = s.Value
+				}
+			}
+		}
 	}
-
-	// Add commands
-	rootCmd.AddCommand(commands.NewInitCmd())
-	rootCmd.AddCommand(commands.NewHandlerCmd())
-	rootCmd.AddCommand(commands.NewValidateCmd())
-	rootCmd.AddCommand(commands.NewAPICmd())
-
-	// Customize version template
-	rootCmd.SetVersionTemplate(rootStyle.Render("Hatch") + " {{.Version}}\n")
-
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintf(os.Stderr, "%s %s\n", rootStyle.Render("Error:"), err.Error())
+	if len(commit) > 12 {
+		commit = commit[:12]
+	}
+	if commit == "unknown" {
+		return version
+	}
+	return fmt.Sprintf("%s (%s, %s)", version, commit, date)
+}
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	root := commands.Root(buildVersion())
+	root.SetOut(os.Stdout)
+	root.SetErr(os.Stderr)
+	if err := root.ExecuteContext(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "hatch:", err)
 		os.Exit(1)
 	}
 }

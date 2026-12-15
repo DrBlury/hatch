@@ -1,0 +1,9 @@
+title: Order
+type: object
+required: [sku, quantity, unit_price_cents]
+additionalProperties: false
+properties:
+  sku: {type: string, minLength: 1, maxLength: 80}
+  quantity: {type: integer, minimum: 1, maximum: 10000}
+  unit_price_cents: {type: integer, minimum: 1, maximum: 100000000}
+example: {sku: clay, quantity: 3, unit_price_cents: 1299}

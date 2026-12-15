@@ -1,59 +1,32 @@
 package app
 
 import (
-	"context"
-	"time"
 	"log/slog"
+	"net/http"
 
-	{{- if .WithAPIWeaver }}
-	"{{ .ProjectName }}/internal/server"
-	"{{ .ProjectName }}/api"
-	"{{ .ProjectName }}/internal/server/handler/apihandler"
-	"{{ .ProjectName }}/internal/usecase"
+	"{{.Module}}/api"
+	"{{.Module}}/internal/server"
+	"{{.Module}}/internal/server/handler/apihandler"
+	"{{.Module}}/internal/serviceconfig"
+	"{{.Module}}/internal/usecase"
 
 	"github.com/drblury/apiweaver/router"
-
-	{{- if .WithOTEL }}
+	{{if .WithOTEL}}
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	{{- end }}
-	{{- end }}
+	{{end}}
 )
 
-{{- if .WithAPIWeaver }}
-// buildHTTPServer assembles the HTTP handler stack and returns a configured server.
-func buildHTTPServer(cfg *Config, appLogic *usecase.AppLogic, logger *slog.Logger) (*server.Server, error) {
-	swagger, err := api.Spec()
+func buildHTTPServer(cfg *serviceconfig.Config, logic *usecase.AppLogic, info Info, logger *slog.Logger) (*http.Server, error) {
+	spec, err := api.Spec()
 	if err != nil {
 		return nil, err
 	}
-	apiHandler := apihandler.NewAPIHandler(appLogic, cfg.Info, logger, cfg.Server.BaseURL, swagger.MarshalJSON)
-	handler := apiHandler.Routes()
-	{{- if .WithOTEL }}
-	handler = otelhttp.NewHandler(handler, "/")
-	{{- end }}
-
-	options := []router.Option{
-		router.WithLogger(logger),
-		router.WithConfig(*cfg.Router),
-		router.WithSwagger(swagger),
+	handler := apihandler.NewAPIHandler(logic, info, logger, cfg.Value("APP_SERVER_BASE_URL", ""), spec.MarshalJSON).Routes()
+	{{if .WithOTEL}}
+	if cfg.Tracing || cfg.OTelMetrics {
+		handler = otelhttp.NewHandler(handler, "HTTP")
 	}
-
-	r := router.New(handler, options...)
-	return server.NewServer(cfg.Server, r), nil
+	{{end}}
+	r := router.New(handler, router.WithLogger(logger), router.WithConfig(server.RouterConfig(cfg)), router.WithSwagger(spec))
+	return server.New(cfg, http.MaxBytesHandler(r, 1<<20)), nil
 }
-
-// shutdownHTTPServer gracefully terminates HTTP handling.
-func shutdownHTTPServer(srv *server.Server, logger *slog.Logger) error {
-	if srv == nil {
-		return nil
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
-		logger.Error("server shutdown error", "error", err)
-		return err
-	}
-	return nil
-}
-{{- end }}

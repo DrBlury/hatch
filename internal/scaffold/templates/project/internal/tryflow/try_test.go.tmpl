@@ -1,0 +1,36 @@
+package tryflow
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func TestHandlers(t *testing.T) {
+	var trace bytes.Buffer
+	{{if .Orders}}
+	err := Run(t.Context(), "orders.created", []byte(`{"id":"one","sku":"clay","quantity":3,"unit_price_cents":1299}`), false, &trace)
+	if err != nil || !strings.Contains(trace.String(), "orders.priced") || !strings.Contains(trace.String(), "3897") {
+		t.Fatalf("pricing: %v %s", err, trace.String())
+	}
+	if err = Run(t.Context(), "orders.created", []byte(`{}`), false, &trace); err == nil {
+		t.Fatal("empty order accepted")
+	}
+	{{else if .Worker}}
+	if err := Run(t.Context(), "jobs.in", []byte(`{"id":"one","message":"hello"}`), false, &trace); err != nil || !strings.Contains(trace.String(), "jobs.in") {
+		t.Fatalf("job: %v %s", err, trace.String())
+	}
+	{{else if .Examples}}
+	if err := Run(t.Context(), "example.input", []byte(`{"id":"one","name":"hello"}`), false, &trace); err != nil || !strings.Contains(trace.String(), "example.output") {
+		t.Fatalf("example: %v %s", err, trace.String())
+	}
+	{{else if .WithSimulator}}
+	if err := Run(t.Context(), "simulator.input", []byte(`{"id":"one","sequence":1}`), false, &trace); err != nil || !strings.Contains(trace.String(), "simulator.output") {
+		t.Fatalf("pipeline: %v %s", err, trace.String())
+	}
+	{{else}}
+	if err := Run(t.Context(), "", nil, false, &trace); err == nil || !strings.Contains(err.Error(), "no consumer") {
+		t.Fatalf("missing consumer: %v", err)
+	}
+	{{end}}
+}

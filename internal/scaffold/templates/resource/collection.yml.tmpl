@@ -1,0 +1,59 @@
+x-hatch-path: "{{.Route}}"
+get:
+  operationId: list{{.Upper}}
+  summary: Browse {{.Name}} records in ID order
+  tags: ["{{.Name}}"]
+  parameters:
+    - name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 25}
+    - name: after
+      in: query
+      schema: {type: string}
+  responses:
+    "200":
+      description: Follow next with the after parameter for another page
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [items]
+            properties:
+              items:
+                type: array
+                items:
+                  $ref: "../../schemas/_index.yml#/{{.Name}}"
+              next:
+                type: string
+    "400":
+      description: Invalid page
+    "503":
+      description: Storage unavailable
+post:
+  operationId: create{{.Upper}}
+  summary: Create a {{.Name}} record
+  tags: ["{{.Name}}"]
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          $ref: "../../schemas/_index.yml#/{{.Name}}Input"
+  responses:
+    "201":
+      description: Created
+      headers:
+        Location:
+          schema: {type: string}
+        ETag:
+          schema: {type: string}
+        {{if .Publish}}Hatch-Event:
+          schema: {type: string, enum: [published, failed]}{{end}}
+      content:
+        application/json:
+          schema:
+            $ref: "../../schemas/_index.yml#/{{.Name}}"
+    "400":
+      description: Invalid request
+    "503":
+      description: Storage unavailable or full

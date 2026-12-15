@@ -1,0 +1,82 @@
+x-hatch-path: "{{.Route}}/{id}"
+parameters:
+  - name: id
+    in: path
+    required: true
+    schema: {type: string}
+get:
+  operationId: get{{.Upper}}
+  summary: Read a {{.Name}} record
+  tags: ["{{.Name}}"]
+  responses:
+    "200":
+      description: Current record
+      headers:
+        ETag:
+          schema: {type: string}
+      content:
+        application/json:
+          schema:
+            $ref: "../../schemas/_index.yml#/{{.Name}}"
+    "404":
+      description: Record not found
+    "503":
+      description: Storage unavailable
+put:
+  operationId: replace{{.Upper}}
+  summary: Replace a {{.Name}} record
+  tags: ["{{.Name}}"]
+  parameters:
+    - name: If-Match
+      in: header
+      description: Supply the ETag returned by GET to avoid overwriting a concurrent change
+      schema: {type: string}
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          $ref: "../../schemas/_index.yml#/{{.Name}}Input"
+  responses:
+    "200":
+      description: Updated record
+      headers:
+        ETag:
+          schema: {type: string}
+        {{if .Publish}}Hatch-Event:
+          schema: {type: string, enum: [published, failed]}{{end}}
+      content:
+        application/json:
+          schema:
+            $ref: "../../schemas/_index.yml#/{{.Name}}"
+    "400":
+      description: Invalid request
+    "404":
+      description: Record not found
+    "412":
+      description: Revision changed
+    "503":
+      description: Storage unavailable
+delete:
+  operationId: delete{{.Upper}}
+  summary: Delete a {{.Name}} record
+  tags: ["{{.Name}}"]
+  parameters:
+    - name: If-Match
+      in: header
+      description: Supply the ETag returned by GET for a conditional delete
+      schema: {type: string}
+  responses:
+    "204":
+      description: Deleted
+      {{if .Publish}}headers:
+        Hatch-Event:
+          schema: {type: string, enum: [published, failed]}{{end}}
+    "400":
+      description: Invalid ETag
+    "404":
+      description: Record not found
+    "412":
+      description: Revision changed
+    "503":
+      description: Storage unavailable

@@ -1,114 +1,64 @@
 # Contributing to Hatch
 
-Thank you for your interest in contributing to Hatch! This document provides guidelines and instructions for contributing.
+Use Go 1.26 or newer. [Task](https://taskfile.dev) is optional. The generated-service tests download Go modules on their first run. They use local channels, temporary projects and loopback ports.
 
-## Development Setup
-
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/drblury/hatch.git
-   cd hatch
-   ```
-
-2. **Install dependencies**
-   ```bash
-   go mod download
-   ```
-
-3. **Build the CLI**
-   ```bash
-   make build
-   ```
-
-4. **Run tests**
-   ```bash
-   make test
-   ```
-
-## Project Structure
-
-```
-hatch/
-├── cmd/hatch/        # CLI entry point
-├── internal/
-│   ├── commands/        # Command implementations
-│   ├── ui/              # Charm UI components
-│   ├── scaffold/        # Code generation
-│   └── config/         # Configuration handling
-├── templates/           # Code templates (if needed)
-└── docs/                # Documentation
+```sh
+go mod download
+go build -o bin/hatch ./cmd/hatch
+go test -short ./...
+go test -count=1 -timeout=15m ./...
 ```
 
-## Code Style
+Work on a feature branch. Include a regression test for behavior changes and update the CLI help, [guide](docs/GETTING_STARTED.md) and generated README where appropriate. Describe the generated behavior and the checks you ran in your pull request.
 
-- Follow Go conventions and idioms
-- Use `gofmt` for formatting
-- Run `golangci-lint` before committing
-- Write tests for new features
-- Document exported functions and types
+## Where to make a change
 
-## Adding a New Command
+| Area | Source |
+| --- | --- |
+| Commands, process execution, diagnostics | [internal/commands](internal/commands) |
+| Project recipes, filesystem edits, conflict detection | [internal/scaffold](internal/scaffold) |
+| Starters, handlers, resource storage and browser pages | [embedded templates](internal/scaffold/templates) |
+| Shared service settings | [internal/serviceconfig](internal/serviceconfig) |
+| Interactive setup | [internal/ui](internal/ui) |
+| Reusable recipes | [examples](examples) |
 
-1. Create a new file in `internal/commands/`
-2. Implement the command using Cobra
-3. Use Charm components for UI (spinner, table, etc.)
-4. Add tests
-5. Update documentation
+Keep the generator independent of the current working tree. Templates ship inside the CLI, including dotfiles. Format Go files with `gofmt` and exercise the rendered code. A template can parse successfully while producing Go that fails at build time.
 
-Example:
+## Run checks
 
-```go
-func NewMyCommand() *cobra.Command {
-    cmd := &cobra.Command{
-        Use:   "mycommand",
-        Short: "Description",
-        RunE: func(cmd *cobra.Command, args []string) error {
-            // Implementation
-        },
-    }
-    return cmd
-}
+- `task quick` exercises generator and CLI tests, including the starter and transport matrix, without building the generated modules.
+- `task check` checks formatting and modules, runs `go vet` and executes race-enabled tests. A C compiler is required for the race detector.
+- `task lint` runs a locally installed `golangci-lint`.
+- `task test-coverage` writes `coverage.out` and `coverage.html`.
+
+The full Go tests build generated modules, run sample payloads through all four message formats, exercise recipes, inspect live HTTP and monitoring results, and check telemetry delivery to a temporary OTLP/HTTP receiver. Tests that require POSIX signals skip that portion on Windows.
+
+### Broker and storage tests
+
+Docker Compose v2 with BuildKit is required. The tests pull local development images and run isolated disposable stacks. They remove their own services, networks, volumes and locally built images on exit. The AWS test uses Moto.
+
+```sh
+task integration TRANSPORTS=sqlite,nats-jetstream
+task integration
 ```
 
-## Using Charm Components
+The equivalent Go command for the full matrix is `HATCH_TEST_COMPOSE=all go test -count=1 -timeout=30m -run '^TestComposeStacks$' -v ./internal/commands`. The SQLite case starts MongoDB, tests concurrent updates and verifies persistence through a service restart.
 
-Hatch uses [Charm](https://charm.sh) libraries for beautiful terminal UIs:
+### Browser tests
 
-- **Bubble Tea**: For interactive TUI components
-- **Lip Gloss**: For styling and colors
-- **Spinner**: For loading indicators
-- **Table**: For tabular data display
+Node 22 or newer and Playwright are development-only dependencies. Run these commands from the repository root.
 
-See the existing commands for examples.
-
-## Testing
-
-- Write unit tests for all new features
-- Test error cases
-- Test edge cases
-- Run `make test-coverage` to check coverage
-
-## Submitting Changes
-
-1. Create a feature branch
-2. Make your changes
-3. Write/update tests
-4. Update documentation
-5. Run `make lint` and `make test`
-6. Submit a pull request
-
-## Commit Messages
-
-Use clear, descriptive commit messages:
-
-```
-Add protoflow validate command
-
-- Implement configuration validation
-- Add YAML config loading
-- Add verbose output option
+```sh
+cd tests/browser
+npm ci --ignore-scripts
+npx playwright install chromium firefox webkit
+HATCH_TEST_BROWSER=chromium,firefox,webkit npm test
 ```
 
-## Questions?
+The default engine is Chromium. The suite builds Hatch, generates a service, creates a fresh browser context for each screen size, runs dashboard and API interactions and rejects external asset requests. On macOS keep the normal login home. The suite skips WebKit when the default user keychain is unavailable.
 
-Open an issue or start a discussion!
+### Packaging
+
+`task snapshot` requires GoReleaser v2. It builds archives for macOS, Linux and Windows on amd64 and arm64 plus Linux packages and checksums. Use an empty `dist` directory. The [release workflow](.github/workflows/release.yml) creates a draft only for version tags. Local checks and snapshot builds do not require a tag.
+
+See [Architecture](docs/ARCHITECTURE.md) for generation, transport and storage boundaries.

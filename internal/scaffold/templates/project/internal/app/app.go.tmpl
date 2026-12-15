@@ -3,85 +3,96 @@ package app
 import (
 	"context"
 	"errors"
-	{{- if .WithAPIWeaver }}
+	{{if .WithAPIWeaver}}
+	"net"
 	"net/http"
-	{{- end }}
-	"os"
+	{{end}}
+	{{if .WithSimulator}}
+	"sync"
+	{{end}}
 
-	{{- if .WithSimulator }}
-	"{{ .ProjectName }}/internal/simulator"
-	{{- end }}
-	"{{ .ProjectName }}/internal/events"
+	{{if .WithDatabase}}
+	"{{.Module}}/internal/database"
+	{{end}}
+	"{{.Module}}/internal/events"
+	"{{.Module}}/internal/serviceconfig"
+	{{if .WithSimulator}}
+	"{{.Module}}/internal/simulator"
+	{{end}}
+	"{{.Module}}/internal/usecase"
+
+	"github.com/drblury/protoflow"
 )
 
-// Run orchestrates the application lifecycle from startup to graceful shutdown.
-func Run(cfg *Config, shutdownChannel chan os.Signal) error {
-	ctx, stop := createAppContext(shutdownChannel)
-	defer stop()
-
-	logger := initializeLogger(ctx, cfg)
-
-	if err := initializeTracing(ctx, logger, cfg); err != nil {
-		return err
-	}
-
-	if err := initializeMetrics(ctx, cfg, logger); err != nil {
-		return err
-	}
-
-	{{- if .WithDatabase }}
-	db, err := connectToDatabase(ctx, cfg, logger)
+// Run owns the lifetime of the router, listeners and optional dependencies.
+func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result error) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	logger, shutdown, err := setupLogger(ctx, cfg, info.Version)
 	if err != nil {
 		return err
 	}
-	if db != nil {
-		defer db.DB.Client().Disconnect(context.Background())
-	}
-	{{- end }}
+	defer func() { result = errors.Join(result, shutdown()) }()
 
-	appLogic, err := initializeAppLogic({{ if .WithDatabase }}db{{ else }}nil{{ end }}, logger)
+	var store usecase.Store
+	var outbox protoflow.OutboxStore
+	{{if .WithDatabase}}
+	if cfg.MongoURL != "" {
+		db, err := database.NewDatabase(&database.Config{
+			MongoURL: cfg.MongoURL, MongoDB: cfg.MongoDB, MongoUser: cfg.MongoUser, MongoPassword: cfg.MongoPassword,
+		}, logger, ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, cleanup(db.DB.Client().Disconnect)) }()
+		store, outbox = db, db
+	}
+	{{end}}
+	logic := usecase.NewAppLogic(store)
+	{{if .WithAPIWeaver}}
+	server, err := buildHTTPServer(cfg, logic, info, logger)
 	if err != nil {
 		return err
 	}
-
-	eventService, err := events.BuildEventService(ctx, cfg.Events, logger, {{ if .WithDatabase }}db{{ else }}nil{{ end }}, appLogic, cfg.Protoflow)
+	// Bind before constructing a broker or starting the event loop. This also
+	// makes a port conflict an immediate startup error for an empty registry.
+	listener, err := net.Listen("tcp", server.Addr)
 	if err != nil {
 		return err
 	}
-	// add event producer to app logic so we can emit events from use cases
-	appLogic.SetEventProducer(eventService)
-
-	{{- if .WithAPIWeaver }}
-	httpServer, err := buildHTTPServer(cfg, appLogic, logger)
+	defer listener.Close()
+	{{end}}
+	service, err := events.Build(ctx, &cfg.Protoflow, logger, logic, outbox)
 	if err != nil {
 		return err
 	}
-
-	serverErr := make(chan error, 1)
+	{{if .WithAPIWeaver}}
+	listenErr := make(chan error, 1)
 	go func() {
-		serverErr <- httpServer.ListenAndServe()
-		stop()
+		listenErr <- server.Serve(listener)
+		cancel()
 	}()
-	{{- end }}
-
+	logger.Info("Application API starting", "address", listener.Addr().String())
+	{{end}}
+	{{if .WithSimulator}}
+	var background sync.WaitGroup
+	background.Go(func() { simulator.Run(ctx, logic, cfg.SimulatorInterval, logger) })
+	{{end}}
 	logger.Info("Starting event service", "transport", cfg.Protoflow.PubSubSystem)
-	{{- if .WithSimulator }}
-	go simulator.NewSimulator(eventService, eventService.Logger).Start(ctx)
-	{{- end }}
-
-	err = eventService.Start(ctx)
-	stop()
-	{{- if .WithAPIWeaver }}
-	if shutdownErr := shutdownHTTPServer(httpServer, logger); shutdownErr != nil {
-		return shutdownErr
-	}
-	if serveErr := <-serverErr; serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-		return serveErr
-	}
-	{{- end }}
+	err = service.Start(ctx)
+	cancel()
 	if err != nil && !errors.Is(err, context.Canceled) {
-		return err
+		result = err
 	}
-
-	return nil
+	{{if .WithSimulator}}
+	background.Wait()
+	{{end}}
+	{{if .WithAPIWeaver}}
+	result = errors.Join(result, cleanup(server.Shutdown))
+	if err = <-listenErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		result = errors.Join(result, err)
+	}
+	{{end}}
+	logger.Info("Event service stopped")
+	return result
 }

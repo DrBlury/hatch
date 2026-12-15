@@ -1,0 +1,25 @@
+package usecase
+
+import (
+	"strings"
+	"unicode/utf8"
+
+	"github.com/drblury/protoflow"
+)
+
+type Order struct {
+	ID             string `json:"id"`
+	SKU            string `json:"sku"`
+	Quantity       int64  `json:"quantity"`
+	UnitPriceCents int64  `json:"unit_price_cents"`
+}
+
+// Price uses integer cents and the same bounds as the HTTP contract. Validate
+// again here because other producers can bypass the HTTP adapter.
+func Price(o Order) (Receipt, error) {
+	if strings.TrimSpace(o.ID) == "" || strings.TrimSpace(o.SKU) == "" || utf8.RuneCountInString(o.SKU) > 80 ||
+		o.Quantity <= 0 || o.Quantity > 10000 || o.UnitPriceCents <= 0 || o.UnitPriceCents > 100000000 {
+		return Receipt{}, protoflow.ErrUnprocessable
+	}
+	return Receipt{ID: o.ID, SKU: o.SKU, Quantity: o.Quantity, TotalCents: o.Quantity * o.UnitPriceCents, State: "priced"}, nil
+}

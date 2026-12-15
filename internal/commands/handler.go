@@ -1,9 +1,7 @@
 package commands
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
+	"errors"
 	"strings"
 
 	"github.com/drblury/hatch/internal/scaffold"
@@ -12,142 +10,37 @@ import (
 )
 
 func NewHandlerCmd() *cobra.Command {
-	var (
-		handlerType string
-		consume     string
-		publish     string
-		interactive bool
-	)
-
+	var h scaffold.Handler
+	var dry, interactive bool
 	cmd := &cobra.Command{
-		Use:   "add <handler-name>",
-		Short: "Add a new handler to your project",
-		Long: `Generate boilerplate code for a new handler.
-
-This command creates:
-  - Handler function with correct signature
-  - Handler registration code
-  - Adds handler to main.go
-
-Examples:
-  hatch add OrderCreated --type proto --consume orders.created
-  hatch add ProcessPayment --type json --consume payments.process --publish payments.completed
-  hatch add CloudEventHandler --type cloudevents --consume com.example.order.created`,
-		Args: cobra.ExactArgs(1),
+		Use: "add [handler-name]", Short: "Create and register an event handler", Args: cobra.MaximumNArgs(1),
+		Example: "  hatch add\n  hatch add Relay --type json --consume events.new --publish events.received\n  hatch add Receipt --consume orders.paid --proto-type example.com/shop/pb.Receipt",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			handlerName := args[0]
-
-			if interactive {
-				return runInteractiveHandler(handlerName, handlerType, consume, publish)
+			if len(args) > 0 {
+				h.Name = args[0]
 			}
-
-			return runHandlerAdd(handlerName, handlerType, consume, publish)
+			if interactive || (!cmd.Flags().Changed("interactive") && (h.Name == "" || h.Consume == "") && ui.Interactive()) {
+				if !ui.Interactive() {
+					return errors.New("interactive setup needs a terminal, or provide a handler name and --consume")
+				}
+				var err error
+				h, err = ui.Add(h)
+				if err != nil {
+					return err
+				}
+			}
+			if err := h.Validate(); err != nil {
+				return err
+			}
+			return editProject(cmd, []string{"handlers"}, dry, h.Add)
 		},
 	}
-
-	cmd.Flags().StringVarP(&handlerType, "type", "t", "proto", "Handler type (proto, json, cloudevents)")
-	cmd.Flags().StringVarP(&consume, "consume", "c", "", "Consume queue/topic (required)")
-	cmd.Flags().StringVarP(&publish, "publish", "p", "", "Publish queue/topic (optional)")
-	cmd.Flags().BoolVarP(&interactive, "interactive", "i", true, "Use interactive mode")
-
-	cmd.MarkFlagRequired("consume")
-
+	f := cmd.Flags()
+	f.StringVarP(&h.Type, "type", "t", "proto", "Handler type ("+strings.Join(scaffold.HandlerKinds, ", ")+")")
+	f.StringVarP(&h.Consume, "consume", "c", "", "Incoming topic or CloudEvents type")
+	f.StringVarP(&h.Publish, "publish", "p", "", "Forward successful events to this topic")
+	f.StringVar(&h.ProtoType, "proto-type", "", "Qualified Go message type (defaults to structpb.Struct)")
+	f.BoolVarP(&interactive, "interactive", "i", false, "Open the handler wizard")
+	f.BoolVar(&dry, "dry-run", false, "Preview changes without writing")
 	return cmd
-}
-
-func runInteractiveHandler(handlerName, handlerType, consume, publish string) error {
-	// For now, fall back to non-interactive if consume is provided
-	if consume != "" {
-		return runHandlerAdd(handlerName, handlerType, consume, publish)
-	}
-
-	// TODO: Implement interactive mode with Charm survey
-	return fmt.Errorf("interactive mode requires --consume flag for now")
-}
-
-func runHandlerAdd(handlerName, handlerType, consume, publish string) error {
-	// Validate handler name
-	if err := validateHandlerName(handlerName); err != nil {
-		return err
-	}
-
-	// Validate handler type
-	validTypes := []string{"proto", "json", "cloudevents"}
-	if !contains(validTypes, handlerType) {
-		return fmt.Errorf("invalid handler type: %s. Valid options: %s", handlerType, strings.Join(validTypes, ", "))
-	}
-
-	// Find project root (look for go.mod or .env)
-	projectRoot, err := findProjectRoot()
-	if err != nil {
-		return fmt.Errorf("not in a Protoflow project: %w", err)
-	}
-
-	// Show spinner
-	spinner := ui.NewSpinner("Generating handler...")
-	spinner.Start()
-	defer spinner.Stop()
-
-	// Generate handler
-	generator := scaffold.NewHandlerGenerator(projectRoot, handlerName, handlerType, consume, publish)
-	if err := generator.Generate(); err != nil {
-		return fmt.Errorf("failed to generate handler: %w", err)
-	}
-
-	spinner.Stop()
-
-	// Print success message
-	fmt.Println()
-	fmt.Println(successStyle.Render("✓") + " Handler generated successfully!")
-	fmt.Println()
-	fmt.Printf("Handler: %s\n", handlerName)
-	fmt.Printf("Type: %s\n", handlerType)
-	fmt.Printf("Consume: %s\n", consume)
-	if publish != "" {
-		fmt.Printf("Publish: %s\n", publish)
-	}
-	fmt.Println()
-
-	return nil
-}
-
-func validateHandlerName(name string) error {
-	if name == "" {
-		return fmt.Errorf("handler name cannot be empty")
-	}
-
-	// Check for invalid characters
-	invalidChars := []string{"/", "\\", ":", "*", "?", "\"", "<", ">", "|", " "}
-	for _, char := range invalidChars {
-		if strings.Contains(name, char) {
-			return fmt.Errorf("handler name cannot contain: %s", char)
-		}
-	}
-
-	return nil
-}
-
-func findProjectRoot() (string, error) {
-	dir, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-
-	for {
-		// Check for go.mod or .env
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir, nil
-		}
-		if _, err := os.Stat(filepath.Join(dir, ".env")); err == nil {
-			return dir, nil
-		}
-
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-
-	return "", fmt.Errorf("project root not found")
 }

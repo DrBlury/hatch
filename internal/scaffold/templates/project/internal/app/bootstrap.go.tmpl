@@ -2,130 +2,36 @@ package app
 
 import (
 	"context"
-	{{- if .WithDatabase }}
-	"errors"
-	{{- end }}
 	"log/slog"
 	"os"
-	"os/signal"
-	"syscall"
+	"time"
 
-	{{- if .WithDatabase }}
-	"{{ .ProjectName }}/internal/database"
-	{{- end }}
-	"{{ .ProjectName }}/internal/usecase"
-	{{- if .WithOTEL }}
-	"{{ .ProjectName }}/pkg/logging"
-	"{{ .ProjectName }}/pkg/logging/metrics"
-	"{{ .ProjectName }}/pkg/logging/tracing"
-	{{- end }}
+	"{{.Module}}/internal/serviceconfig"
+	{{if .WithOTEL}}
+	"{{.Module}}/pkg/logging"
+	{{end}}
 )
 
-// createAppContext builds a cancellable context reacting to OS interrupts and optional external shutdown signals.
-func createAppContext(shutdownChannel chan os.Signal) (context.Context, context.CancelFunc) {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	if shutdownChannel != nil {
-		go func() {
-			select {
-			case <-shutdownChannel:
-				stop()
-			case <-ctx.Done():
-			}
-		}()
+func setupLogger(ctx context.Context, c *serviceconfig.Config, version string) (*slog.Logger, func() error, error) {
+	options := &slog.HandlerOptions{Level: c.Level}
+	var handler slog.Handler = slog.NewJSONHandler(os.Stdout, options)
+	if c.Format == "text" || c.Format == "pretty" {
+		handler = slog.NewTextHandler(os.Stdout, options)
 	}
-	return ctx, stop
-}
-
-// initializeLogger configures the structured logger according to the supplied configuration.
-func initializeLogger(ctx context.Context, cfg *Config) *slog.Logger {
-	{{- if .WithOTEL }}
-	if cfg == nil {
-		return logging.SetLogger(ctx)
+	shutdown := func() error { return nil }
+	{{if .WithOTEL}}
+	handler, shutdown, err := logging.Start(ctx, c, version, handler)
+	if err != nil {
+		return nil, nil, err
 	}
-	return logging.SetLogger(ctx, logging.WithConfig(cfg.Logger))
-	{{- else }}
-	// Simple logger setup - can be enhanced with OTEL later
-	opts := &slog.HandlerOptions{
-		Level: slog.LevelDebug,
-		{{- if .WithAPIWeaver }}
-		AddSource: true,
-		{{- end }}
-	}
-	handler := slog.NewTextHandler(os.Stdout, opts)
-	logger := slog.New(handler)
+	{{end}}
+	logger := slog.New(handler).With("service", c.Name)
 	slog.SetDefault(logger)
-	return logger
-	{{- end }}
+	return logger, shutdown, nil
 }
 
-// initializeTracing wires OpenTelemetry tracing when enabled.
-func initializeTracing(ctx context.Context, logger *slog.Logger, cfg *Config) error {
-	{{- if .WithOTEL }}
-	if cfg == nil || cfg.Tracing == nil {
-		return nil
-	}
-	if err := tracing.NewOtelTracer(ctx, logger, cfg.Tracing); err != nil {
-		logger.Error("failed to initialize tracer", "error", err)
-		return err
-	}
-	return nil
-	{{- else }}
-	// Tracing disabled - enable WithOTEL to use OpenTelemetry
-	return nil
-	{{- end }}
-}
-
-// initializeMetrics sets up metrics exporters and returns a descriptive error when it fails.
-func initializeMetrics(ctx context.Context, cfg *Config, logger *slog.Logger) error {
-	{{- if .WithOTEL }}
-	if cfg == nil || cfg.Metrics == nil {
-		return nil
-	}
-	if !cfg.Metrics.Enabled {
-		logger.Debug("metrics disabled, skipping initialization")
-		return nil
-	}
-	if err := metrics.NewOtelMetrics(ctx, cfg.Metrics, logger); err != nil {
-		logger.Error("failed to initialize metrics", "error", err)
-		return err
-	}
-	return nil
-	{{- else }}
-	// Metrics disabled - enable WithOTEL to use OpenTelemetry
-	return nil
-	{{- end }}
-}
-
-{{- if .WithDatabase }}
-// connectToDatabase initialises the database connection pool.
-func connectToDatabase(ctx context.Context, cfg *Config, logger *slog.Logger) (*database.Database, error) {
-	if cfg == nil || cfg.Database == nil {
-		logger.Error("missing database configuration")
-		return nil, errors.New("database configuration is required")
-	}
-
-	if cfg.Database.MongoURL == "" {
-		return nil, nil
-	}
-	db, err := database.NewDatabase(cfg.Database, logger, ctx)
-	if err != nil {
-		logger.Error("failed to connect to database", "error", err)
-		return nil, err
-	}
-	return db, nil
-}
-{{- end }}
-
-// initializeAppLogic constructs the core application use cases.
-func initializeAppLogic({{ if .WithDatabase }}db *database.Database{{ else }}db interface{} {{ end }}, logger *slog.Logger) (*usecase.AppLogic, error) {
-	{{- if .WithDatabase }}
-	appLogic, err := usecase.NewAppLogic(db, logger)
-	{{- else }}
-	appLogic, err := usecase.NewAppLogic(logger)
-	{{- end }}
-	if err != nil {
-		logger.Error("failed to initialize app logic", "error", err)
-		return nil, err
-	}
-	return appLogic, nil
+func cleanup(fn func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	return fn(ctx)
 }

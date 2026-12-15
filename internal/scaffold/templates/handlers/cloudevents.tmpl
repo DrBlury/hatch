@@ -2,17 +2,27 @@ package handlers
 
 import (
 	"context"
+	{{if .Publish}}
+	"time"
+	{{end}}
+
 	"github.com/drblury/protoflow"
 )
 
-// Register{{ .HandlerName }} registers the {{ .HandlerName }} CloudEvents handler
-func Register{{ .HandlerName }}(svc *protoflow.Service) error {
+func Register{{.Name}}(svc *protoflow.Service) error {
 	return protoflow.RegisterCloudEventsHandler(svc, protoflow.CloudEventsHandlerRegistration{
-		Name:      "{{ .HandlerNameLower }}",
-		EventType: "{{ .Consume }}",
+		Name: "{{.Lower}}", EventType: "{{.Consume}}",
 		Handler: func(ctx context.Context, evt protoflow.Event) error {
-			// TODO: Implement your business logic
+			svc.Logger.Info("Processed {{.Name}}", protoflow.LogFields{"id": evt.ID, "type": evt.Type})
+			{{if .Publish}}
+			evt.ID = protoflow.NewEventID()
+			evt.Source = "urn:hatch:{{.Lower}}"
+			evt.Time = time.Now().UTC()
+			evt.Type = "{{.Publish}}"
+			return svc.PublishEvent(ctx, evt)
+			{{else}}
 			return nil
+			{{end}}
 		},
 	})
 }

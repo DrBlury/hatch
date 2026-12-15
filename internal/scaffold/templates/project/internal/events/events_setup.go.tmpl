@@ -2,103 +2,71 @@ package events
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"log/slog"
+	"net/http"
 
-	{{- if .WithDatabase }}
-	"{{ .ProjectName }}/internal/database"
-	{{- end }}
-	"{{ .ProjectName }}/internal/usecase"
-	"{{ .ProjectName }}/handlers"
+	"{{.Module}}/handlers"
+	"{{.Module}}/internal/usecase"
+	{{if .WithOTEL}}
+	"{{.Module}}/pkg/logging/metrics"
+	{{end}}
 
 	"github.com/drblury/protoflow"
 )
 
-// BuildEventService wires middleware, handlers, and dependencies for the event processing pipeline.
-func BuildEventService(
-	ctx context.Context,
-	cfg *Config,
-	logger *slog.Logger,
-	{{ if .WithDatabase }}db *database.Database{{ else }}db interface{} {{ end }},
-	appLogic *usecase.AppLogic,
-	protoflowCfg *protoflow.Config,
-) (*protoflow.Service, error) {
-	if cfg == nil || protoflowCfg == nil {
-		logger.Error("missing events configuration")
-		return nil, errors.New("events configuration is required")
-	}
+//go:embed dashboard.html
+var dashboard []byte
 
-	middlewares := composeEventMiddlewares(protoflowCfg)
-
-	validator, err := NewValidator()
-	if err != nil {
-		logger.Error("failed to create proto validator", "error", err)
-		return nil, err
+func Build(ctx context.Context, cfg *protoflow.Config, logger *slog.Logger, logic *usecase.AppLogic, outbox protoflow.OutboxStore) (*protoflow.Service, error) {
+	chain := []protoflow.MiddlewareRegistration{
+		protoflow.CorrelationIDMiddleware(), protoflow.MetricsMiddleware(),
+		{{if .WithOTEL}}
+		protoflow.TracerMiddleware(), metrics.Events(),
+		{{end}}
 	}
-
-	deps := protoflow.ServiceDependencies{
-		Validator: validator,
-		DisableDefaultMiddlewares: true,
-		Middlewares: middlewares,
+	if cfg.PoisonQueue != "" {
+		chain = append(chain, protoflow.PoisonQueueMiddleware(func(err error) bool { return err != nil }))
 	}
-	{{- if .WithDatabase }}
-	if db != nil {
-		deps.Outbox = db
+	if cfg.RetryMaxRetries > 0 {
+		chain = append(chain, protoflow.RetryMiddleware(protoflow.RetryMiddlewareConfig{
+			MaxRetries: cfg.RetryMaxRetries, InitialInterval: cfg.RetryInitialInterval, MaxInterval: cfg.RetryMaxInterval,
+			RetryIf: func(err error) bool {
+				return !errors.Is(err, protoflow.ErrUnprocessable) && !errors.Is(err, context.Canceled)
+			},
+		}))
 	}
-	{{- end }}
-	svc, err := protoflow.TryNewService(
-		protoflowCfg,
-		protoflow.NewSlogServiceLogger(logger),
-		ctx,
-		deps,
-	)
+	if outbox != nil {
+		chain = append(chain, protoflow.OutboxMiddleware())
+	}
+	chain = append(chain, protoflow.RecovererMiddleware())
+	svc, err := protoflow.TryNewService(cfg, safeLogger{protoflow.NewSlogServiceLogger(logger)}, ctx, protoflow.ServiceDependencies{
+		DisableDefaultMiddlewares: true, Middlewares: chain, Validator: Validator{}, Outbox: outbox, TransportFactory: factory{logic},
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	if err := handlers.RegisterAll(svc); err != nil {
-		logger.Error("failed to register event handlers", "error", err)
+	if err = handlers.RegisterAll(svc, logic); err != nil {
 		return nil, err
 	}
-
+	logic.Producer = svc
+	logic.Subscribed("") // opens the readiness gate for an empty registry
+	if cfg.WebUIEnabled {
+		svc.RegisterHTTPHandler(cfg.WebUIPort, "GET /{$}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = w.Write(dashboard)
+		}))
+	}
 	return svc, nil
 }
 
-// composeEventMiddlewares returns the middleware chain enforced by this application.
-func composeEventMiddlewares(cfg *protoflow.Config) []protoflow.MiddlewareRegistration {
-	retryConfig := protoflow.RetryMiddlewareConfig{
-		MaxRetries:      cfg.RetryMaxRetries,
-		InitialInterval: cfg.RetryInitialInterval,
-		MaxInterval:     cfg.RetryMaxInterval,
-	}
+// Protoflow passes its configuration as a structured field at startup.
+// Drop the object before it reaches any sink, including the OTLP bridge.
+type safeLogger struct{ protoflow.ServiceLogger }
 
-	return []protoflow.MiddlewareRegistration{
-		protoflow.CorrelationIDMiddleware(),
-		protoflow.LogMessagesMiddleware(nil),
-		protoflow.MetricsMiddleware(),
-		protoflow.ProtoValidateMiddleware(),
-		{{- if .WithDatabase }}
-		protoflow.OutboxMiddleware(),
-		{{- end }}
-		protoflow.TracerMiddleware(),
-		protoflow.RetryMiddleware(retryConfig),
-		protoflow.PoisonQueueMiddleware(poisonQueueFilter()),
-		protoflow.RecovererMiddleware(),
-	}
-}
-
-// poisonQueueFilter decides when an event should be redirected to the poison queue.
-func poisonQueueFilter() func(error) bool {
-	return func(err error) bool {
-		// Check for UnprocessableEventError struct type
-		var unprocessable *protoflow.UnprocessableEventError
-		if errors.As(err, &unprocessable) {
-			return true
-		}
-		// Check for ErrUnprocessable sentinel error
-		if errors.Is(err, protoflow.ErrUnprocessable) {
-			return true
-		}
-		return false
-	}
+func (l safeLogger) Info(msg string, fields protoflow.LogFields) {
+	delete(fields, "config")
+	l.ServiceLogger.Info(msg, fields)
 }

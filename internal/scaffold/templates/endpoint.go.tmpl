@@ -1,0 +1,36 @@
+package apihandler
+
+import (
+	{{if or .Endpoint.RequestBody (ne .Example "null")}}
+	"encoding/json"
+	{{end}}
+	"net/http"
+)
+
+func (h *APIHandler) {{.Method}}(w http.ResponseWriter, r *http.Request) {
+	{{if .Endpoint.RequestBody}}
+	var input map[string]json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input == nil {
+		http.Error(w, "invalid JSON object", http.StatusBadRequest)
+		return
+	}
+	{{if .Endpoint.Publish}}
+	if err := h.AppLogic.Publish(r.Context(), "{{.Endpoint.Publish}}", input); err != nil {
+		http.Error(w, "queue unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	{{end}}
+	{{end}}
+	{{if .Echo}}
+	h.RespondWithJSON(w, r, {{.Status}}, input)
+	{{else if ne .Example "null"}}
+	// Use the example from the response schema until this query has a data source.
+	h.RespondWithJSON(w, r, {{.Status}}, json.RawMessage({{printf "%q" .Example}}))
+	{{else}}
+	result := map[string]string{"operation": "{{.Endpoint.OperationID}}"}
+	{{range .Params}}
+	result["{{.}}"] = r.PathValue("{{.}}")
+	{{end}}
+	h.RespondWithJSON(w, r, {{.Status}}, result)
+	{{end}}
+}

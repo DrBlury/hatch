@@ -1,62 +1,70 @@
 version: "3"
 
 vars:
-  BINARY_NAME:
-    sh: echo hatch
-  VERSION:
-    sh: git describe --tags --always --dirty 2>/dev/null || echo "dev"
-  COMMIT:
-    sh: git rev-parse --short HEAD 2>/dev/null || echo "unknown"
-  DATE:
-    sh: date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "unknown"
+  BINARY: 'bin/hatch{{exeExt}}'
 
 tasks:
+  default:
+    cmds: [task --list]
   build:
-    desc: Build the binary
+    desc: Build Hatch in bin/
     cmds:
-      - mkdir -p bin
-      - echo "Building {{.BINARY_NAME}}..."
-      - go build -ldflags "-X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}}" -o bin/{{.BINARY_NAME}} ./cmd/hatch
-
+      - go build -mod=readonly -o {{.BINARY}} ./cmd/hatch
   install:
-    desc: Install the binary
+    desc: Install the local CLI with Go
     cmds:
-      - echo "Installing {{.BINARY_NAME}}..."
-      - go install -ldflags "-X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}}" ./cmd/hatch
-
-  test:
-    desc: Run tests
-    cmds:
-      - echo "Running tests..."
-      - go test -v ./...
-
-  test-coverage:
-    desc: Run tests with coverage
-    cmds:
-      - echo "Running tests with coverage..."
-      - go test -v -coverprofile=coverage.out ./...
-      - go tool cover -html=coverage.out -o coverage.html
-
-  clean:
-    desc: Clean build artifacts
-    cmds:
-      - echo "Cleaning..."
-      - rm -rf bin/
-      - rm -f coverage.out coverage.html
-
+      - go install -mod=readonly ./cmd/hatch
   run:
-    desc: Build and run the binary
-    deps:
-      - build
+    desc: Run Hatch with arguments after --
+    deps: [build]
     cmds:
-      - ./bin/{{.BINARY_NAME}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
-
-  lint:
-    desc: Run linter
+      - ./{{.BINARY}} {{.CLI_ARGS}}
+  test:
+    desc: Run unit and generated-service tests
     cmds:
-      - golangci-lint run
-
+      - go test -count=1 -timeout=15m ./...
+  quick:
+    desc: Test the generator without building generated projects
+    cmds:
+      - go test -short ./...
+  check:
+    desc: Check formatting, modules, static analysis and race-enabled tests
+    cmds:
+      - |
+        files=$(gofmt -l cmd commands internal)
+        if [ -n "$files" ]; then
+          echo "$files"
+          exit 1
+        fi
+      - go mod verify
+      - go mod tidy -diff
+      - go vet ./...
+      - go test -race -count=1 -timeout=18m ./...
+  integration:
+    desc: Build and exercise Compose stacks (use TRANSPORTS=sqlite,nats to select)
+    env:
+      HATCH_TEST_COMPOSE: '{{default "all" .TRANSPORTS}}'
+    cmds:
+      - go test -count=1 -v -timeout=30m -run '^TestComposeStacks$' ./internal/commands
+  test-coverage:
+    desc: Write coverage.out and coverage.html
+    cmds:
+      - go test -coverprofile=coverage.out -timeout=15m ./...
+      - go tool cover -html=coverage.out -o coverage.html
   fmt:
-    desc: Format code
+    desc: Format Go files
     cmds:
       - go fmt ./...
+  lint:
+    desc: Run golangci-lint
+    cmds:
+      - golangci-lint run
+  snapshot:
+    desc: Package local archives without publishing
+    cmds:
+      - goreleaser check
+      - goreleaser release --snapshot
+  clean:
+    desc: Remove the local CLI and coverage files
+    cmds:
+      - rm -f "{{.BINARY}}" coverage.out coverage.html

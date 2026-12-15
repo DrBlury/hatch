@@ -1,0 +1,59 @@
+package events
+
+import (
+	"context"
+
+	"{{.Module}}/internal/serviceconfig"
+
+	"github.com/ThreeDotsLabs/watermill"
+	"github.com/ThreeDotsLabs/watermill-aws/sns"
+	"github.com/ThreeDotsLabs/watermill-aws/sqs"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	snsapi "github.com/aws/aws-sdk-go-v2/service/sns"
+	sqsapi "github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/drblury/protoflow"
+	"github.com/drblury/protoflow/transport"
+)
+
+// Local development only. Never let the emulator's SDK clients fall back to
+// account credentials or provision resources at a public AWS endpoint.
+func localAWS(ctx context.Context, c *protoflow.Config, log watermill.LoggerAdapter) (transport.Transport, error) {
+	var t transport.Transport
+	if err := serviceconfig.CheckEmulator(c.AWSEndpoint); err != nil {
+		return t, err
+	}
+	var err error
+	config := aws.Config{Region: c.AWSRegion, BaseEndpoint: aws.String(c.AWSEndpoint), Credentials: credentials.NewStaticCredentialsProvider("test", "test", "")}
+	resolver := localTopics{snsapi.NewFromConfig(config)}
+	queues := sqsapi.NewFromConfig(config)
+	t.Publisher, err = sns.NewPublisher(sns.PublisherConfig{AWSConfig: config, TopicResolver: resolver, Marshaler: sns.DefaultMarshalerUnmarshaler{}}, log)
+	if err != nil {
+		return t, err
+	}
+	t.Subscriber, err = sns.NewSubscriber(sns.SubscriberConfig{
+		AWSConfig: config, TopicResolver: resolver,
+		GenerateSqsQueueName: func(ctx context.Context, arn sns.TopicArn) (string, error) {
+			name, err := sns.ExtractTopicNameFromTopicArn(arn)
+			if err != nil {
+				return "", err
+			}
+			_, err = queues.CreateQueue(ctx, &sqsapi.CreateQueueInput{QueueName: aws.String(string(name))})
+			return string(name), err
+		},
+	}, sqs.SubscriberConfig{AWSConfig: config}, log)
+	if err != nil {
+		_ = t.Publisher.Close()
+	}
+	return t, err
+}
+
+type localTopics struct{ client *snsapi.Client }
+
+func (l localTopics) ResolveTopic(ctx context.Context, topic string) (sns.TopicArn, error) {
+	result, err := l.client.CreateTopic(ctx, &snsapi.CreateTopicInput{Name: &topic})
+	if err != nil {
+		return "", err
+	}
+	return sns.TopicArn(*result.TopicArn), nil
+}

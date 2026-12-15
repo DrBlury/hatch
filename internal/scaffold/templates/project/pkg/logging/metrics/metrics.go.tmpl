@@ -2,30 +2,41 @@ package metrics
 
 import (
 	"context"
-	"log/slog"
+	"time"
+
+	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/drblury/protoflow"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
+	api "go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/resource"
 )
 
-type Config struct {
-	Enabled             bool
-	OtelEndpoint        string
-	Headers             string
-	OTELMetricsExporter string
-	ServiceName         string
-	ServiceVersion      string
+func Start(ctx context.Context, res *resource.Resource, base string) (func(context.Context) error, error) {
+	exporter, err := otlpmetrichttp.New(ctx, otlpmetrichttp.WithEndpointURL(base+"/v1/metrics"))
+	if err != nil {
+		return nil, err
+	}
+	reader := metric.NewPeriodicReader(exporter, metric.WithInterval(10*time.Second))
+	provider := metric.NewMeterProvider(metric.WithResource(res), metric.WithReader(reader))
+	otel.SetMeterProvider(provider)
+	return provider.Shutdown, nil
 }
 
-// NewOtelMetrics initializes OpenTelemetry metrics.
-// This is a stub implementation. For production use, implement full OTEL metrics setup.
-func NewOtelMetrics(ctx context.Context, cfg *Config, logger *slog.Logger) error {
-	if cfg == nil || !cfg.Enabled {
-		return nil
-	}
-
-	// TODO: Implement full OTEL metrics initialization
-	// Example:
-	// - Create OTLP exporter
-	// - Create meter provider
-	// - Register global meter
-	logger.Info("Metrics enabled but not fully implemented", "endpoint", cfg.OtelEndpoint)
-	return nil
+func Events() protoflow.MiddlewareRegistration {
+	return protoflow.MiddlewareRegistration{Name: "events-metrics", Builder: func(*protoflow.Service) (message.HandlerMiddleware, error) {
+		counter, err := otel.Meter("{{.Module}}/events").Int64Counter("events.handled")
+		if err != nil {
+			return nil, err
+		}
+		return func(next message.HandlerFunc) message.HandlerFunc {
+			return func(msg *message.Message) ([]*message.Message, error) {
+				out, err := next(msg)
+				counter.Add(msg.Context(), 1, api.WithAttributes(attribute.Bool("error", err != nil)))
+				return out, err
+			}
+		}, nil
+	}}
 }

@@ -1,256 +1,103 @@
-# {{ .ProjectName }}
+# {{.ProjectName}}
 
-A Protoflow service using **{{ .Transport }}** transport.
+{{.Description}}. This Go service uses [Protoflow](https://github.com/DrBlury/protoflow) with the **{{.Transport}}** transport. [hatch.yaml](hatch.yaml) records the starter and any subsequent additions made with [Hatch](https://github.com/DrBlury/hatch).
 
-## Quick Start
+## Run locally
 
-### Using Docker Compose (Recommended)
+Use Go 1.26 or newer. {{if .Broker}}Start the local broker with Docker Compose v2 before running the service. {{end}}{{if eq .Transport "sqlite"}}Native SQLite builds require a C compiler and `CGO_ENABLED=1`. {{end}}Hatch creates a private `.env` when generating the project. After a fresh clone, copy [.env.example](.env.example) to `.env` and set your own values. Process variables take precedence.
 
-{{- if or (eq .Transport "kafka") (eq .Transport "rabbitmq") (eq .Transport "nats") (eq .Transport "postgres") }}
-```bash
-# Start the transport and service
-docker-compose up -d
-
-# View logs
-docker-compose logs -f {{ .ProjectName }}
-
-# Stop everything
-docker-compose down
-```
-{{- else }}
-Docker Compose is not needed for {{ .Transport }} transport. See transport-specific setup below.
-{{- end }}
-
-### Running Locally
-
-```bash
-# Install dependencies
-go mod tidy
-
-# Make sure your transport is configured (see below)
-# Then run the service
-go run main.go
+```sh
+go test ./...
+{{if .Broker}}docker compose up -d --wait broker
+{{end}}go run .
 ```
 
-## Transport Configuration
+Press Ctrl+C to shut down. {{if .Broker}}Use `docker compose down` to stop the broker.{{end}}
+{{if .SampleRequest}}
+### Make a request
 
-### Current Transport: {{ .Transport }}
+In a second terminal, run the following command.
 
-{{- if eq .Transport "kafka" }}
-**Kafka** is configured. See `.env` and `docker-compose.yml` for setup.
-{{- else if eq .Transport "rabbitmq" }}
-**RabbitMQ** is configured. See `.env` and `docker-compose.yml` for setup.
-{{- else if eq .Transport "nats" }}
-**NATS** is configured. See `.env` and `docker-compose.yml` for setup.
-{{- else if eq .Transport "postgres" }}
-**PostgreSQL** is configured. See `.env` and `docker-compose.yml` for setup.
-{{- else if eq .Transport "channel" }}
-**Channel (In-Memory)** is configured. No external dependencies needed!
-{{- else if eq .Transport "sqlite" }}
-**SQLite** is configured. Uses local file-based storage.
-{{- else if eq .Transport "aws" }}
-**AWS (SNS/SQS)** is configured. Requires AWS credentials.
-{{- end }}
+```sh
+{{.SampleRequest}}
+```
+{{if .Submissions}}
+Follow the `Location` header with a GET request. The receipt is written asynchronously, so the first read can return 404. {{if .Orders}}The sample order costs **3,897 cents**. A handler prices the order from `orders.created` and a second handler saves the receipt from `orders.priced`.{{else}}The handler reads `example.input` and emits `example.output` for storage.{{end}}
+{{else if .Resources}}
+Collection routes accept POST and GET. Append `/{id}` for GET, PUT or DELETE. Send the quoted `ETag` from a read as `If-Match` to protect a subsequent change. A stale revision returns 412. List pages support `?limit=25&after=<cursor>`.
+{{end}}
+{{end}}
+{{if .SampleMessage}}
+### Try a single event
 
----
-
-## All Available Transports
-
-### Kafka
-
-**Docker Compose:**
-```yaml
-version: '3.8'
-services:
-  zookeeper:
-    image: confluentinc/cp-zookeeper:latest
-    ports:
-      - "2181:2181"
-    environment:
-      ZOOKEEPER_CLIENT_PORT: 2181
-      ZOOKEEPER_TICK_TIME: 2000
-
-  kafka:
-    image: confluentinc/cp-kafka:latest
-    depends_on:
-      - zookeeper
-    ports:
-      - "9092:9092"
-    environment:
-      KAFKA_BROKER_ID: 1
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+```sh
+{{.SampleMessage}}
 ```
 
-**Config Example:**
-```yaml
-pub_sub_system: kafka
-kafka_brokers:
-  - localhost:9092
-kafka_consumer_group: {{ .ProjectName }}
-poison_queue: failed.messages
+The local runner uses your real handlers with an isolated channel and in-memory storage. It skips `.env`, the configured broker and MongoDB. Any external calls you add to a handler still run.
+{{else if not .Handlers}}
+### Add a first handler
+
+```sh
+hatch add First --type json --consume events.in --publish events.out
+hatch try events.in --data '{"message":"hello"}'
 ```
 
-**Setup:**
-```bash
-docker-compose up -d kafka
-# Kafka available at localhost:9092
+Edit `handlers/first.go` and restart the service after changes.
+{{end}}
+{{if .WithSimulator}}
+The simulator publishes to `simulator.input` immediately and every `SIMULATOR_INTERVAL` thereafter. The `audit` handler consumes the confirmations on `simulator.output`.
+{{end}}
+{{if or .WithAPIWeaver .MetricsEnabled .WebUIEnabled}}
+## Local endpoints
+
+| Address | Purpose |
+| --- | --- |
+{{if .WithAPIWeaver}}| `http://localhost:8080` | Application API on `APP_SERVER_PORT` |
+{{end}}{{if .WithInfraEndpoints}}| [OpenAPI](http://localhost:8080/info/openapi.html) · [JSON](http://localhost:8080/info/openapi.json) | Embedded API contract |
+| [Health](http://localhost:8080/healthz) · [Readiness](http://localhost:8080/readyz) | Liveness and dependency checks |
+{{end}}{{if .WebUIEnabled}}| [Dashboard](http://localhost:8081/) · [Handler data](http://localhost:8081/api/handlers) | Processing counts and latency on `WEBUI_PORT` |
+{{end}}{{if .MetricsEnabled}}| [Prometheus](http://localhost:9090/metrics) | Scrape endpoint on `METRICS_PORT` |
+{{end}}
+These development endpoints have no built-in access control. Restrict access before exposing them outside your machine.
+{{end}}
+## Configuration and storage
+
+- Change transport settings, logging, retries and the poison queue in `.env`. Keep credentials out of Git.
+{{if eq .Transport "channel"}}- The in-process bus delivers to running subscribers. Queued work does not survive a restart.
+{{else if eq .Transport "aws"}}- The development broker is Moto. `AWS_ENDPOINT_URL` selects local emulation with dummy credentials. Keep this value set for local development.
+{{else if eq .Transport "io"}}- The local transport appends messages to `IO_FILE`. Manage file growth when running it continuously.
+{{else if eq .Transport "http"}}- `HTTP_SERVER_ADDRESS` and `HTTP_PUBLISHER_URL` control the Watermill HTTP transport on port 8082. It carries event payloads and metadata separately from any application API.
+{{else if eq .Transport "sqlite"}}- `SQLITE_FILE` selects the local queue database. The container stores it on the `data` volume.
+{{end}}{{if or .Submissions .Resources}}- Local storage is process-local. Receipts retain the latest 1,000 IDs. A resource collection accepts up to 1,000 records and 16 MiB of JSON before refusing new writes.
+{{end}}{{if .WithDatabase}}- Set `MONGO_URL` to enable persistent storage and the outgoing message log. For native development, start `docker compose --profile mongo up -d --wait mongo` and use `mongodb://localhost:27017`.
+{{end}}{{if .WithOTEL}}- Point `OTEL_EXPORTER_OTLP_ENDPOINT` at an OTLP/HTTP collector. Enable `TRACING_ENABLED=true`, `OTEL_METRICS_ENABLED=true` or `LOGGER=otel-and-console` as needed.
+{{end}}
+## Run the whole stack
+
+Use this instead of running the service on your host. Host ports bind to loopback in Compose.
+
+```sh
+docker compose up --build -d --wait
+docker compose logs -f service
+docker compose {{if .WithDatabase}}--profile mongo {{end}}down
+```
+{{if .WithDatabase}}
+To use MongoDB in Compose, run `task stack-mongo` or start `mongo` first and then run `HATCH_COMPOSE_MONGO_URL=mongodb://mongo:27017 docker compose --profile mongo up --build -d --wait`. The stack keeps volumes on shutdown.
+{{end}}
+## Make changes
+
+- [handlers/registry.go](handlers/registry.go) wires subscriptions. Use `hatch add` to generate and register another handler.
+- [internal/usecase](internal/usecase) contains application logic and the receipt store.
+- [internal/events](internal/events) builds the transport, middleware and monitoring endpoints.
+{{if .WithAPIWeaver}}- [api](api) contains the OpenAPI contract. Add a stored collection with `hatch api add-resource Note --path /notes --properties title:string:required`. After editing YAML files, run `hatch api regenerate-indexes`.
+{{end}}- [taskfile.yml](taskfile.yml) provides optional shortcuts. Run `task --list` to see them.
+
+```sh
+hatch inspect
+hatch validate --verbose
+hatch doctor
+go build -o bin/{{.ProjectName}} .
 ```
 
----
-
-### RabbitMQ
-
-**Docker Compose:**
-```yaml
-version: '3.8'
-services:
-  rabbitmq:
-    image: rabbitmq:3-management
-    ports:
-      - "5672:5672"
-      - "15672:15672"  # Management UI
-    environment:
-      RABBITMQ_DEFAULT_USER: guest
-      RABBITMQ_DEFAULT_PASS: guest
-```
-
-**Config Example:**
-```yaml
-pub_sub_system: rabbitmq
-rabbitmq_url: amqp://guest:guest@localhost:5672/
-poison_queue: failed.messages
-```
-
-**Setup:**
-```bash
-docker-compose up -d rabbitmq
-# RabbitMQ: localhost:5672
-# Management UI: http://localhost:15672 (guest/guest)
-```
-
----
-
-### NATS
-
-**Docker Compose:**
-```yaml
-version: '3.8'
-services:
-  nats:
-    image: nats:latest
-    ports:
-      - "4222:4222"
-      - "8222:8222"  # HTTP monitoring
-    command: ["-js", "-m", "8222"]
-```
-
-**Config Example:**
-```yaml
-pub_sub_system: nats
-nats_url: nats://localhost:4222
-poison_queue: failed.messages
-```
-
-**Setup:**
-```bash
-docker-compose up -d nats
-# NATS: localhost:4222
-# Monitoring: http://localhost:8222
-```
-
----
-
-### PostgreSQL
-
-**Docker Compose:**
-```yaml
-version: '3.8'
-services:
-  postgres:
-    image: postgres:15
-    environment:
-      POSTGRES_USER: protoflow
-      POSTGRES_PASSWORD: protoflow
-      POSTGRES_DB: protoflow
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-
-volumes:
-  postgres_data:
-```
-
-**Config Example:**
-```yaml
-pub_sub_system: postgres
-postgres_url: postgres://protoflow:protoflow@localhost:5432/protoflow?sslmode=disable
-poison_queue: failed.messages
-```
-
-**Setup:**
-```bash
-docker-compose up -d postgres
-# PostgreSQL: localhost:5432
-```
-
----
-
-### Channel (In-Memory)
-
-**Config Example:**
-```yaml
-pub_sub_system: channel
-poison_queue: failed.messages
-```
-
-**Setup:**
-No external dependencies needed! Perfect for development and testing.
-
----
-
-### SQLite
-
-**Config Example:**
-```yaml
-pub_sub_system: sqlite
-sqlite_file: queue.db
-poison_queue: failed.messages
-```
-
-**Setup:**
-No external dependencies needed! Uses local file-based storage.
-
----
-
-### AWS (SNS/SQS)
-
-**Config Example:**
-```yaml
-pub_sub_system: aws
-aws_region: us-east-1
-aws_account_id: "123456789012"
-poison_queue: failed.messages
-```
-
-**Setup:**
-Requires AWS credentials configured via:
-- Environment variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`)
-- AWS credentials file (`~/.aws/credentials`)
-- IAM role (if running on EC2)
-
----
-
-## Configuration
-
-Edit `.env` to configure your transport settings. The current configuration uses **{{ .Transport }}** transport.
-
-The service reads `.env` at startup. Process environment variables take precedence. Leave `MONGO_URL` empty to run without MongoDB. Configure it to enable the MongoDB connection and outgoing message store.
-
-## Verify the service
-
-With `WEBUI_ENABLED=true`, visit [registered handlers](http://localhost:8081/api/handlers). With `METRICS_ENABLED=true`, visit [Prometheus metrics](http://localhost:9090/metrics). Override the ports with `WEBUI_PORT` and `METRICS_PORT`.
-
-To add a handler, run `hatch add OrderCreated --type json --consume orders.created` from this directory. Restart the service and check the handler list.
+The binary embeds its templates and API files where applicable. You can run it without installing Hatch.

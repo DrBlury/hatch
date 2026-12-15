@@ -1,11 +1,61 @@
 package events
 
-type Config struct {
-	{{- if .WithSimulator }}
-	DemoConsumeQueue    string
-	DemoPublishQueue    string
-	{{- end }}
-	ExampleConsumeQueue string
-	ExamplePublishQueue string
+import (
+	"context"
+	"strings"
+	"sync"
+
+	"{{.Module}}/internal/usecase"
+
+	"github.com/ThreeDotsLabs/watermill"
+	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/drblury/protoflow"
+)
+
+// Transport keeps the logical topic names visible in handler statistics while
+// adapting dotted subjects for brokers that forbid dots in durable names.
+type factory struct{ logic *usecase.AppLogic }
+
+func (t factory) Build(ctx context.Context, cfg *protoflow.Config, logger watermill.LoggerAdapter) (protoflow.Transport, error) {
+	inner, err := broker(ctx, cfg, logger)
+	if err != nil {
+		return protoflow.Transport{}, err
+	}
+	name := func(topic string) string {
+		if cfg.PubSubSystem == "nats-jetstream" || cfg.PubSubSystem == "aws" {
+			return strings.NewReplacer("_", "__", ".", "_d").Replace(topic)
+		}
+		return topic
+	}
+	return protoflow.Transport{
+		Publisher:  publisher{inner.Publisher, name, sync.OnceValue(inner.Publisher.Close)},
+		Subscriber: subscriber{inner.Subscriber, name, t.logic, sync.OnceValue(inner.Subscriber.Close)},
+	}, nil
 }
 
+type publisher struct {
+	message.Publisher
+	name  func(string) string
+	close func() error
+}
+
+func (p publisher) Close() error { return p.close() }
+func (p publisher) Publish(topic string, messages ...*message.Message) error {
+	return p.Publisher.Publish(p.name(topic), messages...)
+}
+
+type subscriber struct {
+	message.Subscriber
+	name  func(string) string
+	logic *usecase.AppLogic
+	close func() error
+}
+
+func (s subscriber) Close() error { return s.close() }
+func (s subscriber) Subscribe(ctx context.Context, topic string) (<-chan *message.Message, error) {
+	stream, err := s.Subscriber.Subscribe(ctx, s.name(topic))
+	if err == nil {
+		s.logic.Subscribed(topic)
+	}
+	return stream, err
+}

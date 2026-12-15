@@ -1,0 +1,27 @@
+# Price orders, then post a shipment notification using the receipt ID.
+version: 1
+name: fulfillment
+module: example.com/fulfillment
+template: orders
+transport: channel
+features:
+  simulator: true
+handlers:
+  - name: Dispatch
+    type: json
+    consume: shipments.in
+    publish: shipments.dispatched
+  - name: ShipmentLog
+    type: raw
+    consume: shipments.dispatched
+schemas:
+  - name: Shipment
+    type: requests
+    properties: order_id:string:required,tracking_number:string:required
+endpoints:
+  - name: Dispatch
+    method: post
+    path: /shipments
+    summary: Send a shipment notification
+    request: Shipment
+    publish: shipments.in

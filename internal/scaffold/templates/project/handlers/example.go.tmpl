@@ -1,0 +1,52 @@
+package handlers
+
+import (
+	"context"
+	"strings"
+
+	"{{.Module}}/internal/usecase"
+
+	"github.com/drblury/protoflow"
+)
+
+type ExampleInput struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Message string `json:"message"`
+}
+
+func RegisterExampleHandler(svc *protoflow.Service, logic *usecase.AppLogic) error {
+	err := protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*ExampleInput, *usecase.Receipt]{
+		Name: "example", ConsumeQueue: "example.input", PublishQueue: "example.output",
+		Handler: func(ctx context.Context, evt protoflow.JSONMessageContext[*ExampleInput]) ([]protoflow.JSONMessageOutput[*usecase.Receipt], error) {
+			in := evt.Payload
+			name := strings.TrimSpace(in.Name)
+			if name == "" {
+				name = strings.TrimSpace(in.Message)
+			}
+			if in.ID == "" || name == "" {
+				return nil, protoflow.ErrUnprocessable
+			}
+			result := usecase.Receipt{ID: in.ID, Name: name, State: "processed"}
+			return []protoflow.JSONMessageOutput[*usecase.Receipt]{
+				{Message: &result},
+			}, nil
+		},
+	})
+	if err != nil {
+		return err
+	}
+	return protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*usecase.Receipt, *struct{}]{
+		Name: "example-receipts", ConsumeQueue: "example.output",
+		Handler: func(ctx context.Context, evt protoflow.JSONMessageContext[*usecase.Receipt]) ([]protoflow.JSONMessageOutput[*struct{}], error) {
+			if evt.Payload.ID == "" || evt.Payload.State != "processed" {
+				return nil, protoflow.ErrUnprocessable
+			}
+			if err := logic.Store.Save(ctx, *evt.Payload); err != nil {
+				return nil, err
+			}
+			evt.Logger.Info("Example receipt saved", protoflow.LogFields{"id": evt.Payload.ID})
+			return nil, nil
+		},
+	})
+}

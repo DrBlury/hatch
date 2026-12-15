@@ -1,75 +1,127 @@
 package usecase
 
 import (
-	{{- if .WithDatabase }}
 	"context"
+	"encoding/json"
 	"errors"
-	{{- end }}
-	"log/slog"
 	"sync"
 
-	{{- if .WithDatabase }}
-	"{{ .ProjectName }}/internal/database"
-	{{- end }}
-
+	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/drblury/protoflow"
 )
 
+// Receipt is the projection clients can read after a handler completes.
+type Receipt struct {
+	ID    string `json:"id" bson:"_id"`
+	State string `json:"state" bson:"state"`
+	Name  string `json:"name,omitempty" bson:"name,omitempty"`
+	{{if .Orders}}
+	SKU        string `json:"sku,omitempty" bson:"sku,omitempty"`
+	Quantity   int64  `json:"quantity,omitempty" bson:"quantity,omitempty"`
+	TotalCents int64  `json:"total_cents,omitempty" bson:"total_cents,omitempty"`
+	{{end}}
+}
+
+type Store interface {
+	Save(context.Context, Receipt) error
+	Lookup(context.Context, string) (Receipt, bool, error)
+	Ping(context.Context) error
+}
+
+type Producer interface {
+	Publish(context.Context, string, ...*message.Message) error
+}
+
 type AppLogic struct {
-	{{- if .WithDatabase }}
-	db            *database.Database
-	{{- end }}
-	log           *slog.Logger
-	eventProducer protoflow.Producer
-	mu            sync.RWMutex // protects eventProducer
+	Store    Store
+	Producer Producer
+	mu       sync.Mutex
+	pending  map[string]bool
+	ready    chan struct{}
 }
 
-func NewAppLogic(
-	{{- if .WithDatabase }}
-	db *database.Database,
-	{{- end }}
-	logger *slog.Logger,
-) (*AppLogic, error) {
-	return &AppLogic{
-		{{- if .WithDatabase }}
-		db:  db,
-		{{- end }}
-		log: logger,
-	}, nil
-}
-
-// SetEventProducer wires the event producer used by business logic.
-// This method is thread-safe.
-func (a *AppLogic) SetEventProducer(producer protoflow.Producer) {
-	if a == nil {
-		return
+func NewAppLogic(store Store) *AppLogic {
+	if store == nil {
+		store = &memory{receipts: map[string]Receipt{}}
 	}
+	return &AppLogic{Store: store, pending: map[string]bool{}, ready: make(chan struct{})}
+}
+
+// Expect is called before starting the router. Subscribers notify Subscribed
+// once each topic can accept messages.
+func (a *AppLogic) Expect(topics ...string) {
+	for _, topic := range topics {
+		a.pending[topic] = true
+	}
+}
+
+// Expects is used after registration and before the router starts.
+func (a *AppLogic) Expects(topic string) bool { return a.pending[topic] }
+
+func (a *AppLogic) Subscribed(topic string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.eventProducer = producer
+	delete(a.pending, topic)
+	if len(a.pending) == 0 {
+		select {
+		case <-a.ready:
+		default:
+			close(a.ready)
+		}
+	}
 }
-
-// GetEventProducer returns the current event producer.
-// This method is thread-safe.
-func (a *AppLogic) GetEventProducer() protoflow.Producer {
-	if a == nil {
+func (a *AppLogic) Await(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-a.ready:
 		return nil
 	}
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.eventProducer
+}
+func (a *AppLogic) Ready(ctx context.Context) error {
+	select {
+	case <-a.ready:
+		return a.Store.Ping(ctx)
+	default:
+		return errors.New("waiting for subscriptions")
+	}
+}
+func (a *AppLogic) Publish(ctx context.Context, topic string, value any) error {
+	if err := a.Await(ctx); err != nil {
+		return err
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	msg := message.NewMessage(protoflow.NewEventID(), data)
+	return a.Producer.Publish(ctx, topic, msg)
 }
 
-{{- if .WithDatabase }}
-// DatabaseProbe ensures the backing database remains reachable for readiness checks.
-func (a *AppLogic) DatabaseProbe(ctx context.Context) error {
-	if a == nil {
-		return errors.New("applogic is nil")
-	}
-	if a.db == nil {
-		return errors.New("database not configured")
-	}
-	return a.db.Ping(ctx)
+// Bound development storage to the last 1,000 receipts.
+type memory struct {
+	mu       sync.RWMutex
+	order    []string
+	receipts map[string]Receipt
 }
-{{- end }}
 
+func (s *memory) Ping(context.Context) error { return nil }
+func (s *memory) Save(_ context.Context, r Receipt) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.receipts[r.ID]; !ok {
+		if len(s.order) == 1000 {
+			delete(s.receipts, s.order[0])
+			s.order = s.order[1:]
+		}
+		s.order = append(s.order, r.ID)
+	}
+	s.receipts[r.ID] = r
+	return nil
+}
+func (s *memory) Lookup(_ context.Context, id string) (Receipt, bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	r, ok := s.receipts[id]
+	return r, ok, nil
+}

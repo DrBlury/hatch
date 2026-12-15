@@ -1,14 +1,22 @@
 package apihandler
 
 import (
+	{{if .Submissions}}
+	"encoding/json"
+	{{end}}
 	"log/slog"
 	"net/http"
+	{{if and .Submissions (not .Orders)}}
+	"strings"
+	{{end}}
 
-	"{{ .ProjectName }}/internal/usecase"
+	"{{.Module}}/internal/usecase"
 
 	"github.com/drblury/apiweaver/info"
 	"github.com/drblury/apiweaver/responder"
+	{{if .Submissions}}
 	"github.com/drblury/protoflow"
+	{{end}}
 )
 
 type APIHandler struct {
@@ -20,32 +28,82 @@ func NewAPIHandler(logic *usecase.AppLogic, version any, logger *slog.Logger, ba
 	return &APIHandler{
 		InfoHandler: info.NewInfoHandler(
 			info.WithInfoResponder(responder.NewResponder(responder.WithLogger(logger))),
-			info.WithBaseURL(baseURL),
-			info.WithInfoProvider(func() any { return version }),
-			info.WithSwaggerProvider(swagger),
+			info.WithBaseURL(baseURL), info.WithInfoProvider(func() any { return version }),
+			{{if .WithInfraEndpoints}}
+			info.WithOpenAPITemplate(explorer),
+			{{end}}
+			info.WithSwaggerProvider(swagger), info.WithReadinessChecks(logic.Ready),
 		),
 		AppLogic: logic,
 	}
 }
 
+{{if .Submissions}}
+const basePath = "{{if .Orders}}/orders{{else}}/examples{{end}}"
+
+{{end}}
 func (h *APIHandler) Routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /examples", h.CreateExample)
-	{{- if .WithInfraEndpoints }}
+	{{if .Submissions}}
+	mux.HandleFunc("POST "+basePath, h.Submit)
+	mux.HandleFunc("GET "+basePath+"/{id}", h.Receipt)
+	{{end}}
+	{{if .WithInfraEndpoints}}
 	mux.HandleFunc("GET /info/status", h.GetStatus)
 	mux.HandleFunc("GET /info/version", h.GetVersion)
 	mux.HandleFunc("GET /info/openapi.json", h.GetOpenAPIJSON)
 	mux.HandleFunc("GET /info/openapi.html", h.GetOpenAPIHTML)
 	mux.HandleFunc("GET /healthz", h.GetHealthz)
 	mux.HandleFunc("GET /readyz", h.GetReadyz)
-	{{- end }}
+	{{end}}
 	return mux
 }
 
-// CreateExample demonstrates a JSON response after OpenAPI request validation.
-func (h *APIHandler) CreateExample(w http.ResponseWriter, r *http.Request) {
-	h.RespondWithJSON(w, r, http.StatusCreated, map[string]string{
-		"id": protoflow.NewEventID(),
-		"message": "Example created successfully",
-	})
+{{if .Submissions}}
+func (h *APIHandler) Submit(w http.ResponseWriter, r *http.Request) {
+	id := protoflow.NewEventID()
+	{{if .Orders}}
+	var input usecase.Order
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid order", 400)
+		return
+	}
+	input.ID = id
+	if _, err := usecase.Price(input); err != nil {
+		http.Error(w, "invalid order", 400)
+		return
+	}
+	err := h.AppLogic.Publish(r.Context(), "orders.created", input)
+	{{else}}
+	var input struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || strings.TrimSpace(input.Name) == "" {
+		http.Error(w, "name is required", 400)
+		return
+	}
+	err := h.AppLogic.Publish(r.Context(), "example.input", map[string]string{"id": id, "name": input.Name, "message": input.Description})
+	{{end}}
+	if err != nil {
+		http.Error(w, "queue unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Location", basePath+"/"+id)
+	h.RespondWithJSON(w, r, {{if .Orders}}http.StatusAccepted{{else}}http.StatusCreated{{end}}, map[string]string{"id": id, "state": "accepted", "location": basePath + "/" + id, "message": "{{if .Orders}}Order accepted{{else}}Example created successfully{{end}}"})
 }
+
+func (h *APIHandler) Receipt(w http.ResponseWriter, r *http.Request) {
+	receipt, ok, err := h.AppLogic.Store.Lookup(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !ok {
+		http.Error(w, "receipt not found", http.StatusNotFound)
+		return
+	}
+	h.RespondWithJSON(w, r, http.StatusOK, receipt)
+}
+
+{{end}}

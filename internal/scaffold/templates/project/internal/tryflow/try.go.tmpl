@@ -1,0 +1,128 @@
+// Package tryflow runs registered handlers against an isolated, synchronous
+// channel. It never loads .env or connects to a broker or database.
+package tryflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"sync"
+	"time"
+
+	"{{.Module}}/handlers"
+	"{{.Module}}/internal/events"
+	"{{.Module}}/internal/usecase"
+
+	"github.com/ThreeDotsLabs/watermill"
+	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/ThreeDotsLabs/watermill/pubsub/gochannel"
+	"github.com/drblury/protoflow"
+)
+
+type trace struct {
+	*gochannel.GoChannel
+	logic     *usecase.AppLogic
+	mu        sync.Mutex
+	consumers map[string]bool
+	out       io.Writer
+	failure   error
+}
+
+func (t *trace) Build(context.Context, *protoflow.Config, watermill.LoggerAdapter) (protoflow.Transport, error) {
+	return protoflow.Transport{Publisher: t, Subscriber: t}, nil
+}
+
+func (t *trace) Subscribe(ctx context.Context, topic string) (<-chan *message.Message, error) {
+	stream, err := t.GoChannel.Subscribe(ctx, topic)
+	if err == nil {
+		t.mu.Lock()
+		t.consumers[topic] = true
+		t.mu.Unlock()
+		t.logic.Subscribed(topic)
+	}
+	return stream, err
+}
+
+func (t *trace) Publish(topic string, messages ...*message.Message) error {
+	t.mu.Lock()
+	for _, m := range messages {
+		if json.Valid(m.Payload) {
+			fmt.Fprintf(t.out, "  → %s   %s\n", topic, m.Payload)
+		} else {
+			fmt.Fprintf(t.out, "  → %s   %q\n", topic, m.Payload)
+		}
+	}
+	t.mu.Unlock()
+	return t.GoChannel.Publish(topic, messages...)
+}
+
+// Report the original error to the caller instead of redelivering a bad test
+// message indefinitely. This middleware is used by the local runner only.
+func (t *trace) capture(next message.HandlerFunc) message.HandlerFunc {
+	return func(m *message.Message) ([]*message.Message, error) {
+		out, err := next(m)
+		if err != nil {
+			t.mu.Lock()
+			t.failure = errors.Join(t.failure, err)
+			t.mu.Unlock()
+			return nil, nil
+		}
+		return out, nil
+	}
+}
+
+func Run(parent context.Context, topic string, payload []byte, cloudEvent bool, out io.Writer) error {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	bus := &trace{
+		GoChannel: gochannel.NewGoChannel(gochannel.Config{BlockPublishUntilSubscriberAck: true}, watermill.NopLogger{}),
+		logic:     usecase.NewAppLogic(nil), consumers: map[string]bool{}, out: out,
+	}
+	defer bus.Close()
+	logger := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	svc, err := protoflow.TryNewService(&protoflow.Config{PubSubSystem: "channel"}, protoflow.NewSlogServiceLogger(logger), ctx, protoflow.ServiceDependencies{
+		TransportFactory: bus, DisableDefaultMiddlewares: true, Validator: events.Validator{},
+		Middlewares: []protoflow.MiddlewareRegistration{
+			{Name: "capture", Middleware: bus.capture},
+			protoflow.RecovererMiddleware(),
+		},
+	})
+	if err != nil {
+		return err
+	}
+	bus.logic.Producer = svc
+	if err = handlers.RegisterAll(svc, bus.logic); err != nil {
+		return err
+	}
+	// An empty Watermill router waits for its first handler indefinitely.
+	// Resolve missing input before starting any router goroutines.
+	if !bus.logic.Expects(topic) {
+		return fmt.Errorf("no consumer for %s", topic)
+	}
+	done := make(chan error, 1)
+	go func() { done <- svc.Start(ctx); cancel() }()
+	if err = bus.logic.Await(ctx); err == nil {
+		bus.mu.Lock()
+		exists := bus.consumers[topic]
+		bus.mu.Unlock()
+		switch {
+		case !exists:
+			err = fmt.Errorf("no consumer for %s", topic)
+		case cloudEvent:
+			err = svc.PublishData(ctx, topic, "urn:hatch:try", json.RawMessage(payload))
+		default:
+			err = svc.Publish(ctx, topic, message.NewMessage(protoflow.NewEventID(), payload))
+		}
+	}
+	if ctx.Err() != nil {
+		err = errors.Join(err, ctx.Err())
+	}
+	cancel()
+	if stopped := <-done; stopped != nil && !errors.Is(stopped, context.Canceled) {
+		err = errors.Join(err, stopped)
+	}
+	return errors.Join(err, bus.failure)
+}

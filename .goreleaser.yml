@@ -1,101 +1,59 @@
-# GoReleaser configuration for hatch
-# https://goreleaser.com
-
+version: 2
 project_name: hatch
 
 before:
   hooks:
-    - go mod download
     - go mod verify
 
 builds:
   - id: hatch
     main: ./cmd/hatch
     binary: hatch
-    goos:
-      - linux
-      - darwin
-      - windows
-    goarch:
-      - amd64
-      - arm64
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath, -mod=readonly]
     ldflags:
       - -s -w
       - -X main.version={{ .Version }}
       - -X main.commit={{ .Commit }}
       - -X main.date={{ .Date }}
-    env:
-      - CGO_ENABLED=0
 
 archives:
   - id: default
-    builds:
-      - hatch
+    ids: [hatch]
+    formats: [tar.gz]
     format_overrides:
       - goos: windows
-        format: zip
-    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
-    files:
-      - LICENSE
-      - README.md
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md, CONTRIBUTING.md, "assets/*", "docs/*.md", "examples/*.yaml"]
 
 checksum:
-  name_template: "checksums.txt"
+  name_template: checksums.txt
 
 snapshot:
-  name_template: "{{ .Tag }}-next"
+  version_template: "{{ .Version }}-snapshot"
 
 changelog:
   sort: asc
   filters:
-    exclude:
-      - "^docs:"
-      - "^test:"
-      - "^chore:"
+    exclude: ["^docs:", "^test:", "^chore:"]
 
 release:
   github:
-    owner: drblury
+    owner: DrBlury
     name: hatch
-  mode: replace
-  header: |
-    ## What's Changed
-
-    Full Changelog: https://github.com/drblury/hatch/compare/{{ .PreviousTag }}...{{ .Tag }}
-  footer: |
-    ---
-
-    **Full Changelog**: https://github.com/drblury/hatch/compare/{{ .PreviousTag }}...{{ .Tag }}
+  draft: true
 
 nfpms:
   - id: default
+    ids: [hatch]
     package_name: hatch
-    formats:
-      - deb
-      - rpm
+    formats: [deb, rpm]
     vendor: DrBlury
-    homepage: https://github.com/drblury/hatch
-    description: A beautiful, interactive CLI tool for Protoflow - Event-driven architecture toolkit
+    homepage: https://github.com/DrBlury/hatch
+    description: Create and extend event-driven Go services with Protoflow
     license: MIT
     maintainer: DrBlury
     file_name_template: "{{ .ConventionalFileName }}"
-
-brews:
-  - name: hatch
-    homepage: https://github.com/drblury/hatch
-    description: A beautiful, interactive CLI tool for Protoflow - Event-driven architecture toolkit
-    license: MIT
-    test: |
-      system "#{bin}/hatch --version"
-    install: |
-      bin.install "hatch"
-    # Uncomment and configure if you have a tap repository
-    # tap:
-    #   owner: drblury
-    #   name: homebrew-tap
-
-scoops:
-  - name: hatch
-    homepage: https://github.com/drblury/hatch
-    description: A beautiful, interactive CLI tool for Protoflow - Event-driven architecture toolkit
-    license: MIT

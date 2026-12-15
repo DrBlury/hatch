@@ -1,140 +1,55 @@
 version: "3"
 
-vars:
-  BINARY_NAME:
-    sh: echo {{ .ProjectName }}
-  VERSION:
-    sh: git describe --tags --always --dirty 2>/dev/null || echo "dev"
-  COMMIT:
-    sh: git rev-parse --short HEAD 2>/dev/null || echo "unknown"
-  DATE:
-    sh: date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "unknown"
-
 tasks:
   default:
-    desc: "List available tasks"
-    cmds:
-      - task --list
-    silent: true
-
+    cmds: [task --list]
   build:
-    desc: "Build the binary"
+    desc: Build the service in bin/
     cmds:
-      - mkdir -p bin
-      - echo "Building {{`{{.BINARY_NAME}}`}}..."
-      - go build -ldflags "-X main.version={{`{{.VERSION}}`}} -X main.commitHash={{`{{.COMMIT}}`}} -X main.commitDate={{`{{.DATE}}`}} -X main.buildDate={{`{{.DATE}}`}}" -o bin/{{`{{.BINARY_NAME}}`}} .
-
-  install:
-    desc: "Install the binary"
-    cmds:
-      - echo "Installing {{`{{.BINARY_NAME}}`}}..."
-      - go install -ldflags "-X main.version={{`{{.VERSION}}`}} -X main.commitHash={{`{{.COMMIT}}`}} -X main.commitDate={{`{{.DATE}}`}} -X main.buildDate={{`{{.DATE}}`}}" .
-
+      - go build -mod=readonly -o bin/{{.ProjectName}}{{"{{exeExt}}"}} .
   test:
-    desc: "Run tests"
+    desc: Run the Go test suite
     cmds:
-      - echo "Running tests..."
-      - go test -v ./...
-
-  test-coverage:
-    desc: "Run tests with coverage"
+      - go test -mod=readonly ./...
+  check:
+    desc: Check formatting, vet and test the project
     cmds:
-      - echo "Running tests with coverage..."
-      - go test -v -race -coverprofile=coverage.out -covermode=atomic ./...
-      - go tool cover -func=coverage.out
-      - go tool cover -html=coverage.out -o coverage.html
-      - echo "Coverage report saved to coverage.html"
-
-  lint:
-    desc: "Run linter"
-    cmds:
-      - golangci-lint run
-
-  fmt:
-    desc: "Format code"
-    cmds:
-      - go fmt ./...
-
-  tidy:
-    desc: "Tidy go modules"
-    cmds:
-      - go mod tidy
-
-  clean:
-    desc: "Clean build artifacts"
-    cmds:
-      - echo "Cleaning..."
-      - rm -rf bin/
-      - rm -f coverage.out coverage.html
-
+      - |
+        files=$(gofmt -l .)
+        if [ -n "$files" ]; then
+          echo "$files"
+          exit 1
+        fi
+      - go vet ./...
+      - go test -race -mod=readonly -timeout=2m ./...
   run:
-    desc: "Build and run the binary"
-    deps:
-      - build
+    desc: Run the service
     cmds:
-      - ./bin/{{`{{.BINARY_NAME}}`}}{{`{{if .CLI_ARGS}}`}} {{`{{.CLI_ARGS}}`}}{{`{{end}}`}}
-
-  {{- if eq .Transport "kafka" }}
-  up-kafka:
-    desc: "Start Kafka docker-compose stack"
+      - go run .
+  {{- if .Broker}}
+  broker:
+    desc: Start the local event broker
     cmds:
-      - docker compose -f docker-compose.yml up -d
-
-  down-kafka:
-    desc: "Stop Kafka docker-compose stack"
-    cmds:
-      - docker compose -f docker-compose.yml down
-  {{- else if eq .Transport "rabbitmq" }}
-  up-rabbitmq:
-    desc: "Start RabbitMQ docker-compose stack"
-    cmds:
-      - docker compose -f docker-compose.yml up -d
-
-  down-rabbitmq:
-    desc: "Stop RabbitMQ docker-compose stack"
-    cmds:
-      - docker compose -f docker-compose.yml down
-  {{- else if eq .Transport "nats" }}
-  up-nats:
-    desc: "Start NATS docker-compose stack"
-    cmds:
-      - docker compose -f docker-compose.yml up -d
-
-  down-nats:
-    desc: "Stop NATS docker-compose stack"
-    cmds:
-      - docker compose -f docker-compose.yml down
-  {{- else if eq .Transport "postgres" }}
-  up-postgres:
-    desc: "Start PostgreSQL docker-compose stack"
-    cmds:
-      - docker compose -f docker-compose.yml up -d
-
-  down-postgres:
-    desc: "Stop PostgreSQL docker-compose stack"
-    cmds:
-      - docker compose -f docker-compose.yml down
-  {{- end }}
-
-  {{- if .WithDatabase }}
+      - docker compose up -d --wait broker
+  {{- end}}
+  {{- if .WithDatabase}}
   up-mongo:
-    desc: "Start MongoDB docker-compose stack"
+    desc: Start MongoDB for a service running on your host
     cmds:
-      - docker compose -f docker-compose.mongo.yml up -d
-
-  down-mongo:
-    desc: "Stop MongoDB docker-compose stack"
+      - docker compose --profile mongo up -d --wait mongo
+  stack-mongo:
+    desc: Start the service and MongoDB together
+    env:
+      HATCH_COMPOSE_MONGO_URL: mongodb://mongo:27017
     cmds:
-      - docker compose -f docker-compose.mongo.yml down
-  {{- end }}
-
-  pre-commit-install:
-    desc: "Install pre-commit hooks"
+      - docker compose --profile mongo up -d --wait mongo
+      - docker compose --profile mongo up --build -d --wait
+  {{- end}}
+  up:
+    desc: Build and start the local Compose stack
     cmds:
-      - pre-commit install
-      - pre-commit install --hook-type commit-msg
-
-  pre-commit-run:
-    desc: "Run pre-commit hooks on all files"
+      - docker compose up --build -d --wait
+  down:
+    desc: Stop containers and keep volumes
     cmds:
-      - pre-commit run --all-files
+      - docker compose {{if .WithDatabase}}--profile mongo {{end}}down

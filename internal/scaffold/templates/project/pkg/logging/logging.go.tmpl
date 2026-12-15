@@ -2,107 +2,75 @@ package logging
 
 import (
 	"context"
+	"errors"
 	"log/slog"
-	"os"
+	"time"
+
+	"{{.Module}}/internal/serviceconfig"
+	"{{.Module}}/pkg/logging/metrics"
+	"{{.Module}}/pkg/logging/tracing"
+
+	"go.opentelemetry.io/contrib/bridges/otelslog"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
+	"go.opentelemetry.io/otel/sdk/resource"
 )
 
-type Config struct {
-	Level          string
-	Format         Format
-	AddSource      bool
-	ConsoleEnabled bool
-	SetAsDefault   bool
-	OTel           OTelConfig
-}
-
-type OTelConfig struct {
-	Enabled         bool
-	MirrorToConsole bool
-	Endpoint        string
-	Headers         string
-	ServiceName     string
-	ServiceVersion  string
-}
-
-type Format string
-
-const (
-	FormatText  Format = "text"
-	FormatJSON  Format = "json"
-	FormatPretty Format = "pretty"
-)
-
-func ParseFormat(s string) Format {
-	switch s {
-	case "text":
-		return FormatText
-	case "json":
-		return FormatJSON
-	case "pretty":
-		return FormatPretty
-	default:
-		return FormatJSON
-	}
-}
-
-type Option func(*Config)
-
-func WithConfig(cfg *Config) Option {
-	return func(c *Config) {
-		if cfg != nil {
-			*c = *cfg
+func Start(ctx context.Context, c *serviceconfig.Config, version string, console slog.Handler) (slog.Handler, func() error, error) {
+	res := resource.NewSchemaless(attribute.String("service.name", c.ServiceName), attribute.String("service.version", version))
+	var closers []func(context.Context) error
+	shutdown := func() error {
+		timeout, stop := context.WithTimeout(context.Background(), 8*time.Second)
+		defer stop()
+		var err error
+		for i := len(closers) - 1; i >= 0; i-- {
+			err = errors.Join(err, closers[i](timeout))
 		}
+		return err
 	}
+	if c.Tracing {
+		close, err := tracing.Start(ctx, res, c.Endpoint)
+		if err != nil {
+			return nil, nil, err
+		}
+		closers = append(closers, close)
+	}
+	if c.OTelMetrics {
+		close, err := metrics.Start(ctx, res, c.Endpoint)
+		if err != nil {
+			return nil, nil, errors.Join(err, shutdown())
+		}
+		closers = append(closers, close)
+	}
+	if !c.OTelLogs {
+		return console, shutdown, nil
+	}
+	exporter, err := otlploghttp.New(ctx, otlploghttp.WithEndpointURL(c.Endpoint+"/v1/logs"))
+	if err != nil {
+		return nil, nil, errors.Join(err, shutdown())
+	}
+	provider := sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(sdklog.NewBatchProcessor(exporter)))
+	closers = append(closers, provider.Shutdown)
+	handler := threshold{otelslog.NewHandler(c.ServiceName, otelslog.WithLoggerProvider(provider)), c.Level}
+	if c.Format == "otel" {
+		return handler, shutdown, nil
+	}
+	return slog.NewMultiHandler(console, handler), shutdown, nil
 }
 
-// SetLogger configures the default logger. This is a simplified implementation.
-// For full OTEL support, extend this with proper OTEL exporters.
-func SetLogger(ctx context.Context, opts ...Option) *slog.Logger {
-	cfg := &Config{
-		Level:          "info",
-		Format:         FormatJSON,
-		AddSource:      false,
-		ConsoleEnabled: true,
-		SetAsDefault:   true,
-	}
-
-	for _, opt := range opts {
-		opt(cfg)
-	}
-
-	var handler slog.Handler
-	switch cfg.Format {
-	case FormatText:
-		handler = slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
-			Level:     parseLevel(cfg.Level),
-			AddSource: cfg.AddSource,
-		})
-	default:
-		handler = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-			Level:     parseLevel(cfg.Level),
-			AddSource: cfg.AddSource,
-		})
-	}
-
-	logger := slog.New(handler)
-	if cfg.SetAsDefault {
-		slog.SetDefault(logger)
-	}
-
-	return logger
+// Match console filtering even when slog derives a child with attributes.
+type threshold struct {
+	slog.Handler
+	level slog.Level
 }
 
-func parseLevel(level string) slog.Level {
-	switch level {
-	case "debug":
-		return slog.LevelDebug
-	case "info":
-		return slog.LevelInfo
-	case "warn":
-		return slog.LevelWarn
-	case "error":
-		return slog.LevelError
-	default:
-		return slog.LevelInfo
-	}
+func (h threshold) Enabled(ctx context.Context, level slog.Level) bool {
+	return level >= h.level && h.Handler.Enabled(ctx, level)
+}
+func (h threshold) WithAttrs(a []slog.Attr) slog.Handler {
+	return threshold{h.Handler.WithAttrs(a), h.level}
+}
+func (h threshold) WithGroup(name string) slog.Handler {
+	return threshold{h.Handler.WithGroup(name), h.level}
 }

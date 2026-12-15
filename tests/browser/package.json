@@ -1,0 +1,8 @@
+{
+  "name": "hatch-browser-checks",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test --test-timeout=900000 browser.test.js" },
+  "devDependencies": { "playwright": "1.66.0" }
+}

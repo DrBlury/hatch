@@ -1,0 +1,41 @@
+package handlers
+
+import (
+	"context"
+
+	"{{.Module}}/internal/usecase"
+
+	"github.com/drblury/protoflow"
+)
+
+func RegisterOrders(svc *protoflow.Service, logic *usecase.AppLogic) error {
+	err := protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*usecase.Order, *usecase.Receipt]{
+		Name: "price", ConsumeQueue: "orders.created", PublishQueue: "orders.priced",
+		Handler: func(ctx context.Context, evt protoflow.JSONMessageContext[*usecase.Order]) ([]protoflow.JSONMessageOutput[*usecase.Receipt], error) {
+			receipt, err := usecase.Price(*evt.Payload)
+			if err != nil {
+				return nil, err
+			}
+			return []protoflow.JSONMessageOutput[*usecase.Receipt]{
+				{Message: &receipt},
+			}, nil
+		},
+	})
+	if err != nil {
+		return err
+	}
+	return protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*usecase.Receipt, *struct{}]{
+		Name: "receipts", ConsumeQueue: "orders.priced",
+		Handler: func(ctx context.Context, evt protoflow.JSONMessageContext[*usecase.Receipt]) ([]protoflow.JSONMessageOutput[*struct{}], error) {
+			r := evt.Payload
+			if r.ID == "" || r.State != "priced" || r.TotalCents <= 0 {
+				return nil, protoflow.ErrUnprocessable
+			}
+			if err := logic.Store.Save(ctx, *r); err != nil {
+				return nil, err
+			}
+			evt.Logger.Info("Order priced", protoflow.LogFields{"id": r.ID, "total_cents": r.TotalCents})
+			return nil, nil
+		},
+	})
+}
