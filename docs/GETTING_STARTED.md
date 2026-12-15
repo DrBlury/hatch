@@ -15,7 +15,7 @@ go install ./cmd/hatch
 ### Via Go Install
 
 ```bash
-go install github.com/drblury/hatch/cmd/hatch@latest
+go install github.com/drblury/hatch/cmd/hatch@main
 ```
 
 ## Quick Start

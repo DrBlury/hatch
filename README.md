@@ -20,7 +20,7 @@
 Use Go 1.26 or newer. Make sure your Go binary directory is on your `PATH`.
 
 ```bash
-go install github.com/drblury/hatch/cmd/hatch@latest
+go install github.com/drblury/hatch/cmd/hatch@main
 hatch --help
 ```
 
