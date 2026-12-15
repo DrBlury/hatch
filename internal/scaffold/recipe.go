@@ -20,11 +20,14 @@ const Manifest = "hatch.yaml"
 
 // Project records the inputs to generation. No .env values or credentials belong here.
 type Project struct {
-	Version     int    `yaml:"version" json:"version"`
-	ProjectName string `yaml:"name" json:"name"`
-	Module      string `yaml:"module" json:"module"`
-	Template    string `yaml:"template" json:"template"`
-	Transport   string `yaml:"transport" json:"transport"`
+	Version     int      `yaml:"version" json:"version"`
+	ProjectName string   `yaml:"name" json:"name"`
+	Module      string   `yaml:"module" json:"module"`
+	Template    string   `yaml:"template" json:"template"`
+	Transport   string   `yaml:"transport" json:"transport"`
+	Database    string   `yaml:"database,omitempty" json:"database,omitempty"`
+	KV          string   `yaml:"kv,omitempty" json:"kv,omitempty"`
+	Tools       []string `yaml:"tools,omitempty" json:"tools,omitempty"`
 	Features    `yaml:"features" json:"features"`
 	Handlers    []Handler  `yaml:"handlers,omitempty" json:"handlers,omitempty"`
 	Schemas     []Schema   `yaml:"schemas,omitempty" json:"schemas,omitempty"`
@@ -33,6 +36,7 @@ type Project struct {
 }
 
 type Features struct {
+	WithKVAPI          bool `yaml:"kv_api,omitempty" json:"kv_api,omitempty"`
 	WithExamples       bool `yaml:"examples" json:"examples"`
 	WithSimulator      bool `yaml:"simulator" json:"simulator"`
 	WithAPIWeaver      bool `yaml:"api" json:"api"`
@@ -57,6 +61,7 @@ var Starters = []Starter{
 	{"api", "Submit and look up asynchronous jobs", "POST /examples → example.input → example.output → GET /examples/{id}", Features{WithAPIWeaver: true, WithInfraEndpoints: true, WithExamples: true, MetricsEnabled: true, WebUIEnabled: true}},
 	{"orders", "Price orders and track their receipts", "POST /orders → orders.created → orders.priced → GET /orders/{id}", Features{WithAPIWeaver: true, WithInfraEndpoints: true, WithDatabase: true, WithOTEL: true, MetricsEnabled: true, WebUIEnabled: true}},
 	{"catalog", "Manage products and consume change events", "POST /products → products.changed → inventory   ·   GET /products/{id}", Features{WithAPIWeaver: true, WithInfraEndpoints: true, WithDatabase: true, MetricsEnabled: true, WebUIEnabled: true}},
+	{"cache", "Serve expiring key-value data", "PUT /kv/{key} → store with TTL → GET or DELETE /kv/{key}", Features{WithAPIWeaver: true, WithInfraEndpoints: true, WithKVAPI: true, MetricsEnabled: true, WebUIEnabled: true}},
 }
 
 func StarterNames() []string {
@@ -71,6 +76,9 @@ func Preset(name string) (Project, error) {
 	for _, s := range Starters {
 		if name == s.Name {
 			p := Project{Version: 1, Template: name, Transport: "channel", Features: s.Features}
+			if name == "cache" {
+				p.KV = "memory"
+			}
 			if name == "catalog" {
 				p.Resources = []Resource{{Name: "Product", Path: "/products", Properties: "sku:string:required,title:string:required,price_cents:integer:required,available:boolean", Publish: "products.changed"}}
 				p.Handlers = []Handler{{Name: "Inventory", Type: "json", Consume: "products.changed"}}
@@ -140,7 +148,7 @@ func (p Project) Validate() error {
 	if p.Template == "pipeline" && !p.WithSimulator {
 		return errors.New("the pipeline template needs the simulator")
 	}
-	return nil
+	return p.validateIntegrations()
 }
 
 // DecodeProject starts with the preset so short, hand-written recipes work too.
@@ -166,6 +174,7 @@ func DecodeProject(data []byte) (Project, error) {
 	if p.Module == "" {
 		p.Module = p.ProjectName
 	}
+	p.Resolve()
 	return p, nil
 }
 func LoadProject(path string) (Project, error) {

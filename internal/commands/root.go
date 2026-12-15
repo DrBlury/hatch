@@ -9,6 +9,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/drblury/hatch/internal/scaffold"
+	"github.com/drblury/hatch/internal/ui"
 	"github.com/muesli/termenv"
 	"github.com/spf13/cobra"
 )
@@ -17,8 +18,15 @@ func Root(version string) *cobra.Command {
 	var noColor bool
 	root := &cobra.Command{
 		Use: "hatch", Short: "Create and extend event-driven Go services",
-		Long:    "Hatch  /  Build a Go service with Protoflow\n\nChoose a starter, connect handlers and validate your service locally.",
-		Example: "  hatch templates\n  hatch init shop --template orders\n  cd shop\n  hatch doctor\n  go run .",
+		Long:    "Hatch  /  Build a Go service with Protoflow\n\nRun hatch in a terminal to start the interactive builder. Inside a service,\nuse the project menu to develop, test and extend it.",
+		Example: "  hatch templates\n  hatch init shop --template orders\n  cd shop\n  hatch doctor\n  hatch dev",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if ui.AutoLaunch() {
+				return launch(cmd, args)
+			}
+			return cmd.Help()
+		},
 		Version: version, SilenceErrors: true, SilenceUsage: true,
 		PersistentPreRun: func(cmd *cobra.Command, args []string) {
 			if noColor || os.Getenv("NO_COLOR") != "" {
@@ -27,10 +35,20 @@ func Root(version string) *cobra.Command {
 		},
 	}
 	root.PersistentFlags().BoolVar(&noColor, "no-color", false, "Disable terminal colors")
+	root.PersistentFlags().Bool("no-motion", false, "Disable interface animations and blinking")
 	root.SetVersionTemplate("Hatch {{.Version}}\n")
 	handlers := &cobra.Command{Use: "handler", Short: "Manage event handlers"}
 	handlers.AddCommand(NewHandlerCmd())
-	root.AddCommand(NewInitCmd(), NewHandlerCmd(), handlers, NewValidateCmd(), NewAPICmd(), templatesCmd(), inspectCmd(), doctorCmd(), tryCmd())
+	group := func(id, title string, commands ...*cobra.Command) {
+		root.AddGroup(&cobra.Group{ID: id, Title: title})
+		for _, cmd := range commands {
+			cmd.GroupID = id
+		}
+		root.AddCommand(commands...)
+	}
+	group("create", "Get started", tuiCmd(), NewInitCmd(), templatesCmd(), integrationsCmd())
+	group("develop", "Develop locally", devCmd(), stackCmd(), inspectCmd(), tryCmd(), doctorCmd(), NewValidateCmd())
+	group("extend", "Extend a service", NewHandlerCmd(), handlers, NewAPICmd())
 	return root
 }
 
@@ -141,6 +159,13 @@ func inspectCmd() *cobra.Command {
 				return printJSON(cmd, p)
 			}
 			cmd.Printf("%s   /   %s\n%s   ·   %s\n", p.ProjectName, p.Template, p.Module, p.Transport)
+			cmd.Printf("Storage   %s   ·   Keys   %s\n", p.DB(), p.KVName())
+			if len(p.Tools) > 0 {
+				cmd.Printf("Tools     %s\n", strings.Join(p.Tools, ", "))
+			}
+			if p.WithKVAPI {
+				cmd.Println("  GET  PUT  DELETE   /kv/{key}")
+			}
 			for _, s := range scaffold.Starters {
 				if s.Name == p.Template {
 					cmd.Printf("\n  %s\n", s.Flow)

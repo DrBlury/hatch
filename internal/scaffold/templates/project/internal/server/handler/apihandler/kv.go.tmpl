@@ -1,0 +1,53 @@
+package apihandler
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	"{{.Module}}/internal/kv"
+)
+
+func keyError(w http.ResponseWriter, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, kv.ErrNotFound):
+		http.Error(w, "key not found", http.StatusNotFound)
+	case errors.Is(err, kv.ErrInvalid):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	default:
+		http.Error(w, "key-value store unavailable", http.StatusServiceUnavailable)
+	}
+	return true
+}
+
+func (h *APIHandler) GetKey(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	key := r.PathValue("key")
+	data, err := h.AppLogic.KV.Get(r.Context(), key)
+	if keyError(w, err) {
+		return
+	}
+	h.RespondWithJSON(w, r, http.StatusOK, map[string]string{"key": key, "value": string(data)})
+}
+func (h *APIHandler) PutKey(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Value *string `json:"value"`
+		TTL   int     `json:"ttl_seconds"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Value == nil || body.TTL < 0 || body.TTL > 2592000 {
+		http.Error(w, "invalid value or expiry", http.StatusBadRequest)
+		return
+	}
+	err := h.AppLogic.KV.Set(r.Context(), r.PathValue("key"), []byte(*body.Value), time.Duration(body.TTL)*time.Second)
+	if !keyError(w, err) {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+func (h *APIHandler) DeleteKey(w http.ResponseWriter, r *http.Request) {
+	if !keyError(w, h.AppLogic.KV.Delete(r.Context(), r.PathValue("key"))) {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}

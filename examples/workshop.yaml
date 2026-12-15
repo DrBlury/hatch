@@ -1,0 +1,12 @@
+# Inspect orders, cache data, local email, object storage, traces and metrics.
+version: 1
+name: workshop
+module: example.com/workshop
+template: orders
+transport: channel
+database: postgres
+kv: redis
+tools: [adminer, redis-commander, mailpit, s3, jaeger, grafana]
+features:
+  simulator: true
+  kv_api: true

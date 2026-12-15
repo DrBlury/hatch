@@ -4,15 +4,17 @@
 
 ## Run locally
 
-Use Go 1.26 or newer. {{if .Broker}}Start the local broker with Docker Compose v2 before running the service. {{end}}{{if eq .Transport "sqlite"}}Native SQLite builds require a C compiler and `CGO_ENABLED=1`. {{end}}Hatch creates a private `.env` when generating the project. After a fresh clone, copy [.env.example](.env.example) to `.env` and set your own values. Process variables take precedence.
+Use Go 1.26 or newer. {{if .HasServices}}Start dependencies with Docker Compose v2 before running the service. {{end}}{{if .CGO}}Native SQLite builds require a C compiler and `CGO_ENABLED=1`. {{end}}Hatch creates a private `.env` when generating the project. After a fresh clone, copy [.env.example](.env.example) to `.env` and set your own values. Process variables take precedence.
 
 ```sh
 go test ./...
-{{if .Broker}}docker compose up -d --wait broker
+{{if .HasServices}}{{if .Tool "prometheus"}}HATCH_SCRAPE_MODE=native {{end}}docker compose up -d --wait {{.DependencyNames}}
 {{end}}go run .
 ```
 
-Press Ctrl+C to shut down. {{if .Broker}}Use `docker compose down` to stop the broker.{{end}}
+Press Ctrl+C to shut down. {{if .HasServices}}Use `docker compose down` to stop the dependencies.{{end}}
+
+With [Hatch](https://github.com/DrBlury/hatch) installed, {{if .HasServices}}`hatch stack deps` starts the same dependencies and {{end}}`hatch dev` rebuilds the service when files change. Press `Tab` for local addresses, `/` to filter logs, `r` to rebuild or `q` to stop. A failed build leaves the last working process running.
 {{if .SampleRequest}}
 ### Make a request
 
@@ -23,7 +25,7 @@ In a second terminal, run the following command.
 ```
 {{if .Submissions}}
 Follow the `Location` header with a GET request. The receipt is written asynchronously, so the first read can return 404. {{if .Orders}}The sample order costs **3,897 cents**. A handler prices the order from `orders.created` and a second handler saves the receipt from `orders.priced`.{{else}}The handler reads `example.input` and emits `example.output` for storage.{{end}}
-{{else if .Resources}}
+{{else if and .Resources (not .WithKVAPI)}}
 Collection routes accept POST and GET. Append `/{id}` for GET, PUT or DELETE. Send the quoted `ETag` from a read as `If-Match` to protect a subsequent change. A stale revision returns 412. List pages support `?limit=25&after=<cursor>`.
 {{end}}
 {{end}}
@@ -34,7 +36,7 @@ Collection routes accept POST and GET. Append `/{id}` for GET, PUT or DELETE. Se
 {{.SampleMessage}}
 ```
 
-The local runner uses your real handlers with an isolated channel and in-memory storage. It skips `.env`, the configured broker and MongoDB. Any external calls you add to a handler still run.
+The local runner uses your real handlers with an isolated channel and in-memory storage. It skips `.env` and the configured external services. Any external calls you add to a handler still run.
 {{else if not .Handlers}}
 ### Add a first handler
 
@@ -69,20 +71,58 @@ These development endpoints have no built-in access control. Restrict access bef
 {{else if eq .Transport "io"}}- The local transport appends messages to `IO_FILE`. Manage file growth when running it continuously.
 {{else if eq .Transport "http"}}- `HTTP_SERVER_ADDRESS` and `HTTP_PUBLISHER_URL` control the Watermill HTTP transport on port 8082. It carries event payloads and metadata separately from any application API.
 {{else if eq .Transport "sqlite"}}- `SQLITE_FILE` selects the local queue database. The container stores it on the `data` volume.
-{{end}}{{if or .Submissions .Resources}}- Local storage is process-local. Receipts retain the latest 1,000 IDs. A resource collection accepts up to 1,000 records and 16 MiB of JSON before refusing new writes.
-{{end}}{{if .WithDatabase}}- Set `MONGO_URL` to enable persistent storage and the outgoing message log. For native development, start `docker compose --profile mongo up -d --wait mongo` and use `mongodb://localhost:27017`.
+{{end}}{{if or (eq .DB "memory") (eq .DB "optional")}}- The in-memory backend keeps the latest 1,000 receipt IDs per process. Each collection accepts up to 1,000 records or 16 MiB of JSON. Restarting clears in-memory data.
+{{else if .SQL}}- **{{.DB}}** stores records, receipts and outgoing messages. `DATABASE_URL` selects {{if eq .DB "sqlite"}}the SQLite file. The default is `records.db`. Keep this file separate from queue and key-value files.{{else}}the native database connection. The Compose service connects to `database` through the project network.{{end}}
+- [The SQL adapter](internal/database/sql.go) creates `hatch_records`, `hatch_receipts` and `hatch_outbox` on first use. Supply schema creation privileges and manage later changes with migrations.
+{{else if eq .DB "mongodb"}}- **MongoDB** is required. `MONGO_URL` and `MONGO_DB` configure document storage for receipts, outgoing messages and collections.
+{{end}}{{if eq .DB "optional"}}- Set `MONGO_URL` to enable persistent storage and the outgoing message log. For native development, start `docker compose --profile mongo up -d --wait mongo` and use `mongodb://localhost:27017`.
 {{end}}{{if .WithOTEL}}- Point `OTEL_EXPORTER_OTLP_ENDPOINT` at an OTLP/HTTP collector. Enable `TRACING_ENABLED=true`, `OTEL_METRICS_ENABLED=true` or `LOGGER=otel-and-console` as needed.
+{{end}}{{if .HasKV}}
+### Key-value storage
+
+The [{{.KVName}} adapter](internal/kv) is available as `AppLogic.KV`. Use `Set(ctx, key, value, ttl)`, `Get(ctx, key)` and `Delete(ctx, key)`. Keys accept 1–120 ASCII letters, digits, hyphens or underscores. Use whole-second durations up to 30 days or zero for no expiry.
+
+{{if eq .KV "memory"}}This process holds up to 1,000 keys and 16 MiB in memory. Restarting clears them.{{else if eq .KV "bbolt"}}`KV_URL` selects a local bbolt file, normally `keys.db`. Only one process can open it for writes.{{else}}Set `KV_URL` to the native store address. Compose uses its own `kv` service.{{if eq .KV "memcached"}} This cache is volatile and may evict keys early.{{end}}{{end}}
+{{if .WithKVAPI}}
+Use the development API to write a value, read it and delete it. Missing and expired keys return 404.
+
+```sh
+curl -i -X PUT http://localhost:8080/kv/greeting \
+  -H 'Content-Type: application/json' -d '{"value":"hello","ttl_seconds":60}'
+curl -i http://localhost:8080/kv/greeting
+curl -i -X DELETE http://localhost:8080/kv/greeting
+```
+{{else}}
+This project keeps keys private to service code. No key-value HTTP routes are mounted.
+{{end}}{{if eq .Template "cache"}}
+[The cache handler](handlers/cache.go) accepts `cache.put` and emits `cache.stored` containing just the key.
+{{end}}{{end}}{{if .Tools}}
+## Local development tools
+
+Use `hatch stack deps` for native development or `hatch stack up` to start the full stack. `hatch stack status` shows the actual host ports.
+
+| Tool | What to try |
+| --- | --- |
+{{if .Tool "mailpit"}}| [Mailpit](http://localhost:8025/) | Run `go run ./cmd/demo mail` to deliver a local preview using `SMTP_ADDRESS`. |
+{{end}}{{if .Tool "s3"}}| [RustFS](http://localhost:9001/) | Run `go run ./cmd/demo s3` to upload, read and delete a test object. Find the local console credentials in `.env.example`. |
+{{end}}{{if .Tool "adminer"}}| [Adminer](http://localhost:8083/) | Choose {{if .MySQL}}MySQL{{else}}PostgreSQL{{end}} and use `database` as server. The local user, password and database are all `hatch`. |
+{{end}}{{if .Tool "redis-commander"}}| [Redis Commander](http://localhost:8084/) | Inspect {{.KVName}} keys prefixed by the application name. |
+{{end}}{{if .Tool "jaeger"}}| [Jaeger](http://localhost:16686/) | Send a message or HTTP request and look for traces under `{{.ProjectName}}`. |
+{{end}}{{if .Tool "prometheus"}}| [Prometheus](http://localhost:9091/) | Open Targets to check the service metrics scrape. |
+{{end}}{{if .Tool "grafana"}}| [Grafana](http://localhost:3000/) | Send events and open the preconfigured overview dashboard. |
+{{end}}
+Use the bundled credentials only for local development. Restrict network access to the tools and application listeners.
 {{end}}
 ## Run the whole stack
 
-Use this instead of running the service on your host. Host ports bind to loopback in Compose.
+Stop any native copy before starting the containerized service. Host ports bind to loopback in Compose. {{if .DataVolume}}Local files inside the container use a named volume separate from the files on your host.{{end}}
 
 ```sh
 docker compose up --build -d --wait
 docker compose logs -f service
-docker compose {{if .WithDatabase}}--profile mongo {{end}}down
+docker compose {{if eq .DB "optional"}}--profile mongo {{end}}down
 ```
-{{if .WithDatabase}}
+{{if eq .DB "optional"}}
 To use MongoDB in Compose, run `task stack-mongo` or start `mongo` first and then run `HATCH_COMPOSE_MONGO_URL=mongodb://mongo:27017 docker compose --profile mongo up --build -d --wait`. The stack keeps volumes on shutdown.
 {{end}}
 ## Make changes

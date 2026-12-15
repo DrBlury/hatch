@@ -1,0 +1,55 @@
+package devtools
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/smtp"
+	"strings"
+	"time"
+)
+
+// SendPreview delivers to a local capture server and a reserved .test address.
+func SendPreview(ctx context.Context, address, subject, body string) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil || (host != "mailpit" && host != "localhost" && host != "127.0.0.1" && host != "::1") {
+		return errors.New("use a local Mailpit SMTP_ADDRESS for previews")
+	}
+	if strings.ContainsAny(subject, "\r\n") {
+		return errors.New("invalid subject")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	deadline, _ := ctx.Deadline()
+	if err = conn.SetDeadline(deadline); err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	client, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return err
+	}
+	const from, to = "hatch@example.test", "preview@example.test"
+	if err = client.Mail(from); err != nil {
+		return err
+	}
+	if err = client.Rcpt(to); err != nil {
+		return err
+	}
+	out, err := client.Data()
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "From: %s\r\nTo: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n", from, to, subject, body)
+	if err = errors.Join(err, out.Close()); err != nil {
+		return err
+	}
+	return client.Quit()
+}

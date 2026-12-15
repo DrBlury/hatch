@@ -1,0 +1,296 @@
+package ui
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/drblury/hatch/internal/scaffold"
+	"github.com/drblury/hatch/internal/serviceconfig"
+)
+
+type item struct {
+	id, label, note, detail string
+	checked                 bool
+	lock                    string
+	sample                  string
+	cloud                   bool
+}
+
+type toggle struct {
+	label       string
+	value       *bool
+	description string
+	lock        string
+}
+
+func locked(active bool, reason string) string {
+	if active {
+		return reason
+	}
+	return ""
+}
+func (m *wizard) toggles() []toggle {
+	p := &m.project
+	needsAPI := slices.Contains([]string{"api", "catalog", "cache", "orders"}, p.Template) || len(p.Schemas)+len(p.Endpoints)+len(p.Resources) > 0
+	return []toggle{
+		{"HTTP API", &p.WithAPIWeaver, "Serve validated requests with APIWeaver.", locked(needsAPI, "Required by the selected template or an existing route.")},
+		{"Probes & API docs", &p.WithInfraEndpoints, "Health, readiness and a local OpenAPI explorer.", ""},
+		{"Simulator", &p.WithSimulator, "Send a sample event every five seconds.", locked(p.Template == "pipeline", "The pipeline starts with simulated events.")},
+		{"Example handlers", &p.WithExamples, "Send jobs through a two-stage example workflow.", locked(p.Template == "api", "The API template needs its example handlers.")},
+		{"Dashboard", &p.WebUIEnabled, "See live handler counts, rates and latency.", ""},
+		{"Prometheus endpoint", &p.MetricsEnabled, "Expose service metrics on port 9090.", locked(p.Tool("prometheus"), "Required by the Prometheus collector.")},
+		{"OpenTelemetry", &p.WithOTEL, "Export traces, logs and metrics over OTLP.", locked(p.Tool("jaeger"), "Required by Jaeger.")},
+		{"Key-value API", &p.WithKVAPI, "Expose /kv/{key}. Defaults to memory. Local use only.", locked(p.Template == "cache", "Required by the cache starter.")},
+	}
+}
+
+var transportNames = map[string]string{
+	"channel": "In-process channel", "io": "File", "sqlite": "SQLite", "postgres": "PostgreSQL",
+	"nats": "NATS Core", "nats-jetstream": "NATS JetStream", "kafka": "Apache Kafka",
+	"rabbitmq": "RabbitMQ", "http": "HTTP", "aws": "AWS SNS + SQS",
+}
+var descriptions = map[string]string{
+	"channel": "No setup. Events stay in this process.", "io": "Append messages to a local file.",
+	"sqlite": "A file-backed queue. Requires CGO.", "postgres": "SQL queue with a local PostgreSQL container.",
+	"nats": "Lightweight, live publish and subscribe.", "nats-jetstream": "Durable NATS streams with acknowledged delivery.",
+	"kafka": "Partitioned topics with a consumer group.", "rabbitmq": "AMQP queues through a local broker.",
+	"aws": "Develop locally with Moto and dummy keys.", "http": "Deliver events over HTTP on a separate port.",
+	"proto": "Use Protobuf JSON and structpb.Struct.", "json": "Accept JSON objects without losing field precision.",
+	"raw": "Handle the original bytes and metadata.", "cloudevents": "Subscribe and forward by event type.",
+}
+
+func homeItems(p *scaffold.Project) []item {
+	var rows []item
+	add := func(id, label, note string) { rows = append(rows, item{id: id, label: label, note: note}) }
+	if p != nil {
+		add("dev", "Run in development", "Rebuild on save and follow live logs. Press q to stop.")
+		add("inspect", "Inspect service", "See the recipe, subscriptions and HTTP routes.")
+		add("add", "Add a handler", "Connect a topic to a handler and an optional output.")
+		if p.WithAPIWeaver {
+			add("resource", "Add a collection", "Generate five HTTP operations, storage and tests.")
+		}
+		if len(events(p)) > 0 {
+			add("try", "Try an event", "Run a message through the project on an isolated channel.")
+		}
+		add("doctor", "Check service", "Validate wiring and configuration, then run Go tests.")
+		add("stack", "Local stack", "Manage this service's Docker Compose stack.")
+	}
+	add("init", "Create a service", "Build a standalone Go module in this directory.")
+	add("browse", "Explore templates", "Pick a working service and customize it.")
+	add("discover", "Browse integrations", "Choose a broker, database, key-value store or tool.")
+	add("quit", "Exit", "Return to the terminal.")
+	return rows
+}
+
+func events(p *scaffold.Project) []item {
+	var rows []item
+	add := func(topic, label, data string, cloud bool) {
+		rows = append(rows, item{id: topic, label: topic, note: label, sample: data, cloud: cloud})
+	}
+	if p.Orders() {
+		add("orders.created", "Price three items at 1,299 cents each.", `{"id":"demo","sku":"clay","quantity":3,"unit_price_cents":1299}`, false)
+	}
+	if p.Worker() {
+		add("jobs.in", "Fingerprint a sample job.", `{"id":"one","message":"hello"}`, false)
+	}
+	if p.Examples() {
+		add("example.input", "Submit a named job.", `{"id":"one","name":"hello"}`, false)
+	}
+	if p.WithSimulator {
+		add("simulator.input", "Trace the simulator and audit handlers.", `{"id":"one","sequence":1}`, false)
+	}
+	if p.Template == "cache" {
+		add("cache.put", "Store a value for 60 seconds.", `{"key":"greeting","value":"hello","ttl_seconds":60}`, false)
+	}
+	for _, h := range p.Handlers {
+		add(h.Consume, h.Name+"  ·  "+h.Type, `{"id":"one"}`, h.Type == "cloudevents")
+	}
+	return rows
+}
+
+func (m *wizard) items() []item {
+	var rows []item
+	p := &m.project
+	current := m.current()
+	options := func(group string, values []scaffold.Integration) {
+		for _, x := range values {
+			row := item{id: x.ID, label: x.Name, note: x.Description}
+			if current == discover {
+				if x.ID == "none" {
+					continue
+				}
+				row.id = group + "/" + x.ID
+				row.detail = group
+			}
+			if current == tools {
+				row.checked = p.Tool(x.ID)
+				if !row.checked {
+					row.lock = p.ToolRequirement(x.ID)
+				}
+				if p.Tool("grafana") && x.ID == "prometheus" {
+					row.lock = "Grafana uses Prometheus. Turn off Grafana first."
+				}
+			}
+			if current == keys && x.ID == "none" && p.Template == "cache" {
+				row.lock = "Choose a store for the cache starter."
+			}
+			rows = append(rows, row)
+		}
+	}
+	switch current {
+	case home:
+		return homeItems(m.options.Current)
+	case starter, browse:
+		for _, s := range scaffold.Starters {
+			rows = append(rows, item{id: s.Name, label: s.Name, note: s.Description, detail: s.Flow})
+		}
+	case database:
+		options("database", scaffold.Databases)
+	case keys:
+		options("kv", scaffold.KeyValues)
+	case tools:
+		options("tools", scaffold.DeveloperTools)
+	case transport, discover:
+		if current == discover {
+			options("database", scaffold.Databases)
+			options("kv", scaffold.KeyValues)
+			options("tools", scaffold.DeveloperTools)
+		}
+		for _, key := range serviceconfig.Transports {
+			row := item{id: key, label: transportNames[key], note: descriptions[key]}
+			if current == discover {
+				row.id = "transport/" + key
+				row.detail = "transport"
+			}
+			rows = append(rows, row)
+		}
+	case features:
+		for _, t := range m.toggles() {
+			rows = append(rows, item{id: t.label, label: t.label, note: t.description, checked: *t.value, lock: t.lock})
+		}
+	case kind:
+		for _, v := range scaffold.HandlerKinds {
+			rows = append(rows, item{id: v, label: v, note: descriptions[v]})
+		}
+	case event:
+		return events(m.options.Current)
+	case stack:
+		if m.options.Current.HasServices() {
+			rows = append(rows, item{id: "deps", label: "Start dependencies", note: "Run the Go service natively with its local dependencies."})
+		}
+		rows = append(rows,
+			item{id: "up", label: "Start full stack", note: "Build and start all containers, including the service."},
+			item{id: "status", label: "Show status", note: "List containers, port mappings and health."},
+			item{id: "logs", label: "Recent logs", note: "Show the last 80 lines for each container."},
+			item{id: "down", label: "Stop stack", note: "Remove project containers. Keep all data volumes."})
+	case review:
+		cta := map[string]string{"init": "Create service", "add": "Add handler", "resource": "Create collection", "try": "Run locally", "stack": "Run stack command"}[m.action]
+		if cta == "" {
+			cta = "Confirm"
+		}
+		if m.options.DryRun {
+			cta = "Preview only"
+		}
+		if m.planError != nil {
+			cta = "Resolve the issue below"
+		}
+		row := item{id: "confirm", label: cta}
+		if len(m.files) > 0 {
+			row.note = fmt.Sprintf("%d files   ·   f to inspect", len(m.files))
+		}
+		rows = append(rows, row)
+		for _, s := range m.steps[:len(m.steps)-1] {
+			rows = append(rows, item{id: string(s), label: short(s), note: m.value(s)})
+		}
+	}
+	return rows
+}
+
+func (m *wizard) filtered() []item {
+	all := m.items()
+	if m.filter == "" {
+		return all
+	}
+	words := strings.Fields(strings.ToLower(m.filter))
+	return slices.DeleteFunc(all, func(x item) bool {
+		hay := strings.ToLower(x.label + " " + x.id + " " + x.note + " " + x.detail)
+		for _, w := range words {
+			if !strings.Contains(hay, w) {
+				return true
+			}
+		}
+		return false
+	})
+}
+func short(s step) string {
+	if v := map[step]string{name: "Name", starter: "Template", module: "Module", transport: "Transport", database: "Database", keys: "Key-value", tools: "Tools", features: "Features", handlerName: "Handler", kind: "Format", consume: "Listen", publish: "Forward", resourceName: "Collection", route: "Path", fields: "Fields", change: "Publish", event: "Topic", payload: "Payload", stack: "Action"}[s]; v != "" {
+		return v
+	}
+	return string(s)
+}
+func (m *wizard) value(s step) string {
+	p := m.project
+	switch s {
+	case name:
+		return p.ProjectName
+	case starter:
+		return p.Template
+	case module:
+		if p.Module == "" {
+			return p.ProjectName
+		}
+		return p.Module
+	case transport:
+		return p.Transport
+	case database:
+		return p.DB()
+	case keys:
+		return p.KVName()
+	case tools:
+		if len(p.Tools) == 0 {
+			return "none"
+		}
+		return strings.Join(p.Tools, ", ")
+	case features:
+		var active []string
+		for _, x := range m.toggles() {
+			if *x.value {
+				active = append(active, x.label)
+			}
+		}
+		if len(active) == 0 {
+			return "none"
+		}
+		return strings.Join(active, ", ")
+	case handlerName:
+		return m.handler.Name
+	case kind:
+		return m.handler.Type
+	case consume:
+		return m.handler.Consume
+	case publish:
+		if m.handler.Publish == "" {
+			return "consumer only"
+		}
+		return m.handler.Publish
+	case resourceName:
+		return m.resource.Name
+	case route:
+		return m.resource.Route()
+	case fields:
+		return m.resource.Properties
+	case change:
+		if m.resource.Publish == "" {
+			return "no notifications"
+		}
+		return m.resource.Publish
+	case event:
+		return m.topic
+	case payload:
+		return m.data
+	case stack:
+		return "hatch stack " + m.operation
+	}
+	return ""
+}

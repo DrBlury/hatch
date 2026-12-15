@@ -1,0 +1,279 @@
+// Package dev builds and runs a single project process. It never starts
+// Docker, modifies project files, or stops processes it did not launch.
+package dev
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Link struct{ Name, URL string }
+
+type Event struct {
+	Links   []Link
+	State   string
+	Line    string
+	IsError bool
+}
+
+type Options struct {
+	Dir     string
+	Check   func() ([]Link, error)
+	Restart <-chan struct{}
+	Watch   bool
+}
+
+// snapshot watches only inputs that can affect the generated service. Changes
+// to log files, database journals or generated executables never cause a loop.
+func snapshot(dir string) (string, error) {
+	hash := sha256.New()
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != dir && (strings.HasPrefix(name, ".") || name == "vendor" || name == "bin" || name == "node_modules" || name == "dist" || name == "build") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() || strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		switch name {
+		case "go.mod", "go.sum", ".env", "hatch.yaml":
+		default:
+			switch filepath.Ext(name) {
+			case ".go", ".html", ".css", ".js", ".yml", ".yaml", ".json", ".proto":
+			default:
+				return nil
+			}
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(hash, "%s\x00%d\x00%d\n", path, info.Size(), info.ModTime().UnixNano())
+		return nil
+	})
+	return string(hash.Sum(nil)), err
+}
+
+type stream struct {
+	pending string
+	send    func(string)
+}
+
+func (s *stream) Write(p []byte) (int, error) {
+	s.pending += string(p)
+	for {
+		line, tail, ok := strings.Cut(s.pending, "\n")
+		if !ok {
+			break
+		}
+		s.send(strings.TrimSuffix(line, "\r"))
+		s.pending = tail
+	}
+	if len(s.pending) > 65536 {
+		s.flush()
+	}
+	return len(p), nil
+}
+func (s *stream) flush() {
+	if s.pending != "" {
+		s.send(s.pending)
+		s.pending = ""
+	}
+}
+
+type process struct {
+	cmd  *exec.Cmd
+	done chan struct{}
+	err  error
+}
+
+func (p *process) stop() error {
+	if p == nil {
+		return nil
+	}
+	if runtime.GOOS == "windows" {
+		_ = p.cmd.Process.Kill()
+	} else {
+		_ = p.cmd.Process.Signal(os.Interrupt)
+	}
+	timer := time.NewTimer(12 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-p.done:
+		return nil
+	case <-timer.C:
+		_ = p.cmd.Process.Kill()
+		<-p.done
+		return errors.New("service did not stop in 12 seconds and was terminated")
+	}
+}
+
+func launch(dir, binary string, emit func(Event)) (*process, error) {
+	cmd := exec.Command(binary)
+	cmd.Dir = dir
+	cmd.WaitDelay = 2 * time.Second
+	out := &stream{send: func(line string) { emit(Event{Line: line}) }}
+	stderr := &stream{send: func(line string) { emit(Event{Line: line, IsError: true}) }}
+	cmd.Stdout, cmd.Stderr = out, stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	p := &process{cmd: cmd, done: make(chan struct{})}
+	go func() {
+		err := cmd.Wait()
+		out.flush()
+		stderr.flush()
+		p.err = err
+		close(p.done)
+	}()
+	return p, nil
+}
+
+func Run(ctx context.Context, o Options, send func(Event)) (result error) {
+	dir, err := os.MkdirTemp("", "hatch-dev-*")
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, os.RemoveAll(dir)) }()
+	var mu sync.Mutex
+	emit := func(e Event) { mu.Lock(); defer mu.Unlock(); send(e) }
+	state := func(name, line string) { emit(Event{State: name, Line: line}) }
+	report := func(state string, err error) { emit(Event{State: state, Line: err.Error(), IsError: true}) }
+	var current *process
+	var done <-chan struct{}
+	defer func() { result = errors.Join(result, current.stop()) }()
+	var generation int
+	build := func() error {
+		start := time.Now()
+		state("building", "Compiling the service")
+		var links []Link
+		if o.Check != nil {
+			var checkErr error
+			links, checkErr = o.Check()
+			if checkErr != nil {
+				return checkErr
+			}
+		}
+		// Alternate output names. A failed compilation never disturbs the live
+		// binary and Windows can keep its current executable open.
+		binary := filepath.Join(dir, fmt.Sprintf("service-%d.exe", generation%2))
+		cmd := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-o", binary, ".")
+		cmd.WaitDelay = 3 * time.Second
+		cmd.Dir = o.Dir
+		cmd.Env = append(os.Environ(), "GOWORK=off")
+		log := &stream{send: func(line string) { emit(Event{Line: line, IsError: true}) }}
+		cmd.Stdout, cmd.Stderr = log, log
+		err := cmd.Run()
+		log.flush()
+		if err != nil {
+			return fmt.Errorf("compile: %w", err)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if current != nil {
+			state("restarting", "Stopping the previous process")
+			if err = current.stop(); err != nil {
+				report("stopped", err)
+			}
+			current, done = nil, nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		current, err = launch(o.Dir, binary, emit)
+		if err != nil {
+			return err
+		}
+		generation++
+		done = current.done
+		emit(Event{State: "running", Line: fmt.Sprintf("Build %d   ·   %s   ·   PID %d", generation, time.Since(start).Round(time.Millisecond), current.cmd.Process.Pid), Links: links})
+		return nil
+	}
+	var ticker *time.Ticker
+	var ticks <-chan time.Time
+	var signature string
+	if o.Watch {
+		signature, err = snapshot(o.Dir)
+		if err != nil {
+			return err
+		}
+		ticker = time.NewTicker(400 * time.Millisecond)
+		defer ticker.Stop()
+		ticks = ticker.C
+	}
+	rebuild := true
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if rebuild {
+			rebuild = false
+			if err = build(); err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				if !o.Watch {
+					return err
+				}
+				if current != nil {
+					report("last good build", fmt.Errorf("%w. Previous service still running", err))
+				} else {
+					report("build failed", err)
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case _, ok := <-o.Restart:
+			if !ok {
+				o.Restart = nil
+				continue
+			}
+			rebuild = true
+		case <-ticks:
+			next, e := snapshot(o.Dir)
+			if e != nil {
+				if !errors.Is(e, os.ErrNotExist) {
+					report("watch error", e)
+				}
+				continue
+			}
+			if next != signature {
+				signature = next
+				rebuild = true
+			}
+		case <-done:
+			err = current.err
+			current, done = nil, nil
+			if ctx.Err() != nil {
+				return nil
+			}
+			if !o.Watch {
+				return err
+			}
+			if err != nil {
+				report("stopped", fmt.Errorf("service exited: %w", err))
+			} else {
+				state("stopped", "Service exited. Watching for edits.")
+			}
+		}
+	}
+}

@@ -53,13 +53,13 @@ func TestCatalogSelection(t *testing.T) {
 	p.ProjectName = "shop"
 	m := &wizard{steps: []step{starter, module}, project: p, width: 72, height: 22}
 	m.open()
-	key(m, tea.KeyUp)
+	typeText(m, "jjjjj")
 	key(m, tea.KeyEnter)
 	if m.project.Template != "catalog" || len(m.project.Handlers) != 1 || len(m.project.Resources) != 1 {
 		t.Fatalf("missing catalog resources: %+v", m.project)
 	}
 	key(m, tea.KeyShiftTab)
-	key(m, tea.KeyDown)
+	typeText(m, "jj")
 	key(m, tea.KeyEnter)
 	if m.project.Template != "worker" || len(m.project.Handlers) != 0 || len(m.project.Resources) != 0 {
 		t.Fatal("catalog resources leaked into worker")

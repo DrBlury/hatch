@@ -32,8 +32,29 @@ services:
       HTTP_SERVER_ADDRESS: ":8082"
       HTTP_PUBLISHER_URL: http://127.0.0.1:8082/
       {{- end}}
-      {{- if .WithDatabase}}
+      {{- if .SQL}}
+      DATABASE_URL: "{{.SQLURL true}}"
+      {{- else if eq .DB "mongodb"}}
+      MONGO_URL: mongodb://mongo:27017
+      {{- else if .Mongo}}
       MONGO_URL: "${HATCH_COMPOSE_MONGO_URL:-}"
+      {{- end}}
+      {{- if .KVURL true}}
+      KV_URL: "{{.KVURL true}}"
+      {{- end}}
+      {{- if .Tool "jaeger"}}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      TRACING_ENABLED: "true"
+      {{- end}}
+      {{- if .Tool "s3"}}
+      S3_ENDPOINT: http://s3:9000
+      S3_ACCESS_KEY: hatchdev
+      S3_SECRET_KEY: hatch-local-storage
+      S3_REGION: us-east-1
+      S3_BUCKET: hatch-dev
+      {{- end}}
+      {{- if .Tool "mailpit"}}
+      SMTP_ADDRESS: mailpit:1025
       {{- end}}
     {{- if or .WithAPIWeaver .MetricsEnabled .WebUIEnabled (eq .Transport "http")}}
     ports:
@@ -50,7 +71,7 @@ services:
       - "127.0.0.1:${HATCH_HTTP_PORT:-8082}:8082"
       {{- end}}
     {{- end}}
-    {{- if or (eq .Transport "io") (eq .Transport "sqlite")}}
+    {{- if .DataVolume}}
     volumes:
       - data:/data
     {{- end}}
@@ -61,10 +82,22 @@ services:
       timeout: 3s
       retries: 20
     {{- end}}
-    {{- if .Broker}}
+    {{- if or .Broker .DBServer .KVServer}}
     depends_on:
+      {{- if .Broker}}
       broker:
         condition: service_healthy
+      {{- end}}
+      {{- if .DBServer}}
+      {{.DBService}}:
+        condition: service_healthy
+      {{- end}}
+      {{- if .KVServer}}
+      kv:
+        condition: service_healthy
+      {{- end}}
+    {{- end}}
+    {{- if .Broker}}
 
   broker:
     {{- if or (eq .Transport "nats") (eq .Transport "nats-jetstream")}}
@@ -127,10 +160,12 @@ services:
       timeout: 8s
       retries: 15
     {{- end}}
-{{if .WithDatabase}}
+{{if .Mongo}}
   mongo:
     image: mongo:8.0
+    {{- if eq .DB "optional"}}
     profiles: [mongo]
+    {{- end}}
     ports:
       - "127.0.0.1:${HATCH_MONGO_PORT:-27017}:27017"
     volumes:
@@ -141,12 +176,205 @@ services:
       timeout: 5s
       retries: 12
 {{end}}
-{{- if or .WithDatabase (eq .Transport "io") (eq .Transport "sqlite")}}
+{{- if and .SQL .DBServer}}
+  database:
+    {{- if eq .DB "postgres"}}
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: hatch
+      POSTGRES_USER: hatch
+      POSTGRES_PASSWORD: hatch
+    ports:
+      - "127.0.0.1:${HATCH_DB_PORT:-{{.DatabasePort}}}:5432"
+    volumes:
+      - records:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "hatch", "-d", "hatch", "-h", "127.0.0.1"]
+    {{- else if eq .DB "cockroachdb"}}
+    image: cockroachdb/cockroach:v25.2.1
+    command: ["start-single-node", "--insecure", "--store=/cockroach/cockroach-data", "--cache=128MiB", "--max-sql-memory=128MiB"]
+    ports:
+      - "127.0.0.1:${HATCH_DB_PORT:-26257}:26257"
+    volumes:
+      - records:/cockroach/cockroach-data
+    healthcheck:
+      test: ["CMD", "cockroach", "sql", "--insecure", "--execute=SELECT 1"]
+    {{- else}}
+    image: {{if eq .DB "mysql"}}mysql:8.4{{else}}mariadb:11.4{{end}}
+    environment:
+      MYSQL_DATABASE: hatch
+      MYSQL_USER: hatch
+      MYSQL_PASSWORD: hatch
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    ports:
+      - "127.0.0.1:${HATCH_DB_PORT:-3306}:3306"
+    volumes:
+      - records:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "{{.DB}}", "--host=127.0.0.1", "--user=hatch", "--password=hatch", "--database=hatch", "-e", "SELECT 1"]
+    {{- end}}
+      interval: 3s
+      timeout: 5s
+      retries: 30
+{{end}}
+{{- if .KVServer}}
+  kv:
+    {{- if .Redis}}
+    image: {{if eq .KV "valkey"}}valkey/valkey:9.1.0-alpine{{else}}redis:7.4-alpine{{end}}
+    command: ["{{.KV}}-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${HATCH_KV_PORT:-6379}:6379"
+    volumes:
+      - keys:/data
+    healthcheck:
+      test: ["CMD", "{{.KV}}-cli", "ping"]
+    {{- else if eq .KV "memcached"}}
+    image: memcached:1.6-alpine
+    command: ["memcached", "-m", "64", "-U", "0"]
+    ports:
+      - "127.0.0.1:${HATCH_KV_PORT:-11211}:11211"
+    healthcheck:
+      test: ["CMD-SHELL", "printf 'version\\r\\nquit\\r\\n' | nc -w 2 127.0.0.1 11211 | grep VERSION"]
+    {{- else}}
+    image: nats:2.11-alpine
+    command: ["-js", "-m", "8222", "-sd", "/data"]
+    ports:
+      - "127.0.0.1:${HATCH_KV_PORT:-{{.KVPort}}}:4222"
+    volumes:
+      - keys:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8222/healthz"]
+    {{- end}}
+      interval: 3s
+      timeout: 5s
+      retries: 20
+{{end}}
+{{- if .Tool "mailpit"}}
+  mailpit:
+    image: axllent/mailpit:v1.26
+    ports:
+      - "127.0.0.1:${HATCH_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${HATCH_MAILPIT_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 3s
+      timeout: 5s
+      retries: 15
+{{end}}
+{{- if .Tool "s3"}}
+  s3:
+    image: rustfs/rustfs:1.0.0
+    environment:
+      RUSTFS_ACCESS_KEY: hatchdev
+      RUSTFS_SECRET_KEY: hatch-local-storage
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_VOLUMES: /data
+    volumes:
+      - objects:/data
+    ports:
+      - "127.0.0.1:${HATCH_S3_PORT:-9000}:9000"
+      - "127.0.0.1:${HATCH_S3_CONSOLE_PORT:-9001}:9001"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9000/health"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+{{end}}
+{{- if .Tool "adminer"}}
+  adminer:
+    image: adminer:5-standalone
+    environment:
+      ADMINER_DEFAULT_SERVER: database
+    depends_on:
+      database:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HATCH_ADMINER_PORT:-8083}:8080"
+{{end}}
+{{- if .Tool "redis-commander"}}
+  redis-commander:
+    image: ghcr.io/joeferner/redis-commander@sha256:5c66e8f8bd640169f1adf9138d3ec5b6449a1553fcb25e0eeea6c6934b07e1bc
+    environment:
+      REDIS_HOSTS: hatch:kv:6379
+    depends_on:
+      kv:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HATCH_REDIS_COMMANDER_PORT:-8084}:8081"
+{{end}}
+{{- if .Tool "jaeger"}}
+  jaeger:
+    image: jaegertracing/all-in-one:1.76.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${HATCH_JAEGER_PORT:-16686}:16686"
+      - "127.0.0.1:${HATCH_OTLP_PORT:-4318}:4318"
+{{end}}
+{{- if .Tool "prometheus"}}
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports:
+      - "127.0.0.1:${HATCH_PROMETHEUS_PORT:-9091}:9090"
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/hatch.yml:ro
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    environment:
+      MODE: "${HATCH_SCRAPE_MODE:-compose}"
+      TARGET_PORT: "${METRICS_PORT:-9090}"
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        host=service
+        if [ "$$MODE" = native ]; then host=host.docker.internal; fi
+        sed "s/service:9090/$$host:$$TARGET_PORT/" /etc/prometheus/hatch.yml > /tmp/prometheus.yml
+        exec /bin/prometheus --config.file=/tmp/prometheus.yml --storage.tsdb.path=/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+{{end}}
+{{- if .Tool "grafana"}}
+  grafana:
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: hatch-local-only
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/hatch/overview.json
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    volumes:
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/grafana/overview.json:/etc/hatch/overview.json:ro
+    ports:
+      - "127.0.0.1:${HATCH_GRAFANA_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+{{end}}
+{{- if or .Mongo .DBServer .DataVolume .Redis (eq .KV "nats") (.Tool "s3")}}
 volumes:
-  {{- if .WithDatabase}}
+  {{- if .Mongo}}
   receipts:
+  {{- else if .DBServer}}
+  records:
   {{- end}}
-  {{- if or (eq .Transport "io") (eq .Transport "sqlite")}}
+  {{- if .DataVolume}}
   data:
+  {{- end}}
+  {{- if or .Redis (eq .KV "nats")}}
+  keys:
+  {{- end}}
+  {{- if .Tool "s3"}}
+  objects:
   {{- end}}
 {{- end}}

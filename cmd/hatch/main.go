@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -9,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/drblury/hatch/internal/commands"
+	"github.com/drblury/hatch/internal/ui"
 )
 
 var (
@@ -50,6 +52,9 @@ func main() {
 	root.SetOut(os.Stdout)
 	root.SetErr(os.Stderr)
 	if err := root.ExecuteContext(ctx); err != nil {
+		if errors.Is(err, ui.ErrCanceled) {
+			return
+		}
 		fmt.Fprintln(os.Stderr, "hatch:", err)
 		os.Exit(1)
 	}

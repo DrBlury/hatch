@@ -16,7 +16,8 @@ import (
 )
 
 func NewInitCmd() *cobra.Command {
-	var starter, transport, module, from string
+	var starter, transport, module, from, database, kv string
+	var tools []string
 	var interactive, dry, skip bool
 	var features scaffold.Features
 	cmd := &cobra.Command{
@@ -28,6 +29,9 @@ func NewInitCmd() *cobra.Command {
 	f.StringVar(&starter, "template", "worker", "Starter ("+strings.Join(scaffold.StarterNames(), ", ")+")")
 	f.StringVar(&from, "from", "", "Replay a saved hatch.yaml")
 	f.StringVarP(&transport, "transport", "t", "", "Event transport ("+strings.Join(serviceconfig.Transports, ", ")+")")
+	f.StringVar(&database, "database", "", "Application storage ("+strings.Join(scaffold.IDs(scaffold.Databases), ", ")+")")
+	f.StringVar(&kv, "kv", "", "Key-value store ("+strings.Join(scaffold.IDs(scaffold.KeyValues), ", ")+")")
+	f.StringSliceVar(&tools, "tools", nil, "Local tools ("+strings.Join(scaffold.IDs(scaffold.DeveloperTools), ", ")+")")
 	f.StringVar(&module, "module", "", "Go module path (defaults to the project name)")
 	f.BoolVarP(&interactive, "interactive", "i", false, "Open the wizard, also used when no name is supplied")
 	f.BoolVar(&dry, "dry-run", false, "Render and list files without writing or downloading")
@@ -37,6 +41,7 @@ func NewInitCmd() *cobra.Command {
 		field      func(*scaffold.Features) *bool
 	}
 	options := []option{
+		{"with-kv-api", "Expose GET, PUT and DELETE on /kv/{key}", func(v *scaffold.Features) *bool { return &v.WithKVAPI }},
 		{"with-api", "APIWeaver HTTP API", func(v *scaffold.Features) *bool { return &v.WithAPIWeaver }},
 		{"with-probes", "Health, readiness, version and OpenAPI routes", func(v *scaffold.Features) *bool { return &v.WithInfraEndpoints }},
 		{"with-examples", "Example message and receipt handlers", func(v *scaffold.Features) *bool { return &v.WithExamples }},
@@ -49,7 +54,13 @@ func NewInitCmd() *cobra.Command {
 	for _, o := range options {
 		f.BoolVar(o.field(&features), o.flag, false, o.desc+" (defaults to template setting)")
 	}
+	complete(cmd, "transport", serviceconfig.Transports)
+	complete(cmd, "template", scaffold.StarterNames())
+	complete(cmd, "database", scaffold.IDs(scaffold.Databases))
+	complete(cmd, "kv", scaffold.IDs(scaffold.KeyValues))
+	complete(cmd, "tools", scaffold.IDs(scaffold.DeveloperTools))
 	cmd.MarkFlagsMutuallyExclusive("from", "template")
+	cmd.MarkFlagsMutuallyExclusive("database", "with-database")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		p, err := scaffold.Preset(starter)
 		if from != "" {
@@ -78,6 +89,31 @@ func NewInitCmd() *cobra.Command {
 				*o.field(&p.Features) = *o.field(&features)
 			}
 		}
+		if f.Changed("database") {
+			if database == "" {
+				return errors.New("choose --database memory to skip persistence")
+			}
+			p.SelectDatabase(database)
+		}
+		if f.Changed("with-database") {
+			p.Database = ""
+		}
+		if f.Changed("kv") {
+			p.KV = kv
+		}
+		if f.Changed("tools") {
+			p.Tools = tools
+		}
+		if p.WithKVAPI && f.Changed("with-api") && !p.WithAPIWeaver {
+			return errors.New("--with-kv-api requires the HTTP API")
+		}
+		if (p.Tool("grafana") || p.Tool("prometheus")) && f.Changed("with-metrics") && !p.MetricsEnabled {
+			return errors.New("--tools prometheus requires --with-metrics")
+		}
+		if p.Tool("jaeger") && f.Changed("with-otel") && !p.WithOTEL {
+			return errors.New("--tools jaeger requires --with-otel")
+		}
+		p.Resolve()
 		if p.WithInfraEndpoints && !f.Changed("with-api") {
 			p.WithAPIWeaver = true
 		}
@@ -85,7 +121,7 @@ func NewInitCmd() *cobra.Command {
 			if !ui.Interactive() {
 				return errors.New("interactive setup needs a terminal, or provide a name such as hatch init shop --template orders")
 			}
-			p, err = ui.Init(p)
+			p, err = ui.Init(p, terminalOptions(cmd, dry))
 			if err != nil {
 				return err
 			}
@@ -103,7 +139,9 @@ func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool) error
 	if err != nil {
 		return err
 	}
-	cmd.Printf("%s   /   %s   ·   %s\n", p.ProjectName, p.Template, p.Transport)
+	if dry || !ui.AutoLaunch() {
+		cmd.Printf("%s   /   %s   ·   %s\n", p.ProjectName, p.Template, p.Transport)
+	}
 	if dry {
 		for _, name := range files.Names() {
 			cmd.Printf("  %s\n", name)
@@ -114,43 +152,54 @@ func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool) error
 		cmd.Println("Dry run complete. No files written.")
 		return nil
 	}
-	if err = installProject(cmd.Context(), p.ProjectName, files, skip); err != nil {
+	if err = installProject(cmd.Context(), p.ProjectName, files, skip, terminalOptions(cmd, dry).NoMotion); err != nil {
 		return err
 	}
-	cmd.Printf("Created %s\n\n  cd %s\n", p.Module, p.ProjectName)
+	fileCount := len(files)
+	if !skip {
+		fileCount++
+	}
+	cmd.Println(ui.Created(p, fileCount))
+	cmd.Println("  cd " + p.ProjectName)
 	if skip {
 		cmd.Println("  go mod tidy")
 	}
-	if sample := p.SampleMessage(); sample != "" {
-		cmd.Println("  " + sample)
-	} else if len(p.Handlers) == 0 {
+	if p.SampleMessage() == "" && len(p.Handlers) == 0 && !p.WithKVAPI {
 		cmd.Println("  # Optional first handler")
 		cmd.Println("  hatch add First --type json --consume events.in")
 	}
-	if p.Broker() {
-		cmd.Println("  docker compose up -d --wait broker")
+	if p.HasServices() {
+		cmd.Println("  hatch stack deps")
 	}
-	cmd.Println("  go run .")
+	cmd.Println("  hatch dev")
+	if sample := p.SampleMessage(); sample != "" {
+		cmd.Println("\n" + ui.Heading("Try an isolated event"))
+		cmd.Println("  " + sample)
+	}
 	if request := p.SampleRequest(); request != "" {
-		cmd.Println("\nIn another terminal")
+		cmd.Println("\n" + ui.Heading("Send a request in another terminal"))
 		cmd.Println("  " + request)
 	}
-	if !p.Submissions() && len(p.Resources) == 0 && len(p.Endpoints) == 0 && p.WithAPIWeaver {
+	if !p.Submissions() && !p.WithKVAPI && len(p.Resources) == 0 && len(p.Endpoints) == 0 && p.WithAPIWeaver {
 		cmd.Println("\n  Add a resource with hatch api add-resource Ticket --path /tickets --properties title:string:required")
 	}
+	if p.WebUIEnabled || p.MetricsEnabled || p.WithInfraEndpoints || len(p.Tools) > 0 {
+		cmd.Println("\n" + ui.Heading("Local addresses"))
+	}
 	if p.WebUIEnabled {
-		cmd.Println("\n  Dashboard   http://localhost:8081/")
+		cmd.Println("  Dashboard          http://localhost:8081/")
 	}
 	if p.MetricsEnabled {
-		cmd.Println("  Metrics     http://localhost:9090/metrics")
+		cmd.Println("  Metrics            http://localhost:9090/metrics")
 	}
 	if p.WithInfraEndpoints {
-		cmd.Println("  OpenAPI     http://localhost:8080/info/openapi.html")
+		cmd.Println("  OpenAPI            http://localhost:8080/info/openapi.html")
 	}
+	printTools(cmd, p, p.ProjectName, false)
 	return nil
 }
 
-func installProject(ctx context.Context, name string, files scaffold.Files, skip bool) error {
+func installProject(ctx context.Context, name string, files scaffold.Files, skip, still bool) error {
 	if err := scaffold.ValidateName(name); err != nil {
 		return err
 	}
@@ -169,7 +218,9 @@ func installProject(ctx context.Context, name string, files scaffold.Files, skip
 	}
 	if !skip {
 		spinner := ui.NewSpinner("Resolving Go dependencies")
-		spinner.Start()
+		if !still {
+			spinner.Start()
+		}
 		tidy := exec.CommandContext(ctx, "go", "mod", "tidy")
 		tidy.Dir = tmp
 		tidy.Env = append(os.Environ(), "GOWORK=off")

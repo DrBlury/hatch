@@ -1,0 +1,96 @@
+package commands
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/drblury/hatch/internal/dev"
+	"github.com/drblury/hatch/internal/scaffold"
+	"github.com/drblury/hatch/internal/serviceconfig"
+	"github.com/drblury/hatch/internal/ui"
+	"github.com/spf13/cobra"
+)
+
+func devCmd() *cobra.Command {
+	var plain, watch bool
+	cmd := &cobra.Command{
+		Use: "dev", Short: "Run the service and rebuild when source files change", Args: cobra.NoArgs,
+		Long: "Build and run the current project. A failed compilation keeps the previous service running. Start any brokers and databases with hatch stack deps first.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir, err := findProjectRoot()
+			if err != nil {
+				return err
+			}
+			p, err := scaffold.LoadProject(filepath.Join(dir, scaffold.Manifest))
+			if err != nil {
+				return err
+			}
+			if err = p.Validate(); err != nil {
+				return err
+			}
+			opts := dev.Options{Dir: dir, Watch: watch, Check: func() ([]dev.Link, error) {
+				path := filepath.Join(dir, ".env")
+				c, err := effectiveConfig(path, true)
+				if err != nil {
+					return nil, err
+				}
+				values, _ := serviceconfig.ReadEnv(path)
+				return devLinks(p, c, values), nil
+			}}
+			if ui.AutoLaunch() && watch && !plain {
+				info := []string{p.Template, p.Transport, p.DB()}
+				if p.HasKV() {
+					info = append(info, p.KV)
+				}
+				if p.HasServices() {
+					info = append(info, "Dependencies via hatch stack deps")
+				}
+				return ui.Develop(cmd.Context(), opts, p.ProjectName, strings.Join(info, "  ·  "), terminalOptions(cmd, false).NoMotion)
+			}
+			return dev.Run(cmd.Context(), opts, func(e dev.Event) {
+				if e.State != "" {
+					cmd.PrintErrln("hatch  ·  " + e.State + "  ·  " + e.Line)
+					return
+				}
+				if e.IsError {
+					cmd.PrintErrln(e.Line)
+				} else {
+					cmd.Println(e.Line)
+				}
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&plain, "plain", false, "Stream plain logs, including when attached to a terminal")
+	cmd.Flags().BoolVar(&watch, "watch", true, "Rebuild on source, contract and environment changes")
+	return cmd
+}
+
+// Only expose local addresses in the console. Connection strings may contain
+// secrets and must stay in the environment.
+func devLinks(p scaffold.Project, c *serviceconfig.Config, values map[string]string) []dev.Link {
+	var links []dev.Link
+	add := func(name string, port int, path string) {
+		if port > 0 && port <= 65535 {
+			links = append(links, dev.Link{Name: name, URL: fmt.Sprintf("http://localhost:%d%s", port, path)})
+		}
+	}
+	if c.Protoflow.WebUIEnabled {
+		add("Dashboard", c.Protoflow.WebUIPort, "/")
+	}
+	if p.WithInfraEndpoints {
+		add("API explorer", c.ServerPort, "/info/openapi.html")
+		add("Readiness", c.ServerPort, "/readyz")
+	} else if p.WithAPIWeaver {
+		add("API base", c.ServerPort, "/")
+	}
+	if c.Protoflow.MetricsEnabled {
+		add("Metrics", c.Protoflow.MetricsPort, "/metrics")
+	}
+	for _, tool := range scaffold.DeveloperTools {
+		if p.Tool(tool.ID) {
+			add(tool.Name, toolPort(tool.ID, values), "/")
+		}
+	}
+	return links
+}

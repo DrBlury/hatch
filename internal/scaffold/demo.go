@@ -8,6 +8,8 @@ func (p Project) SampleMessage() string {
 	switch {
 	case p.Orders():
 		return `hatch try orders.created --data '{"id":"demo","sku":"clay","quantity":3,"unit_price_cents":1299}'`
+	case p.Template == "cache":
+		return `hatch try cache.put --data '{"key":"greeting","value":"hello","ttl_seconds":60}'`
 	case p.Worker():
 		return `hatch try jobs.in --data '{"id":"one","message":"hello"}'`
 	case p.Examples():
@@ -36,6 +38,8 @@ func (p Project) SampleRequest() string {
 		return `curl -i http://localhost:8080/orders -H 'Content-Type: application/json' -d '{"sku":"clay","quantity":3,"unit_price_cents":1299}'`
 	case p.Examples():
 		return `curl -i http://localhost:8080/examples -H 'Content-Type: application/json' -d '{"name":"hello"}'`
+	case p.WithKVAPI:
+		return `curl -i -X PUT http://localhost:8080/kv/greeting -H 'Content-Type: application/json' -d '{"value":"hello","ttl_seconds":60}'`
 	case len(p.Resources) > 0:
 		if p.Template == "catalog" && p.Resources[0].Name == "Product" {
 			return `curl -i http://localhost:8080/products -H 'Content-Type: application/json' -d '{"sku":"clay","title":"Sculpting clay","price_cents":1299}'`

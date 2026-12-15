@@ -1,0 +1,83 @@
+package kv
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"testing"
+	"time"
+	{{if eq .KV "bbolt"}}
+	"path/filepath"
+	{{end}}
+)
+
+func TestKeys(t *testing.T) {
+	ctx := t.Context()
+	s := NewMemory()
+	t.Cleanup(func() { _ = s.Close() })
+	data := []byte("hello")
+	if err := s.Set(ctx, "a", data, 0); err != nil {
+		t.Fatal(err)
+	}
+	data[0] = 'x'
+	got, err := s.Get(ctx, "a")
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("read: %q %v", got, err)
+	}
+	got[0] = 'z'
+	got, err = s.Get(ctx, "a")
+	if err != nil || string(got) != "hello" {
+		t.Fatal("caller mutated key")
+	}
+	for _, key := range []string{"", "a/b", "a b", "a.b", "*"} {
+		if !errors.Is(s.Set(ctx, key, data, time.Second), ErrInvalid) {
+			t.Errorf("accepted %q", key)
+		}
+	}
+	if !errors.Is(s.Set(ctx, "a", data, -time.Second), ErrInvalid) {
+		t.Fatal("accepted negative TTL")
+	}
+	if err = s.Delete(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Get(ctx, "a"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted key: %v", err)
+	}
+	expired := pack(data, time.Second)
+	binary.BigEndian.PutUint64(expired, 1)
+	if _, err = unpack(expired); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expired key: %v", err)
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if err = s.Set(stopped, "a", data, 0); !errors.Is(err, context.Canceled) {
+		t.Fatal("ignored cancellation")
+	}
+}
+
+{{if eq .KV "bbolt"}}
+func TestReopen(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "keys.db")
+	ctx := t.Context()
+	store, err := Open(ctx, name, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Set(ctx, "one", []byte("two"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(ctx, name, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	b, err := store.Get(ctx, "one")
+	if err != nil || string(b) != "two" {
+		t.Fatalf("read after reopen: %q %v", b, err)
+	}
+}
+
+{{end}}

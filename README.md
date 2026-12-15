@@ -6,7 +6,14 @@
 
 **Build an event-driven Go service from your terminal.** Choose a starter, send an event and follow it through [Protoflow](https://github.com/DrBlury/protoflow) handlers. Hatch writes an ordinary Go module with tests, a Dockerfile and a recipe you can reuse.
 
-[Quick start](#quick-start) · [Starters](#choose-a-starter) · [Recipes](#reuse-a-recipe) · [Guide](docs/GETTING_STARTED.md) · [Architecture](docs/ARCHITECTURE.md)
+[Quick start](#quick-start) · [Terminal](docs/CHARM_INTEGRATION.md) · [Starters](#choose-a-starter) · [Integrations](docs/INTEGRATIONS.md) · [Recipes](#reuse-a-recipe) · [Guide](docs/GETTING_STARTED.md)
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/terminal.png">
+  <img src="assets/terminal.gif" alt="Hatch builds a storefront with NATS JetStream, PostgreSQL and Redis and previews the project before creating it">
+</picture>
+
+*The terminal builder in action. Press `/` to filter, `Space` to toggle a tool and `Ctrl+R` to jump to review. Inspect the file list with `f`.*
 
 ## Quick start
 
@@ -14,10 +21,16 @@ Install with Go 1.26 or newer. Put your Go binary directory on `PATH`.
 
 ```sh
 go install github.com/drblury/hatch/cmd/hatch@main
+hatch
+```
+
+Choose **Create a service** to build interactively. For a first run with live traffic and no external servers, use these commands.
+
+```sh
 hatch init storefront --template orders --with-simulator
 cd storefront
 hatch doctor
-go run .
+hatch dev
 ```
 
 Open the [live dashboard](http://localhost:8081/). The simulator sends a message every five seconds. In another terminal, submit an order.
@@ -37,11 +50,11 @@ The API returns `202 Accepted` with a `Location` header. GET that path to read t
 
 *Captured from a generated service processing orders. Filter by handler or topic, open a row for latency and throughput, or pause updates to inspect a sample.*
 
-The [OpenAPI document](http://localhost:8080/info/openapi.html), [readiness probe](http://localhost:8080/readyz) and [Prometheus metrics](http://localhost:9090/metrics) are available while the service runs. Press Ctrl+C to stop.
+The [OpenAPI document](http://localhost:8080/info/openapi.html), [readiness probe](http://localhost:8080/readyz) and [Prometheus metrics](http://localhost:9090/metrics) are available while the service runs. While `hatch dev` runs, press `Tab` for local URLs, `/` to filter logs and `q` to stop. Save an edit to rebuild. A compile error leaves the previous service running. You can also start the Go module directly with `go run .`.
 
 ## Choose a starter
 
-Run `hatch init` for interactive setup or `hatch templates show orders` to inspect a starter. All six run locally with the default in-memory channel.
+Run `hatch init` for interactive setup or `hatch templates show orders` to inspect a starter. All seven run locally with the default in-memory channel.
 
 | Starter | What you can do immediately |
 | --- | --- |
@@ -51,8 +64,31 @@ Run `hatch init` for interactive setup or `hatch templates show orders` to inspe
 | `api` | POST a named job to `/examples` and look up its processed receipt. |
 | `orders` | Submit an order over HTTP, calculate the price in integer cents and retrieve the result. |
 | `catalog` | Create, list, read, replace and delete products. Protect changes with ETags and consume `products.changed` events. |
+| `cache` | Store expiring strings at `/kv/{key}` or process `cache.put` events and emit `cache.stored`. |
 
 Choose a transport with `--transport`. Use `channel`, `io`, `sqlite` or `http` locally, or start a generated Docker Compose stack for `nats`, `nats-jetstream`, `rabbitmq`, `kafka`, `postgres` or `aws`. The AWS development stack runs SNS and SQS through Moto.
+
+## Connect your local stack
+
+Choose storage independently from message delivery. Hatch generates Go adapters, configuration, readiness checks and a matching Compose file. Try `hatch integrations` for the full list.
+
+```sh
+hatch init market --template catalog --database postgres \
+  --kv redis --with-kv-api --tools adminer,redis-commander,mailpit,jaeger,grafana
+cd market
+hatch stack deps
+hatch dev
+```
+
+| Choose | Available integrations |
+| --- | --- |
+| `--database` | SQLite, PostgreSQL, MySQL, MariaDB, CockroachDB, MongoDB, memory |
+| `--kv` | In-process memory, bbolt, Redis, Valkey, Memcached, NATS JetStream KV |
+| `--tools` | Mailpit, S3-compatible RustFS, Adminer, Redis Commander, Jaeger, Prometheus, Grafana |
+
+`hatch stack deps` starts dependencies for native development. `hatch stack up` runs the whole application in containers. Stop it with `hatch stack down` to keep named volumes. The [integration guide](docs/INTEGRATIONS.md) covers credentials, ports, sample requests and storage behavior.
+
+**Local development only.** The example endpoints have no built-in authentication. Select `--kv` alone to give handlers a store without adding HTTP routes. The `cache` starter and `--with-kv-api` enable the HTTP interface.
 
 ## Extend a service
 
@@ -75,7 +111,7 @@ hatch inspect
 hatch doctor
 ```
 
-Restart the service after generating code. The resource uses memory by default. In a service with database support, set `MONGO_URL` to persist records across restarts. See [the resource guide](docs/GETTING_STARTED.md#work-with-stored-records) for paging, conditional updates and change delivery.
+`hatch dev` picks up the new code automatically. Collections use the selected application database. The default `orders` service starts in memory and can switch to MongoDB with `MONGO_URL`. See [the resource guide](docs/GETTING_STARTED.md#work-with-stored-records) for paging, conditional updates and change delivery.
 
 ## Reuse a recipe
 
@@ -86,13 +122,15 @@ cd ..
 hatch init wholesale --from storefront/hatch.yaml --module example.com/wholesale --dry-run
 ```
 
-Three recipes ship with this repository. From the repository root, run `hatch init --from examples/support.yaml` to try the first.
+From the repository root, run `hatch init --from examples/support.yaml` to try the first recipe.
 
 | Recipe | Flow |
 | --- | --- |
 | [Support tickets](examples/support.yaml) | Store a ticket, publish changes and log each notification. |
 | [Fulfillment](examples/fulfillment.yaml) | Price an order and expose a validated shipment endpoint. |
 | [Protobuf relay](examples/relay.yaml) | Forward Protobuf messages between two NATS JetStream subjects. |
+| [Local cache](examples/keyring.yaml) | Store expiring keys in a bbolt file without starting any containers. |
+| [Workshop](examples/workshop.yaml) | Process orders with PostgreSQL, Redis and all seven tools. |
 
 ## Development
 
@@ -103,6 +141,6 @@ go install ./cmd/hatch
 go test ./...
 ```
 
-Use `go test -short ./...` for a fast generator check. The full suite also builds and exercises generated modules. Opt into the Docker tests with `task integration`. See the [contributing guide](CONTRIBUTING.md) for individual transports, CI and snapshot builds.
+Use `go test -short ./...` for a fast generator check. The full suite also builds and exercises generated modules. Use `task integration` for live transports and `task stores` for databases, key-value stores and tools. See the [contributing guide](CONTRIBUTING.md) for individual transports, CI and snapshot builds.
 
-[MIT license](LICENSE) · [Protoflow](https://github.com/DrBlury/protoflow) · [APIWeaver](https://github.com/DrBlury/apiweaver)
+[Architecture](docs/ARCHITECTURE.md) · [MIT license](LICENSE) · [Protoflow](https://github.com/DrBlury/protoflow) · [APIWeaver](https://github.com/DrBlury/apiweaver)

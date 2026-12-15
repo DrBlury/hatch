@@ -55,7 +55,7 @@ async function startService(t) {
   // The container runs as a different user from the mounted checkout. This temporary
   // test fixture needs no VCS stamp. Release and normal builds retain theirs.
   execFileSync("go", ["build", "-buildvcs=false", "-o", hatch, "./cmd/hatch"], { cwd: root, env });
-  execFileSync(hatch, ["init", "dispatch", "--template", "orders", "--with-simulator"], { cwd: dir, env });
+  execFileSync(hatch, ["init", "dispatch", "--template", "orders", "--with-simulator", "--kv", "memory", "--with-kv-api"], { cwd: dir, env });
   execFileSync(
     hatch,
     [
@@ -171,6 +171,22 @@ async function explorer(p, api, width) {
   await select("GET /tickets/{id}");
   await p.locator("#params input").first().fill(ticket.id);
   await send(404);
+
+  await select("PUT /kv/{key}");
+  assert.equal(await p.locator("#params input").first().inputValue(), "greeting");
+  assert.equal(JSON.parse(await p.locator("#body").inputValue()).value, "hello");
+  await send(204);
+  await select("GET /kv/{key}");
+  await send(200);
+  assert.deepEqual(JSON.parse(await p.locator("#output").innerText()), {key: "greeting", value: "hello"});
+  await select("DELETE /kv/{key}");
+  assert.equal(await p.locator("#params input").first().inputValue(), "");
+  await p.locator("#params input").first().fill("greeting");
+  p.once("dialog", (d) => d.accept());
+  await send(204);
+  await select("GET /kv/{key}");
+  await send(404);
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width);
 }
 
 test("generated monitoring and API pages", async (t) => {

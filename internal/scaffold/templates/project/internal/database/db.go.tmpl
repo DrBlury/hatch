@@ -30,14 +30,12 @@ func NewDatabase(cfg *Config, logger *slog.Logger, ctx context.Context) (*Databa
 
 	client, err := mongo.Connect(ctx, clientOpts)
 	if err != nil {
-		logger.Error("MongoDB connection failed", "error", err)
-		return nil, err
+		return nil, errors.New("cannot initialize MongoDB, check connection settings")
 	}
 	// Ping the database to verify connection
 	if err := client.Ping(ctx, nil); err != nil {
 		_ = client.Disconnect(context.Background())
-		logger.Error("MongoDB ping failed", "error", err)
-		return nil, err
+		return nil, errors.New("cannot reach MongoDB, check MONGO_URL and start local dependencies")
 	}
 	logger.Info("Connected to MongoDB successfully")
 	return &Database{

@@ -1,0 +1,63 @@
+package kv
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+)
+
+type bucket struct {
+	conn  *nats.Conn
+	store jetstream.KeyValue
+}
+
+func connect(ctx context.Context, address, name string) (backend, error) {
+	conn, err := nats.Connect(address, nats.Timeout(4*time.Second), nats.Name(name+"-kv"))
+	if err != nil {
+		return nil, err
+	}
+	js, err := jetstream.New(conn)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	id := fmt.Sprintf("hatch_%x", sha256.Sum256([]byte(name)))
+	store, err := js.KeyValue(ctx, id)
+	if errors.Is(err, jetstream.ErrBucketNotFound) {
+		store, err = js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: id, Storage: jetstream.FileStorage, History: 1})
+		if errors.Is(err, jetstream.ErrBucketExists) {
+			store, err = js.KeyValue(ctx, id)
+		}
+	}
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return &bucket{conn, store}, nil
+}
+func (b *bucket) Ping(ctx context.Context) error { _, err := b.store.Status(ctx); return err }
+func (b *bucket) Close() error                   { b.conn.Close(); return nil }
+func (b *bucket) write(ctx context.Context, k string, v []byte, ttl time.Duration) error {
+	_, err := b.store.Put(ctx, k, pack(v, ttl))
+	return err
+}
+func (b *bucket) read(ctx context.Context, k string) ([]byte, error) {
+	entry, err := b.store.Get(ctx, k)
+	if errors.Is(err, jetstream.ErrKeyNotFound) || errors.Is(err, jetstream.ErrKeyDeleted) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	data, err := unpack(entry.Value())
+	if err != nil {
+		_ = b.store.Delete(ctx, k, jetstream.LastRevision(entry.Revision()))
+	}
+	return data, err
+}
+func (b *bucket) remove(ctx context.Context, k string) error { return b.store.Delete(ctx, k) }

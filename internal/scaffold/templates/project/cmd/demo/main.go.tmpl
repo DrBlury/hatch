@@ -1,0 +1,87 @@
+// Command demo checks the local developer tools without starting the service.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+	{{if .Tool "s3"}}
+	"bytes"
+	"crypto/rand"
+	"io"
+	"net/url"
+	{{end}}
+	"{{.Module}}/internal/app"
+	"{{.Module}}/internal/devtools"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	if len(os.Args) != 2 {
+		return errors.New("usage: go run ./cmd/demo {{if .Tool "mailpit"}}mail{{if .Tool "s3"}}|{{end}}{{end}}{{if .Tool "s3"}}s3{{end}}")
+	}
+	cfg, err := app.LoadConfig()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	switch os.Args[1] {
+	{{if .Tool "mailpit"}}
+	case "mail":
+		if err := devtools.SendPreview(ctx, cfg.SMTPAddress, "{{.ProjectName}} preview", "The local inbox is connected to {{.ProjectName}}."); err != nil {
+			return err
+		}
+		fmt.Println("Delivered a preview to the local Mailpit inbox.")
+		return nil
+		{{end}}
+		{{if .Tool "s3"}}
+	case "s3":
+		u, err := url.Parse(cfg.S3Endpoint)
+		if err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" && u.Hostname() != "::1" && u.Hostname() != "s3") {
+			return errors.New("the round trip requires a local S3_ENDPOINT")
+		}
+		store := devtools.NewObjects(cfg)
+		if err = store.EnsureBucket(ctx); err != nil {
+			return err
+		}
+		key := "test/" + rand.Text()
+		data := []byte("{{.ProjectName}} object storage test")
+		if err = store.Put(ctx, key, data); err != nil {
+			return err
+		}
+		if err = errors.Join(verify(ctx, store, key, data), store.Delete(ctx, key)); err != nil {
+			return err
+		}
+		fmt.Println("Uploaded, read back and deleted one local object.")
+		return nil
+		{{end}}
+	}
+	return errors.New("unknown demo command")
+}
+
+{{if .Tool "s3"}}
+func verify(ctx context.Context, store *devtools.Objects, key string, want []byte) error {
+	stream, err := store.Open(ctx, key)
+	if err != nil {
+		return err
+	}
+	data, err := io.ReadAll(io.LimitReader(stream, int64(len(want)+1)))
+	if err = errors.Join(err, stream.Close()); err != nil {
+		return err
+	}
+	if !bytes.Equal(data, want) {
+		return errors.New("stored object was changed")
+	}
+	return nil
+}
+
+{{end}}

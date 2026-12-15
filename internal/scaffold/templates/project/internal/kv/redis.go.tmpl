@@ -1,0 +1,37 @@
+package kv
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+)
+
+type remote struct {
+	db     *redis.Client
+	prefix string
+}
+
+func connect(_ context.Context, address, name string) (backend, error) {
+	options, err := redis.ParseURL(address)
+	if err != nil {
+		return nil, err
+	}
+	options.DialTimeout = 3 * time.Second
+	options.ContextTimeoutEnabled = true
+	return &remote{redis.NewClient(options), name + ":"}, nil
+}
+func (r *remote) Ping(ctx context.Context) error { return r.db.Ping(ctx).Err() }
+func (r *remote) Close() error                   { return r.db.Close() }
+func (r *remote) write(ctx context.Context, k string, v []byte, ttl time.Duration) error {
+	return r.db.Set(ctx, r.prefix+k, v, ttl).Err()
+}
+func (r *remote) read(ctx context.Context, k string) ([]byte, error) {
+	b, err := r.db.Get(ctx, r.prefix+k).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil, ErrNotFound
+	}
+	return b, err
+}
+func (r *remote) remove(ctx context.Context, k string) error { return r.db.Del(ctx, r.prefix+k).Err() }

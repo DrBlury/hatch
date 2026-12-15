@@ -1,0 +1,49 @@
+x-hatch-path: /kv/{key}
+parameters:
+  - name: key
+    in: path
+    required: true
+    schema: {type: string, pattern: '^[a-zA-Z0-9_-]{1,120}$', example: greeting}
+get:
+  operationId: getKey
+  summary: Read a value before it expires
+  tags: [Keys]
+  responses:
+    "200":
+      description: Stored value
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [key, value]
+            properties:
+              key: {type: string}
+              value: {type: string}
+    "404": {description: Missing or expired key}
+    "503": {description: Store unavailable}
+put:
+  operationId: putKey
+  summary: Store a string with an optional expiry
+  tags: [Keys]
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          additionalProperties: false
+          required: [value]
+          properties:
+            value: {type: string, maxLength: 65536, example: hello}
+            ttl_seconds: {type: integer, minimum: 0, maximum: 2592000, example: 60, description: Zero means no expiry.}
+  responses:
+    "204": {description: Value stored}
+    "400": {description: Invalid input}
+    "503": {description: Store unavailable}
+delete:
+  operationId: deleteKey
+  summary: Remove a key
+  tags: [Keys]
+  responses:
+    "204": {description: Key absent}
+    "503": {description: Store unavailable}

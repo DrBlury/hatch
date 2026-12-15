@@ -1,0 +1,118 @@
+package kv
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"time"
+
+	bolt "go.etcd.io/bbolt"
+)
+
+type disk struct {
+	db              *bolt.DB
+	bucket, expires []byte
+}
+
+func connect(_ context.Context, path, name string) (backend, error) {
+	db, err := bolt.Open(path, 0600, &bolt.Options{Timeout: 2 * time.Second})
+	if err != nil {
+		return nil, err
+	}
+	d := &disk{db, []byte(name), []byte("\x00expiry:" + name)}
+	err = db.Update(func(tx *bolt.Tx) error {
+		if _, err := tx.CreateBucketIfNotExists(d.bucket); err != nil {
+			return err
+		}
+		if _, err := tx.CreateBucketIfNotExists(d.expires); err != nil {
+			return err
+		}
+		return d.sweep(tx)
+	})
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+func (d *disk) Ping(context.Context) error { return d.db.View(func(*bolt.Tx) error { return nil }) }
+func (d *disk) Close() error               { return d.db.Close() }
+
+// Index keys sort by their big-endian expiry time and then the original key.
+// Keep cleanup bounded for a writer after a long idle period.
+func (d *disk) sweep(tx *bolt.Tx) error {
+	records, index := tx.Bucket(d.bucket), tx.Bucket(d.expires)
+	cursor := index.Cursor()
+	now := uint64(time.Now().UnixMilli())
+	for range 64 {
+		key, _ := cursor.First()
+		if key == nil {
+			return nil
+		}
+		if len(key) < 9 {
+			return errors.New("invalid expiry index")
+		}
+		expiry := binary.BigEndian.Uint64(key)
+		if expiry > now {
+			return nil
+		}
+		value := records.Get(key[8:])
+		if len(value) >= 8 && binary.BigEndian.Uint64(value) == expiry {
+			if err := records.Delete(key[8:]); err != nil {
+				return err
+			}
+		}
+		if err := cursor.Delete(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Mutate the record and its expiry index atomically, including when a write
+// replaces a temporary value with a permanent one.
+func (d *disk) change(key, data []byte) error {
+	return d.db.Update(func(tx *bolt.Tx) error {
+		if err := d.sweep(tx); err != nil {
+			return err
+		}
+		records, index := tx.Bucket(d.bucket), tx.Bucket(d.expires)
+		indexKey := make([]byte, 8, 8+len(key))
+		indexKey = append(indexKey, key...)
+		if prev := records.Get(key); len(prev) >= 8 && binary.BigEndian.Uint64(prev) != 0 {
+			copy(indexKey, prev[:8])
+			if err := index.Delete(indexKey); err != nil {
+				return err
+			}
+		}
+		if data == nil {
+			return records.Delete(key)
+		}
+		if binary.BigEndian.Uint64(data) != 0 {
+			copy(indexKey, data[:8])
+			if err := index.Put(indexKey, []byte{}); err != nil {
+				return err
+			}
+		}
+		return records.Put(key, data)
+	})
+}
+
+func (d *disk) write(_ context.Context, k string, v []byte, ttl time.Duration) error {
+	return d.change([]byte(k), pack(v, ttl))
+}
+
+func (d *disk) read(_ context.Context, k string) (value []byte, err error) {
+	err = d.db.View(func(tx *bolt.Tx) error {
+		var decodeErr error
+		// Copy the value before the transaction releases its mapped pages.
+		value, decodeErr = unpack(tx.Bucket(d.bucket).Get([]byte(k)))
+		return decodeErr
+	})
+	return value, err
+}
+
+func (d *disk) remove(_ context.Context, k string) error {
+	return d.change([]byte(k), nil)
+}

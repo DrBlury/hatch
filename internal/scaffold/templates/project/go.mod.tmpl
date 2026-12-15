@@ -10,9 +10,27 @@ require (
  github.com/getkin/kin-openapi v0.133.0
  gopkg.in/yaml.v3 v3.0.1
  {{- end }}
- {{- if .WithDatabase }}
+ {{- if .PQ }}
+ github.com/lib/pq v1.10.9
+ {{- else if .MySQL }}
+ github.com/go-sql-driver/mysql v1.11.0
+ {{- else if eq .DB "sqlite" }}
+ github.com/mattn/go-sqlite3 v1.14.32
+ {{- else if .Mongo }}
  go.mongodb.org/mongo-driver v1.17.6
  {{- end }}
+ {{- if .Redis }}
+ github.com/redis/go-redis/v9 v9.24.1
+ {{- else if eq .KV "bbolt" }}
+ go.etcd.io/bbolt v1.5.1
+ {{- else if eq .KV "memcached" }}
+ github.com/bradfitz/gomemcache v0.0.0-20260422231931-4d751bb6e37c
+ {{- else if eq .KV "nats" }}
+ github.com/nats-io/nats.go v1.52.0
+ {{- end}}
+ {{- if .Tool "s3" }}
+ github.com/aws/aws-sdk-go-v2/service/s3 v1.119.0
+ {{- end}}
  {{- if .WithOTEL }}
  go.opentelemetry.io/contrib/bridges/otelslog v0.16.0
  {{- if .WithAPIWeaver }}

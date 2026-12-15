@@ -1,0 +1,44 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/drblury/protoflow"
+	"{{.Module}}/internal/kv"
+	"{{.Module}}/internal/usecase"
+)
+
+type PutKey struct {
+	Key   string  `json:"key"`
+	Value *string `json:"value"`
+	TTL   int     `json:"ttl_seconds"`
+}
+
+type KeyStored struct {
+	Key string `json:"key"`
+}
+
+func RegisterCache(svc *protoflow.Service, logic *usecase.AppLogic) error {
+	return protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*PutKey, *KeyStored]{
+		Name: "cache", ConsumeQueue: "cache.put", PublishQueue: "cache.stored",
+		Handler: func(ctx context.Context, evt protoflow.JSONMessageContext[*PutKey]) ([]protoflow.JSONMessageOutput[*KeyStored], error) {
+			in := evt.Payload
+			if in == nil || in.Value == nil || in.TTL < 0 || in.TTL > 2592000 {
+				return nil, protoflow.ErrUnprocessable
+			}
+			err := logic.KV.Set(ctx, in.Key, []byte(*in.Value), time.Duration(in.TTL)*time.Second)
+			if errors.Is(err, kv.ErrInvalid) {
+				return nil, protoflow.ErrUnprocessable
+			}
+			if err != nil {
+				return nil, err
+			}
+			// Notifications intentionally omit the stored value.
+			return []protoflow.JSONMessageOutput[*KeyStored]{
+				{Message: &KeyStored{Key: in.Key}},
+			}, nil
+		},
+	})
+}

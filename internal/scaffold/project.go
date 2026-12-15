@@ -13,13 +13,14 @@ import (
 var templates embed.FS
 
 func (p Project) Defaults() serviceconfig.Defaults {
-	return serviceconfig.Defaults{Name: p.ProjectName, Transport: p.Transport, API: p.WithAPIWeaver, Database: p.WithDatabase,
+	return serviceconfig.Defaults{Name: p.ProjectName, Transport: p.Transport, API: p.WithAPIWeaver, Database: p.Mongo(), DB: p.DB(), KV: p.KVName(), Mail: p.Tool("mailpit"), S3: p.Tool("s3"),
 		Metrics: p.MetricsEnabled, Dashboard: p.WebUIEnabled, Telemetry: p.WithOTEL, Simulator: p.WithSimulator}
 }
 
 // Render is deliberately free of filesystem writes and network calls. Replaying a
 // manifest takes the same code paths as adding a handler or endpoint at the CLI.
 func (p Project) Render() (Files, error) {
+	p.Resolve()
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
@@ -83,8 +84,32 @@ func (p Project) include(name string) bool {
 		return p.Submissions() && !p.Orders()
 	case strings.HasPrefix(name, "api/resources/examples/"):
 		return p.Submissions()
+	case name == "internal/database/sql.go" || name == "internal/database/sql_test.go":
+		return p.SQL()
 	case strings.HasPrefix(name, "internal/database/"):
-		return p.WithDatabase
+		return p.Mongo()
+	case name == "internal/kv/redis.go":
+		return p.Redis()
+	case name == "internal/kv/bbolt.go" || name == "internal/kv/bbolt_test.go":
+		return p.KV == "bbolt"
+	case name == "internal/kv/nats.go":
+		return p.KV == "nats"
+	case name == "internal/kv/memcached.go":
+		return p.KV == "memcached"
+	case strings.HasPrefix(name, "internal/kv/"):
+		return p.HasKV()
+	case name == apiHandlers+"/kv.go" || strings.HasPrefix(name, "api/resources/kv/"):
+		return p.WithKVAPI
+	case name == "internal/devtools/mail.go":
+		return p.Tool("mailpit")
+	case name == "internal/devtools/objects.go":
+		return p.Tool("s3")
+	case name == "cmd/demo/main.go":
+		return p.Tool("s3") || p.Tool("mailpit")
+	case strings.HasPrefix(name, "ops/grafana/"):
+		return p.Tool("grafana")
+	case name == "ops/prometheus.yml":
+		return p.Tool("prometheus")
 	case strings.HasPrefix(name, "pkg/logging/"):
 		return p.WithOTEL
 	case strings.HasPrefix(name, apiHandlers+"/explorer."), strings.HasPrefix(name, "api/resources/info/"), strings.HasPrefix(name, "api/resources/probes/"), strings.HasPrefix(name, "api/schemas/types/"):
@@ -95,6 +120,8 @@ func (p Project) include(name string) bool {
 		return p.WithSimulator
 	case name == "handlers/example.go":
 		return p.Examples()
+	case name == "handlers/cache.go":
+		return p.Template == "cache"
 	case name == "handlers/worker.go":
 		return p.Worker()
 	case strings.HasPrefix(name, "handlers/orders"), strings.HasPrefix(name, "internal/usecase/orders"):

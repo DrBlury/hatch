@@ -4,7 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
-	{{if or .WithDatabase .WithAPIWeaver}}
+	{{if or .Mongo .WithAPIWeaver}}
 	"time"
 	{{end}}
 
@@ -33,7 +33,7 @@ func setupLogger(ctx context.Context, c *serviceconfig.Config, version string) (
 	return logger, shutdown, nil
 }
 
-{{if or .WithDatabase .WithAPIWeaver}}
+{{if or .Mongo .WithAPIWeaver}}
 func cleanup(fn func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()

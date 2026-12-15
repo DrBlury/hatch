@@ -29,6 +29,10 @@ func TestHandlers(t *testing.T) {
 	if err = Run(t.Context(), "orders.created", []byte(`{}`), false, &trace); err == nil {
 		t.Fatal("empty order accepted")
 	}
+	{{else if eq .Template "cache"}}
+	if err := Run(t.Context(), "cache.put", []byte(`{"key":"sample","value":"hello","ttl_seconds":30}`), false, &trace); err != nil || !strings.Contains(trace.String(), "cache.stored") {
+		t.Fatalf("cache: %v %s", err, trace.String())
+	}
 	{{else if .Worker}}
 	if err := Run(t.Context(), "jobs.in", []byte(`{"id":"one","message":"hello"}`), false, &trace); err != nil || !strings.Contains(trace.String(), "jobs.in") {
 		t.Fatalf("job: %v %s", err, trace.String())

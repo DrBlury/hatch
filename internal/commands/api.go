@@ -2,6 +2,7 @@ package commands
 
 import (
 	"github.com/drblury/hatch/internal/scaffold"
+	"github.com/drblury/hatch/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -13,17 +14,27 @@ func NewAPICmd() *cobra.Command {
 
 func resourceCmd() *cobra.Command {
 	var r scaffold.Resource
-	var dry bool
+	var dry, interactive bool
 	cmd := &cobra.Command{
-		Use: "add-resource <name>", Short: "Generate a stored resource with five HTTP operations and optional change events",
-		Args:    cobra.ExactArgs(1),
+		Use: "add-resource [name]", Short: "Generate a stored resource with five HTTP operations and optional change events",
+		Args:    cobra.MaximumNArgs(1),
 		Example: "  hatch api add-resource Ticket --path /tickets --properties title:string:required,closed:boolean --publish tickets.changed",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r.Name = args[0]
+			if len(args) > 0 {
+				r.Name = args[0]
+			}
+			if interactive || (len(args) == 0 && !cmd.Flags().Changed("interactive") && ui.Interactive()) {
+				var err error
+				r, err = ui.Resource(r, terminalOptions(cmd, dry))
+				if err != nil {
+					return err
+				}
+			}
 			return editProject(cmd, []string{"api", "internal"}, dry, r.Add)
 		},
 	}
 	f := cmd.Flags()
+	f.BoolVarP(&interactive, "interactive", "i", false, "Open the collection wizard")
 	f.StringVar(&r.Path, "path", "", "Collection route (default /<name>s)")
 	f.StringVarP(&r.Properties, "properties", "p", "", "Comma-separated name:type[:required] properties")
 	f.StringVar(&r.Publish, "publish", "", "Publish create, update and delete notifications to this topic")

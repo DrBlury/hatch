@@ -46,6 +46,12 @@ tasks:
       HATCH_TEST_COMPOSE: '{{default "all" .TRANSPORTS}}'
     cmds:
       - go test -count=1 -v -timeout=30m -run '^TestComposeStacks$' ./internal/commands
+  stores:
+    desc: Test databases, key-value stores and developer tools (use STORES=sqlite,postgres to select)
+    env:
+      HATCH_TEST_STORES: '{{default "all" .STORES}}'
+    cmds:
+      - go test -count=1 -v -timeout=40m -run '^TestStorageStacks$' ./internal/commands
   test-coverage:
     desc: Write coverage.out and coverage.html
     cmds:

@@ -533,7 +533,7 @@
         $("picker").value = op.id;
         $("workspace").hidden = false;
         $("send").disabled = false;
-        $("send").textContent = op.method === "DELETE" ? "Delete record" : "Send request →";
+        $("send").textContent = op.method === "DELETE" ? (op.id === "deleteKey" ? "Delete key" : "Delete record") : "Send request →";
         $("path").textContent = op.path;
         const method = badge(op);
         method.id = "method";
@@ -546,6 +546,8 @@
           const input = node("input", "");
           input.required = !!param.required;
           input.placeholder = param.description || String(param.schema?.default ?? param.schema?.type ?? "");
+          const sample = param.example ?? param.schema?.example;
+          if (sample !== undefined && param.in === "path" && op.method !== "DELETE") input.value = String(sample);
           input.autocomplete = "off";
           input.spellcheck = false;
           label.append(input);
@@ -720,7 +722,7 @@
             }
           }
           const rank = (op) =>
-            op.tag === "APIInfo" ? 3 : op.tag === "Probes" ? 2 : op.method === "POST" ? 0 : 1;
+            op.tag === "APIInfo" ? 4 : op.tag === "Probes" ? 3 : op.method === "POST" ? 0 : op.id === "putKey" ? 1 : 2;
           operations.sort((a, b) => rank(a) - rank(b));
           if (!operations.length) throw Error("No operations found.");
           for (const op of operations) $("picker").add(new Option(op.method + " " + op.path, op.id));

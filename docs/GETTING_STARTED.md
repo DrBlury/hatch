@@ -10,11 +10,14 @@ Use Go 1.26 or newer. A working C compiler is also needed for native SQLite buil
 go install github.com/drblury/hatch/cmd/hatch@main
 hatch --version
 hatch templates
+hatch integrations
 ```
 
 If the shell cannot find Hatch, check `go env GOBIN`. If empty, add the `bin` directory under `go env GOPATH` to your `PATH`. From a source checkout, use `go install ./cmd/hatch`.
 
 ## Choose a workflow
+
+Type `hatch` for the [interactive builder](CHARM_INTEGRATION.md). Run it again inside a service to open the project menu. To try the same workflow with explicit choices, start in a directory where you want to create a new project.
 
 ```sh
 hatch templates show orders
@@ -26,11 +29,13 @@ hatch try orders.created --data '{"id":"demo","sku":"clay","quantity":3,"unit_pr
 
 The local run prints `orders.created` and `orders.priced` with a total of 3,897 cents. Both registered Go handlers run. The temporary transport and receipt store are discarded afterward. A handler you write can still make external calls, so use `try` only in a module you trust.
 
-Start `go run .` and open the [API explorer](http://localhost:8080/info/openapi.html). Select **POST /orders**, send the example and choose **Open record**. A 404 immediately after acceptance can mean processing is still in progress. Repeat the GET to check again.
+Start `hatch dev` and open the [API explorer](http://localhost:8080/info/openapi.html). Select **POST /orders**, send the example and choose **Open record**. A 404 immediately after acceptance can mean processing is still in progress. Repeat the GET to check again.
 
 ![The embedded API explorer after submitting an order](../assets/explorer.png)
 
 The explorer reads the service's own [OpenAPI document](http://localhost:8080/info/openapi.json). It supports local requests, path parameters, JSON bodies, ETags, response inspection and copying a curl command. No client assets are fetched from a CDN. Changes made from this page affect the running service.
+
+Press `Tab` in the development console to find the configured local addresses. Save a Go or API file to rebuild. A failed build leaves the previous process running. Use `q` to stop. If you have only Go installed, `go run .` starts the same module.
 
 ### Setup options
 
@@ -38,14 +43,18 @@ Run `hatch init` for the [terminal wizard](CHARM_INTEGRATION.md) or use flags fo
 
 | Flag | Effect |
 | --- | --- |
-| `--template` | `worker` (default), `minimal`, `pipeline`, `api`, `orders` or `catalog` |
+| `--template` | `worker` (default), `minimal`, `pipeline`, `api`, `orders`, `catalog` or `cache` |
 | `--module` | Go import path. Defaults to the project name. |
 | `--transport` | Select a queue or broker and the matching local environment. |
 | `--with-api` | Mount an HTTP server with OpenAPI request validation. `minimal --with-api` starts with no sample business routes. |
 | `--with-probes` | Include the API, readiness, health, version, status and OpenAPI pages. |
 | `--with-examples` | Add the example message and receipt handlers. An example-backed API exposes `/examples`. |
 | `--with-simulator` | Periodically send messages to `simulator.input` and consume confirmations. |
-| `--with-database` | Include MongoDB storage. Connections are opt-in at runtime. |
+| `--database` | Select `memory`, `optional`, `sqlite`, `postgres`, `mysql`, `mariadb`, `cockroachdb` or `mongodb` for receipts and collections. |
+| `--with-database` | Select optional MongoDB storage. Use either this flag or `--database`. |
+| `--kv` | Add `memory`, `bbolt`, `redis`, `valkey`, `memcached` or `nats`. Select `none` to omit it. |
+| `--with-kv-api` | Mount GET, PUT and DELETE at `/kv/{key}`. Enabled for `cache`. |
+| `--tools` | Include a comma-separated selection from `hatch integrations`. |
 | `--with-otel` | Include OTLP/HTTP exporters for traces, metrics and logs. |
 | `--with-webui`, `--with-metrics` | Enable the dashboard and Prometheus listener by default. |
 | `--from` | Read a saved recipe. An explicit name, module, transport or feature flag overrides its value. |
@@ -53,6 +62,24 @@ Run `hatch init` for the [terminal wizard](CHARM_INTEGRATION.md) or use flags fo
 | `--skip-tidy` | Generate offline and run `go mod tidy` yourself before the first build. |
 
 Hatch refuses to replace an existing directory. If you want another variation, use a different name. To replay a project, run `hatch init second --from storefront/hatch.yaml --module example.com/second` from its parent directory. Custom source edits and local credentials remain in the original directory.
+
+## Add storage and tools
+
+The [integration guide](INTEGRATIONS.md) explains the adapters, ports and setup. Here is a small persistent cache that needs no Docker services. Use a separate directory and stop any earlier example using the same ports.
+
+```sh
+hatch init pocket --template cache --kv bbolt
+cd pocket
+hatch dev
+```
+
+In a second terminal, save a key and read it. Stop and start the application within a minute to verify persistence. Once the key expires, GET returns 404.
+
+```sh
+curl -i -X PUT http://localhost:8080/kv/greeting \
+  -H 'Content-Type: application/json' -d '{"value":"hello","ttl_seconds":60}'
+curl -i http://localhost:8080/kv/greeting
+```
 
 ## Connect handlers
 
@@ -123,7 +150,7 @@ hatch add TicketChanged --type json --consume tickets.changed
 hatch doctor
 ```
 
-The CLI generates request and response schemas, five operations, a Go route registration, a shared collection implementation and tests. The memory backend refuses additional data at 1,000 records or 16 MiB per collection. MongoDB storage is available when the project includes database support.
+The CLI generates request and response schemas, five operations, a Go route registration, a shared collection implementation and tests. The memory backend refuses additional data at 1,000 records or 16 MiB per collection. Collections use the configured application database when one is connected. You can select [SQLite, a SQL server or MongoDB](INTEGRATIONS.md#application-data) independently of the event transport.
 
 ## Define individual HTTP operations
 
@@ -146,7 +173,7 @@ After editing contracts, run `hatch api regenerate-indexes` and `hatch doctor`. 
 
 ## Run transports locally
 
-Run `docker compose up --build -d --wait` from the generated project to start the whole stack. Use `docker compose logs -f service` to watch it. For external brokers, `docker compose up -d --wait broker` starts just the dependency so you can run Go on your host.
+Run `hatch stack deps` to start the selected dependencies, then `hatch dev` for native development. Alternatively, `hatch stack up` builds and starts the whole stack. Use `hatch stack status` for container health and port assignments or `docker compose logs -f service` to follow service output.
 
 | Transport | Native settings | Local behavior |
 | --- | --- | --- |
@@ -163,7 +190,7 @@ Run `docker compose up --build -d --wait` from the generated project to start th
 
 JetStream and SNS/SQS physical names encode `_` as `__` and `.` as `_d`. The registry and dashboard use the original logical topics. Clearing `AWS_ENDPOINT_URL` selects the real AWS adapter, which requires an intentional account, credentials, permissions and infrastructure setup. Cloud usage can incur charges.
 
-Use `docker compose --profile mongo down` to stop the stack and retain volumes. The generated Compose files bind published host ports to loopback. Native servers listen on their configured ports. Development endpoints have no built-in authentication. Restrict access before deployment and replace development credentials.
+Use `hatch stack down` to stop the stack and retain volumes. The generated Compose files bind published host ports to loopback. Native servers listen on their configured ports. Development endpoints have no built-in authentication. Restrict access before deployment and replace development credentials.
 
 ## Configure and diagnose
 
@@ -174,6 +201,6 @@ The generated application reads single-line `KEY=value` entries from `.env` when
 - `APP_SERVER_PORT`, `WEBUI_PORT` and `METRICS_PORT` default to 8080, 8081 and 9090. Set distinct free ports. `WEBUI_ENABLED` and `METRICS_ENABLED` control the two monitoring listeners.
 - `PROTOFLOW_RETRY_MAX_RETRIES` defaults to 5. The initial interval is 1 second and the maximum is 16 seconds. Set retries to 0 to disable the retry middleware. Configure `POISON_QUEUE` for failed messages.
 - The in-memory receipt store holds up to 1,000 IDs. With `--with-database`, run `task up-mongo` and set `MONGO_URL=mongodb://localhost:27017` for native use. Run `task stack-mongo` to use Compose for both the service and MongoDB. `task down` stops both.
-- With `--with-otel`, configure `OTEL_EXPORTER_OTLP_ENDPOINT` for OTLP HTTP/protobuf, typically `http://localhost:4318`. Enable traces with `TRACING_ENABLED=true`, metrics with `OTEL_METRICS_ENABLED=true` and logs with `LOGGER=otel-and-console` or `LOGGER=otel`. The collector is external to this stack.
+- With `--with-otel`, configure `OTEL_EXPORTER_OTLP_ENDPOINT` for OTLP HTTP/protobuf, typically `http://localhost:4318`. Enable traces with `TRACING_ENABLED=true`, metrics with `OTEL_METRICS_ENABLED=true` and logs with `LOGGER=otel-and-console` or `LOGGER=otel`. Choose `--tools jaeger` for a local trace collector. Use a suitable OTLP collector for metrics and logs.
 
 See [Architecture](ARCHITECTURE.md) for delivery guarantees and [Contributing](../CONTRIBUTING.md) to run the test suites.

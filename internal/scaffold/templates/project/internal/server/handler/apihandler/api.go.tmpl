@@ -44,6 +44,11 @@ const basePath = "{{if .Orders}}/orders{{else}}/examples{{end}}"
 {{end}}
 func (h *APIHandler) Routes() http.Handler {
 	mux := http.NewServeMux()
+	{{if .WithKVAPI}}
+	mux.HandleFunc("GET /kv/{key}", h.GetKey)
+	mux.HandleFunc("PUT /kv/{key}", h.PutKey)
+	mux.HandleFunc("DELETE /kv/{key}", h.DeleteKey)
+	{{end}}
 	{{if .Submissions}}
 	mux.HandleFunc("POST "+basePath, h.Submit)
 	mux.HandleFunc("GET "+basePath+"/{id}", h.Receipt)

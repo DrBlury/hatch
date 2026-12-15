@@ -1,0 +1,7 @@
+# A file-backed cache for local development. No external servers needed.
+version: 1
+name: keyring
+module: example.com/keyring
+template: cache
+transport: channel
+kv: bbolt

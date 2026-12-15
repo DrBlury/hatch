@@ -1,0 +1,60 @@
+package devtools
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"{{.Module}}/internal/serviceconfig"
+)
+
+// Objects uses explicit S3 configuration, independent of the event transport.
+// No account credentials are discovered from the host.
+type Objects struct {
+	client *s3.Client
+	bucket *string
+}
+
+func NewObjects(c *serviceconfig.Config) *Objects {
+	opts := aws.Config{Region: c.S3Region, Credentials: credentials.NewStaticCredentialsProvider(c.S3Access, c.S3Secret, "")}
+	client := s3.NewFromConfig(opts, func(o *s3.Options) {
+		o.BaseEndpoint = aws.String(c.S3Endpoint)
+		o.UsePathStyle = true
+	})
+	return &Objects{client: client, bucket: aws.String(c.S3Bucket)}
+}
+func (o *Objects) EnsureBucket(ctx context.Context) error {
+	_, err := o.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: o.bucket})
+	var missing *types.NotFound
+	if !errors.As(err, &missing) {
+		return err
+	}
+	_, err = o.client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: o.bucket})
+	var exists *types.BucketAlreadyOwnedByYou
+	if errors.As(err, &exists) {
+		return nil
+	}
+	return err
+}
+func (o *Objects) Put(ctx context.Context, key string, body []byte) error {
+	_, err := o.client.PutObject(ctx, &s3.PutObjectInput{Bucket: o.bucket, Key: aws.String(key), Body: bytes.NewReader(body)})
+	return err
+}
+
+// Open returns a stream owned by the caller.
+func (o *Objects) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	obj, err := o.client.GetObject(ctx, &s3.GetObjectInput{Bucket: o.bucket, Key: aws.String(key)})
+	if err != nil {
+		return nil, err
+	}
+	return obj.Body, nil
+}
+func (o *Objects) Delete(ctx context.Context, key string) error {
+	_, err := o.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: o.bucket, Key: aws.String(key)})
+	return err
+}

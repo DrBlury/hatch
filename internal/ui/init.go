@@ -1,85 +1,144 @@
+// Package ui contains Hatch's keyboard-driven terminal interface. Each
+// wizard builds a request in memory. Commands own every project write.
 package ui
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/term"
 	"github.com/drblury/hatch/internal/scaffold"
-	"github.com/drblury/hatch/internal/serviceconfig"
 )
 
-var (
-	accent      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#F46A2C"))
-	muted       = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#61645E", Dark: "#A7ABA3"})
-	title       = lipgloss.NewStyle().Bold(true)
-	ErrCanceled = errors.New("setup cancelled, no files written")
-)
+var ErrCanceled = errors.New("setup cancelled, no files written")
 
-func Interactive() bool { return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stderr.Fd()) }
+func Interactive() bool {
+	return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stderr.Fd()) && os.Getenv("TERM") != "dumb"
+}
+func AutoLaunch() bool { return Interactive() && term.IsTerminal(os.Stdout.Fd()) }
 
 type step string
 
 const (
-	name        step = "Service name"
-	starter     step = "Choose a template"
-	module      step = "Go module path"
-	transport   step = "Choose a transport"
-	features    step = "Service features"
-	handlerName step = "Handler name"
-	kind        step = "Message format"
-	consume     step = "Consume topic"
-	publish     step = "Publish topic"
-	review      step = "Review"
+	home         step = "Home"
+	browse       step = "Explore templates"
+	discover     step = "Integrations"
+	name         step = "Service name"
+	starter      step = "Choose a template"
+	module       step = "Go module path"
+	transport    step = "Choose a transport"
+	database     step = "Application database"
+	keys         step = "Key-value store"
+	tools        step = "Developer tools"
+	features     step = "Service features"
+	handlerName  step = "Handler name"
+	kind         step = "Message format"
+	consume      step = "Consume topic"
+	publish      step = "Publish topic"
+	resourceName step = "Resource name"
+	route        step = "Collection path"
+	fields       step = "Record fields"
+	change       step = "Change topic"
+	event        step = "Choose an event"
+	payload      step = "Event data"
+	stack        step = "Local stack"
+	review       step = "Review"
 )
 
+var projectSteps = []step{name, starter, module, transport, database, keys, tools, features, review}
+var handlerSteps = []step{handlerName, kind, consume, publish, review}
+var resourceSteps = []step{resourceName, route, fields, change, review}
+
+type Request struct {
+	Action                 string
+	Project                scaffold.Project
+	Handler                scaffold.Handler
+	Resource               scaffold.Resource
+	Topic, Data, Operation string
+	Cloud                  bool
+}
+type Options struct {
+	Context          context.Context
+	Version          string
+	Current          *scaffold.Project
+	Preview          func(Request) ([]string, error)
+	NoMotion, DryRun bool
+}
+
 type wizard struct {
-	project                      scaffold.Project
-	handler                      scaffold.Handler
-	steps                        []step
-	index, cursor, width, height int
-	input                        textinput.Model
-	problem                      error
-	confirmed                    bool
+	options                             Options
+	fromHome                            bool
+	action                              string
+	project                             scaffold.Project
+	handler                             scaffold.Handler
+	resource                            scaffold.Resource
+	topic, data, operation              string
+	cloud                               bool
+	steps                               []step
+	index, cursor, width, height        int
+	input                               textinput.Model
+	problem                             error
+	confirmed                           bool
+	editing, help, searching, showFiles bool
+	filter                              string
+	files                               []string
+	drafts                              map[step]string
+	fileCursor                          int
+	planError                           error
+	motion                              motion
 }
 
-type toggle struct {
-	label string
-	value *bool
+func (m *wizard) request() Request {
+	return Request{Action: m.action, Project: m.project, Handler: m.handler, Resource: m.resource, Topic: m.topic, Data: m.data, Cloud: m.cloud, Operation: m.operation}
 }
 
-func (m *wizard) toggles() []toggle {
-	p := &m.project
-	return []toggle{
-		{"HTTP API", &p.WithAPIWeaver}, {"Probes & API docs", &p.WithInfraEndpoints},
-		{"Simulator", &p.WithSimulator}, {"Example handlers", &p.WithExamples},
-		{"Dashboard", &p.WebUIEnabled}, {"Prometheus", &p.MetricsEnabled},
-		{"MongoDB support", &p.WithDatabase}, {"OpenTelemetry", &p.WithOTEL},
-	}
+func Launch(options Options) (Request, error) {
+	m := &wizard{options: options, steps: []step{home}, fromHome: true}
+	err := m.run()
+	return m.request(), err
 }
-
-func Init(p scaffold.Project) (scaffold.Project, error) {
-	m := &wizard{project: p, steps: []step{name, starter, module, transport, features, review}}
+func Init(p scaffold.Project, options Options) (scaffold.Project, error) {
+	m := &wizard{options: options, action: "init", project: p, steps: projectSteps}
 	err := m.run()
 	return m.project, err
 }
-
-func Add(h scaffold.Handler) (scaffold.Handler, error) {
-	m := &wizard{handler: h, steps: []step{handlerName, kind, consume, publish, review}}
+func Add(h scaffold.Handler, options Options) (scaffold.Handler, error) {
+	m := &wizard{options: options, action: "add", handler: h, steps: handlerSteps}
 	err := m.run()
 	return m.handler, err
 }
+func Resource(r scaffold.Resource, options Options) (scaffold.Resource, error) {
+	m := &wizard{options: options, action: "resource", resource: r, steps: resourceSteps}
+	err := m.run()
+	return m.resource, err
+}
 
 func (m *wizard) run() error {
-	m.width, m.height = 78, 24
+	if !Interactive() {
+		return errors.New("open a terminal to start Hatch, or use hatch --help for scriptable commands")
+	}
+	m.width, m.height = 80, 24
+	if w, h, err := term.GetSize(os.Stderr.Fd()); err == nil && w > 0 && h > 0 {
+		m.width, m.height = w, h
+	}
+	m.options.NoMotion = m.options.NoMotion || os.Getenv("HATCH_NO_MOTION") != ""
 	m.open()
-	if _, err := tea.NewProgram(m, tea.WithOutput(os.Stderr), tea.WithInput(os.Stdin)).Run(); err != nil {
+	opts := []tea.ProgramOption{tea.WithOutput(os.Stderr), tea.WithInput(os.Stdin), tea.WithAltScreen(), tea.WithFPS(45)}
+	if m.options.Context != nil {
+		opts = append(opts, tea.WithContext(m.options.Context))
+	}
+	if _, err := tea.NewProgram(m, opts...).Run(); err != nil {
+		if errors.Is(err, tea.ErrProgramKilled) {
+			return ErrCanceled
+		}
 		return err
 	}
 	if !m.confirmed {
@@ -87,95 +146,232 @@ func (m *wizard) run() error {
 	}
 	return nil
 }
-
-func (m *wizard) Init() tea.Cmd { return textinput.Blink }
-func (m *wizard) current() step { return m.steps[m.index] }
-func (m *wizard) choices() []string {
-	switch m.current() {
-	case starter:
-		return scaffold.StarterNames()
-	case transport:
-		return serviceconfig.Transports
-	case kind:
-		return scaffold.HandlerKinds
-	case features:
-		var items []string
-		for _, t := range m.toggles() {
-			mark := "[ ]"
-			if *t.value {
-				mark = "[✓]"
-			}
-			items = append(items, mark+" "+t.label)
-		}
-		return items
+func (m *wizard) Init() tea.Cmd { return tea.Batch(m.tick(), m.blink()) }
+func (m *wizard) blink() tea.Cmd {
+	if m.options.NoMotion || !m.input.Focused() {
+		return nil
 	}
-	return nil
+	return textinput.Blink
 }
+func (m *wizard) current() step { return m.steps[m.index] }
 func (m *wizard) open() {
-	m.problem = nil
-	m.cursor = 0
+	m.problem, m.planError = nil, nil
+	m.cursor, m.fileCursor = 0, 0
+	m.searching, m.showFiles, m.help, m.filter = false, false, false, ""
 	m.input = textinput.New()
 	m.input.CharLimit = 200
-	m.input.Width = max(8, min(m.width-9, 65))
+	m.input.Width = m.inputWidth()
 	m.input.Prompt = accent.Render("› ")
+	m.input.PlaceholderStyle = muted
+	m.input.Cursor.Style = accent
+	if m.options.NoMotion {
+		m.input.Cursor.SetMode(cursor.CursorStatic)
+	}
 	var v, hint string
+	var id string
 	switch m.current() {
 	case name:
 		v, hint = m.project.ProjectName, "my-service"
 	case module:
 		v, hint = m.project.Module, m.project.ProjectName
 	case starter:
-		m.cursor = max(0, slices.Index(scaffold.StarterNames(), m.project.Template))
+		id = m.project.Template
 	case transport:
-		m.cursor = max(0, slices.Index(serviceconfig.Transports, m.project.Transport))
+		id = m.project.Transport
+	case database:
+		id = m.project.DB()
+	case keys:
+		id = m.project.KVName()
 	case handlerName:
 		v, hint = m.handler.Name, "OrderCreated"
 	case kind:
-		m.cursor = max(0, slices.Index(scaffold.HandlerKinds, m.handler.Type))
+		id = m.handler.Type
 	case consume:
 		v, hint = m.handler.Consume, "orders.created"
 	case publish:
 		v, hint = m.handler.Publish, "Optional"
+	case resourceName:
+		v, hint = m.resource.Name, "Ticket"
+	case route:
+		v, hint = m.resource.Path, defaultRoute(m.resource)
+	case fields:
+		v, hint = m.resource.Properties, "title:string:required,closed:boolean"
+		m.input.CharLimit = 2048
+	case change:
+		v, hint = m.resource.Publish, "Optional"
+	case event:
+		id = m.topic
+	case payload:
+		v, hint = m.data, "Enter a message"
+		m.input.CharLimit = 64 << 10
+	case review:
+		m.files = nil
+		if m.options.Preview != nil {
+			m.files, m.planError = m.options.Preview(m.request())
+		}
 	}
-	m.input.Placeholder = hint
-	m.input.SetValue(v)
+	if id != "" {
+		for i, item := range m.items() {
+			if item.id == id {
+				m.cursor = i
+				break
+			}
+		}
+	}
 	if hint != "" {
+		if draft, ok := m.drafts[m.current()]; ok {
+			v = draft
+			delete(m.drafts, m.current())
+		}
+		m.input.Placeholder = hint
+		m.input.SetValue(v)
+		m.input.CursorEnd()
 		m.input.Focus()
 	}
+	m.motion.open(m.progress(), m.options.NoMotion)
 }
+
+func defaultRoute(r scaffold.Resource) string { r.Path = ""; return r.Route() }
+func (m *wizard) goTo(n int) {
+	m.index = max(0, min(len(m.steps)-1, n))
+	m.open()
+}
+func (m *wizard) begin(action string, steps []step) {
+	m.action = action
+	m.drafts = make(map[step]string)
+	m.steps = steps
+	m.editing = false
+	m.goTo(0)
+}
+func (m *wizard) chooseHome(id string) error {
+	switch id {
+	case "init", "browse", "discover":
+		m.project, _ = scaffold.Preset("worker")
+		switch id {
+		case "init":
+			m.begin(id, projectSteps)
+		case "browse":
+			m.begin(id, []step{browse})
+		case "discover":
+			m.begin(id, []step{discover})
+		}
+	case "add":
+		m.handler = scaffold.Handler{Type: "json"}
+		m.begin(id, handlerSteps)
+	case "resource":
+		m.resource = scaffold.Resource{}
+		m.begin(id, resourceSteps)
+	case "try":
+		m.topic, m.data = "", ""
+		m.begin(id, []step{event, payload, review})
+	case "stack":
+		m.begin(id, []step{stack, review})
+	case "doctor", "inspect", "dev":
+		m.action = id
+		m.confirmed = true
+	case "quit":
+		m.action = ""
+		m.confirmed = true
+	}
+	return nil
+}
+func (m *wizard) chooseStarter(id string) {
+	if id == m.project.Template {
+		return
+	}
+	old := m.project
+	p, _ := scaffold.Preset(id)
+	p.ProjectName, p.Module, p.Transport = old.ProjectName, old.Module, old.Transport
+	if old.Database != "" {
+		p.SelectDatabase(old.Database)
+	}
+	if old.HasKV() && (old.Template != "cache" || old.KV != "memory") {
+		p.KV = old.KV
+	}
+	p.Tools = old.Tools
+	p.Resolve()
+	m.project = p
+}
+func (m *wizard) selectIntegration(id string) {
+	category, id, _ := strings.Cut(id, "/")
+	p := &m.project
+	switch category {
+	case "database":
+		p.SelectDatabase(id)
+	case "kv":
+		p.KV = id
+	case "tools":
+		if id == "adminer" {
+			p.SelectDatabase("postgres")
+		}
+		if id == "redis-commander" {
+			p.KV = "redis"
+		}
+		p.Tools = []string{id}
+	case "transport":
+		p.Transport = id
+	}
+	p.Resolve()
+	m.begin("init", projectSteps)
+}
+
 func (m *wizard) next() error {
 	value := strings.TrimSpace(m.input.Value())
+	var selected item
+	if !m.input.Focused() {
+		items := m.filtered()
+		if len(items) == 0 {
+			return errors.New("no results, clear the search with Esc")
+		}
+		selected = items[m.cursor]
+	}
 	switch m.current() {
+	case home:
+		return m.chooseHome(selected.id)
+	case browse:
+		m.chooseStarter(selected.id)
+		m.begin("init", projectSteps)
+		return nil
+	case discover:
+		m.selectIntegration(selected.id)
+		return nil
 	case name:
 		if err := scaffold.ValidateName(value); err != nil {
 			return err
 		}
 		if m.project.Module == m.project.ProjectName {
 			m.project.Module = ""
+			if m.editing {
+				m.project.Module = value
+			}
 		}
 		m.project.ProjectName = value
 	case starter:
-		chosen := m.choices()[m.cursor]
-		if chosen != m.project.Template {
-			p, _ := scaffold.Preset(chosen)
-			m.project.Template = p.Template
-			m.project.Features = p.Features
-			m.project.Handlers = p.Handlers
-			m.project.Resources = p.Resources
-			m.project.Schemas = p.Schemas
-			m.project.Endpoints = p.Endpoints
-		}
+		m.chooseStarter(selected.id)
 	case module:
 		if value == "" {
 			value = m.project.ProjectName
 		}
-		m.project.Module = value
 		if err := scaffold.ValidateModule(value); err != nil {
 			return err
 		}
+		m.project.Module = value
 	case transport:
-		m.project.Transport = m.choices()[m.cursor]
-	case features:
+		m.project.Transport = selected.id
+	case database:
+		if m.project.DB() != selected.id {
+			m.project.SelectDatabase(selected.id)
+		}
+	case keys:
+		if selected.id == "none" && m.project.Template == "cache" {
+			return errors.New("choose a store for the cache starter")
+		}
+		m.project.KV = selected.id
+		if !m.project.HasKV() {
+			m.project.WithKVAPI = false
+		}
+	case features, tools:
+		m.project.Resolve()
 		if err := m.project.Validate(); err != nil {
 			return err
 		}
@@ -185,13 +381,15 @@ func (m *wizard) next() error {
 		}
 		m.handler.Name = value
 	case kind:
-		m.handler.Type = m.choices()[m.cursor]
+		m.handler.Type = selected.id
 		if m.handler.Type != "proto" {
 			m.handler.ProtoType = ""
 		}
 	case consume:
-		if value == "" {
-			return errors.New("enter an incoming topic")
+		h := m.handler
+		h.Consume, h.Publish = value, ""
+		if err := h.Validate(); err != nil {
+			return err
 		}
 		m.handler.Consume = value
 	case publish:
@@ -199,164 +397,120 @@ func (m *wizard) next() error {
 		if err := m.handler.Validate(); err != nil {
 			return err
 		}
+	case resourceName:
+		if err := scaffold.ValidateIdentifier(value); err != nil {
+			return err
+		}
+		if m.resource.Path == defaultRoute(m.resource) {
+			m.resource.Path = ""
+		}
+		m.resource.Name = value
+	case route:
+		if value == "" {
+			value = defaultRoute(m.resource)
+		}
+		if !strings.HasPrefix(value, "/") || strings.ContainsAny(value, "{} ") {
+			return errors.New("enter a static path such as /tickets")
+		}
+		m.resource.Path = value
+	case fields:
+		if value == "" {
+			value = m.input.Placeholder
+		}
+		m.resource.Properties = value
+	case change:
+		m.resource.Publish = value
+	case event:
+		if m.topic != selected.id {
+			delete(m.drafts, payload)
+			m.data = selected.sample
+		}
+		m.topic, m.cloud = selected.id, selected.cloud
+	case payload:
+		if m.cloud && !json.Valid([]byte(value)) {
+			return errors.New("a CloudEvent needs JSON data")
+		}
+		m.data = m.input.Value()
+	case stack:
+		m.operation = selected.id
 	case review:
+		if m.cursor > 0 {
+			m.editing = true
+			m.goTo(m.cursor - 1)
+			return nil
+		}
+		if m.planError != nil {
+			return m.planError
+		}
 		m.confirmed = true
 		return nil
 	}
-	m.index++
-	m.open()
+	if m.editing {
+		m.editing = false
+		m.goTo(len(m.steps) - 1)
+	} else {
+		m.goTo(m.index + 1)
+	}
 	return nil
 }
 
-func (m *wizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch key := msg.(type) {
-	case tea.WindowSizeMsg:
-		if key.Width > 0 && key.Height > 0 {
-			m.width, m.height = key.Width, key.Height
-		}
-		m.input.Width = max(8, min(m.width-9, 65))
-	case tea.KeyMsg:
-		m.problem = nil
-		options := m.choices()
-		if len(options) > 0 && key.Type == tea.KeyRunes && len(key.Runes) > 1 && !key.Paste {
-			for _, r := range key.Runes {
-				m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
-			}
-			return m, nil
-		}
-		switch key.String() {
-		case "ctrl+c", "esc":
-			return m, tea.Quit
-		case "shift+tab", "ctrl+b":
-			if m.index > 0 {
-				m.index--
-				m.open()
-			}
-			return m, textinput.Blink
-		case "enter":
-			m.problem = m.next()
-			if m.confirmed {
-				return m, tea.Quit
-			}
-			return m, textinput.Blink
-		}
-		if len(options) > 0 {
-			switch key.String() {
-			case "up", "k":
-				m.cursor = (m.cursor + len(options) - 1) % len(options)
-			case "down", "j", "tab":
-				m.cursor = (m.cursor + 1) % len(options)
-			case " ":
-				if m.current() == features {
-					p := &m.project
-					t := m.toggles()[m.cursor]
-					*t.value = !*t.value
-					if !p.WithAPIWeaver && t.value == &p.WithAPIWeaver {
-						p.WithInfraEndpoints = false
-					}
-					if p.WithInfraEndpoints {
-						p.WithAPIWeaver = true
-					}
-				}
-			}
-			return m, nil
-		}
-	}
-	if !m.input.Focused() {
-		return m, nil
-	}
-	var cmd tea.Cmd
-	m.input, cmd = m.input.Update(msg)
-	return m, cmd
-}
-
-var descriptions = map[string]string{
-	"channel": "In memory, no broker required", "io": "Append-only local file", "sqlite": "Local SQL queue with CGO",
-	"postgres": "PostgreSQL queue", "nats": "NATS Core", "nats-jetstream": "Durable NATS stream",
-	"kafka": "Kafka consumer group", "rabbitmq": "AMQP queues", "aws": "SNS and SQS with a local emulator", "http": "HTTP message delivery",
-	"proto": "Protobuf JSON using structpb.Struct", "json": "Pass a JSON object through", "raw": "Process arbitrary bytes", "cloudevents": "Consume by CloudEvents type",
-}
-
-func (m *wizard) View() string {
-	if m.confirmed {
-		return ""
-	}
-	var b strings.Builder
-	line := func(s string) { b.WriteString("  " + s + "\n") }
-	width := max(16, min(70, m.width-4))
-	wrap := lipgloss.NewStyle().Width(width)
-	line("")
-	line(accent.Render("◒ HATCH") + muted.Render(fmt.Sprintf("   /   %02d of %02d", m.index+1, len(m.steps))))
-	line(title.Render(string(m.current())))
-	line("")
-	help := "enter next"
-	if m.current() == review {
-		if m.steps[0] == name {
-			p := m.project
-			line(wrap.Render(p.Module))
-			line(accent.Render(p.Template) + "   ·   " + p.Transport)
-			var enabled []string
-			for _, t := range m.toggles() {
-				if *t.value {
-					enabled = append(enabled, t.label)
-				}
-			}
-			if len(enabled) > 0 {
-				line(wrap.Render(strings.Join(enabled, " · ")))
-			}
-		} else {
-			h := m.handler
-			line(wrap.Render(h.Name + "   ·   " + h.Type))
-			flow := h.Consume + " → " + h.Name
-			if h.Publish != "" {
-				flow += " → " + h.Publish
-			}
-			line(wrap.Render(flow))
-		}
-		help = "enter confirm"
-	} else if items := m.choices(); len(items) > 0 {
-		n := min(len(items), max(3, m.height-10))
-		start := min(max(0, m.cursor-n+1), len(items)-n)
-		for i := start; i < start+n; i++ {
-			key := items[i]
-			label := key
-			desc := descriptions[key]
-			if m.current() == starter {
-				desc = scaffold.Starters[i].Description
-			}
-			if desc != "" && width > len(desc)+21 {
-				label = fmt.Sprintf("%-16s%s", key, desc)
-			}
-			if m.cursor == i {
-				line(accent.Render("› " + label))
-			} else {
-				line("  " + label)
-			}
-		}
-		if m.current() == starter {
-			line("")
-			line(muted.Render(wrap.Render(scaffold.Starters[m.cursor].Flow)))
-		}
-		help = "↑↓ select   enter next"
-		if m.current() == features {
-			help = "↑↓ move   space toggle   enter next"
-		}
-	} else {
-		line(m.input.View())
-		if m.current() == module {
-			line(muted.Render("Enter uses the service name"))
-		}
-		if m.current() == publish {
-			line(muted.Render("Leave blank for a final consumer"))
-		}
-	}
-	line("")
-	if m.problem != nil {
-		line(accent.Render(wrap.Render(m.problem.Error())))
+func (m *wizard) back() {
+	if m.editing {
+		m.editing = false
+		m.goTo(len(m.steps) - 1)
+		return
 	}
 	if m.index > 0 {
-		help += "   shift+tab back"
+		if m.input.Focused() {
+			if m.drafts == nil {
+				m.drafts = make(map[step]string)
+			}
+			m.drafts[m.current()] = m.input.Value()
+		}
+		m.goTo(m.index - 1)
+	} else if m.fromHome {
+		m.begin("", []step{home})
 	}
-	line(muted.Render(wrap.Render(help + "   esc cancel")))
-	return b.String()
+}
+
+func (m *wizard) toggle() error {
+	rows := m.filtered()
+	if len(rows) == 0 {
+		return nil
+	}
+	row := rows[m.cursor]
+	if row.lock != "" {
+		return errors.New(row.lock)
+	}
+	p := &m.project
+	switch m.current() {
+	case tools:
+		if i := slices.Index(p.Tools, row.id); i >= 0 {
+			p.Tools = slices.Delete(p.Tools, i, i+1)
+		} else {
+			p.Tools = append(p.Tools, row.id)
+		}
+	case features:
+		for _, t := range m.toggles() {
+			if t.label != row.id {
+				continue
+			}
+			*t.value = !*t.value
+			if t.value == &p.WithAPIWeaver && !*t.value {
+				p.WithInfraEndpoints = false
+				p.WithKVAPI = false
+			}
+			if p.WithInfraEndpoints {
+				p.WithAPIWeaver = true
+			}
+			if p.WithKVAPI && !p.HasKV() {
+				p.KV = "memory"
+			}
+			break
+		}
+	default:
+		return fmt.Errorf("no toggle on %s", m.current())
+	}
+	p.Resolve()
+	return nil
 }

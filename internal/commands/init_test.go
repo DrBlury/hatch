@@ -128,7 +128,7 @@ func TestInitFailuresLeaveNoFiles(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	stop()
-	if err := installProject(ctx, "stopped", scaffold.Files{"a": []byte("a")}, true); err == nil {
+	if err := installProject(ctx, "stopped", scaffold.Files{"a": []byte("a")}, true, true); err == nil {
 		t.Fatal("ignored cancellation")
 	}
 	if items, err := os.ReadDir("."); err != nil || len(items) != 0 {

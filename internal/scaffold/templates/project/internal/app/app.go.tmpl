@@ -15,6 +15,9 @@ import (
 	"{{.Module}}/internal/database"
 	{{end}}
 	"{{.Module}}/internal/events"
+	{{if .HasKV}}
+	"{{.Module}}/internal/kv"
+	{{end}}
 	"{{.Module}}/internal/serviceconfig"
 	{{if .WithSimulator}}
 	"{{.Module}}/internal/simulator"
@@ -36,7 +39,15 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 
 	var store usecase.Store
 	var outbox protoflow.OutboxStore
-	{{if .WithDatabase}}
+	{{if .SQL}}
+	db, err := database.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, db.Close()) }()
+	store, outbox = db, db
+	logger.Info("Application storage ready", "database", cfg.DB)
+	{{else if .Mongo}}
 	if cfg.MongoURL != "" {
 		db, err := database.NewDatabase(&database.Config{
 			MongoURL: cfg.MongoURL, MongoDB: cfg.MongoDB, MongoUser: cfg.MongoUser, MongoPassword: cfg.MongoPassword,
@@ -49,6 +60,15 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 	}
 	{{end}}
 	logic := usecase.NewAppLogic(store)
+	{{if .HasKV}}
+	keys, err := kv.Open(ctx, cfg.KVURL, cfg.Name)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, keys.Close()) }()
+	logic.KV = keys
+	logger.Info("Key-value store ready", "backend", cfg.KV)
+	{{end}}
 	{{if .WithAPIWeaver}}
 	server, err := buildHTTPServer(cfg, logic, info, logger)
 	if err != nil {

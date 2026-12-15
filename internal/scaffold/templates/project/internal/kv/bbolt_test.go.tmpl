@@ -1,0 +1,50 @@
+package kv
+
+import (
+	"encoding/binary"
+	"path/filepath"
+	"testing"
+	"time"
+
+	bolt "go.etcd.io/bbolt"
+)
+
+func TestExpiryIndex(t *testing.T) {
+	ctx := t.Context()
+	file := filepath.Join(t.TempDir(), "keys.db")
+	backend, err := connect(ctx, file, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := backend.(*disk)
+	t.Cleanup(func() { _ = d.Close() })
+	if err := d.write(ctx, "keep", []byte("original"), time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.write(ctx, "keep", []byte("permanent"), 0); err != nil {
+		t.Fatal(err)
+	}
+	expired := pack([]byte("remove me"), time.Second)
+	binary.BigEndian.PutUint64(expired, 1)
+	if err := d.change([]byte("old"), expired); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.write(ctx, "new", []byte("added"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.db.View(func(tx *bolt.Tx) error {
+		if tx.Bucket(d.bucket).Get([]byte("old")) != nil {
+			t.Error("expired value retained")
+		}
+		if key, _ := tx.Bucket(d.expires).Cursor().First(); key != nil {
+			t.Error("stale index entry")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := d.read(ctx, "keep")
+	if err != nil || string(b) != "permanent" {
+		t.Fatalf("overwrite lost: %q %v", b, err)
+	}
+}

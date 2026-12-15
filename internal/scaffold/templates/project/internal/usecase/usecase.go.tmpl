@@ -6,6 +6,9 @@ import (
 	"errors"
 	"sync"
 
+	{{if .HasKV}}
+	"{{.Module}}/internal/kv"
+	{{end}}
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/drblury/protoflow"
 )
@@ -33,6 +36,9 @@ type Producer interface {
 }
 
 type AppLogic struct {
+	{{if .HasKV}}
+	KV kv.Store
+	{{end}}
 	Store    Store
 	Producer Producer
 	mu       sync.Mutex
@@ -44,7 +50,12 @@ func NewAppLogic(store Store) *AppLogic {
 	if store == nil {
 		store = &memory{receipts: map[string]Receipt{}}
 	}
-	return &AppLogic{Store: store, pending: map[string]bool{}, ready: make(chan struct{})}
+	return &AppLogic{
+		{{if .HasKV}}
+		KV: kv.NewMemory(),
+		{{end}}
+		Store: store, pending: map[string]bool{}, ready: make(chan struct{}),
+	}
 }
 
 // Expect is called before starting the router. Subscribers notify Subscribed
@@ -70,6 +81,7 @@ func (a *AppLogic) Subscribed(topic string) {
 		}
 	}
 }
+
 func (a *AppLogic) Await(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
@@ -78,14 +90,21 @@ func (a *AppLogic) Await(ctx context.Context) error {
 		return nil
 	}
 }
+
 func (a *AppLogic) Ready(ctx context.Context) error {
 	select {
 	case <-a.ready:
+		{{if .HasKV}}
+		if err := a.KV.Ping(ctx); err != nil {
+			return err
+		}
+		{{end}}
 		return a.Store.Ping(ctx)
 	default:
 		return errors.New("waiting for subscriptions")
 	}
 }
+
 func (a *AppLogic) Publish(ctx context.Context, topic string, value any) error {
 	if err := a.Await(ctx); err != nil {
 		return err
@@ -119,6 +138,7 @@ func (s *memory) Save(_ context.Context, r Receipt) error {
 	s.receipts[r.ID] = r
 	return nil
 }
+
 func (s *memory) Lookup(_ context.Context, id string) (Receipt, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

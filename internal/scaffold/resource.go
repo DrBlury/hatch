@@ -84,7 +84,9 @@ func (r Resource) generate(f Files, p Project) error {
 	// Generate shared helpers only once. Subsequent resources use the local
 	// implementation, including any edits the service owner has made to it.
 	shared := []string{"store.go", "http.go", "http_test.go"}
-	if p.WithDatabase {
+	if p.SQL() {
+		shared = append(shared, "sql.go")
+	} else if p.Mongo() {
 		shared = append(shared, "mongo.go")
 	}
 	_, installed := f["internal/resource/store.go"]

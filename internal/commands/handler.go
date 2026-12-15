@@ -24,7 +24,7 @@ func NewHandlerCmd() *cobra.Command {
 					return errors.New("interactive setup needs a terminal, or provide a handler name and --consume")
 				}
 				var err error
-				h, err = ui.Add(h)
+				h, err = ui.Add(h, terminalOptions(cmd, dry))
 				if err != nil {
 					return err
 				}
@@ -42,5 +42,6 @@ func NewHandlerCmd() *cobra.Command {
 	f.StringVar(&h.ProtoType, "proto-type", "", "Qualified Go message type (defaults to structpb.Struct)")
 	f.BoolVarP(&interactive, "interactive", "i", false, "Open the handler wizard")
 	f.BoolVar(&dry, "dry-run", false, "Preview changes without writing")
+	complete(cmd, "type", scaffold.HandlerKinds)
 	return cmd
 }

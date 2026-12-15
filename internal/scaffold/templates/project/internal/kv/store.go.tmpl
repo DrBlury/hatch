@@ -1,0 +1,159 @@
+// Package kv provides namespaced, expiring keys. Every backend shares the
+// same limits so switching stores does not change application validation.
+package kv
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"regexp"
+	"sync"
+	"time"
+)
+
+var (
+	ErrNotFound = errors.New("key not found")
+	ErrInvalid  = errors.New("invalid key, size or expiry")
+	ErrFull     = errors.New("local key-value store full")
+	validKey    = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,120}$`)
+)
+
+type Store interface {
+	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
+	Get(ctx context.Context, key string) ([]byte, error)
+	Delete(ctx context.Context, key string) error
+	Ping(context.Context) error
+	Close() error
+}
+
+type backend interface {
+	write(context.Context, string, []byte, time.Duration) error
+	read(context.Context, string) ([]byte, error)
+	remove(context.Context, string) error
+	Ping(context.Context) error
+	Close() error
+}
+
+type client struct{ backend }
+
+func Open(parent context.Context, address, name string) (Store, error) {
+	{{if eq .KV "memory"}}
+	return NewMemory(), nil
+	{{else}}
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
+	defer cancel()
+	b, err := connect(ctx, address, name)
+	if err == nil {
+		if err = b.Ping(ctx); err == nil {
+			return client{b}, nil
+		}
+		_ = b.Close()
+	}
+	return nil, errors.New("cannot open {{.KV}} store, check KV_URL and local dependencies")
+	{{end}}
+}
+
+func (c client) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	if !validKey.MatchString(key) || len(value) > 256<<10 || ttl < 0 || ttl > 30*24*time.Hour || ttl%time.Second != 0 {
+		return ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.write(ctx, key, value, ttl)
+}
+
+func (c client) Get(ctx context.Context, key string) ([]byte, error) {
+	if !validKey.MatchString(key) {
+		return nil, ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return c.read(ctx, key)
+}
+
+func (c client) Delete(ctx context.Context, key string) error {
+	if !validKey.MatchString(key) {
+		return ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.remove(ctx, key)
+}
+
+// Embedded stores encode the deadline with the value. Zero lives until deletion.
+func pack(data []byte, ttl time.Duration) []byte {
+	buf := make([]byte, 8, len(data)+8)
+	if ttl > 0 {
+		binary.BigEndian.PutUint64(buf, uint64(time.Now().Add(ttl).UnixMilli()))
+	}
+	return append(buf, data...)
+}
+
+func unpack(buf []byte) ([]byte, error) {
+	if len(buf) < 8 {
+		return nil, ErrNotFound
+	}
+	expires := binary.BigEndian.Uint64(buf[:8])
+	if expires > 0 && expires <= uint64(time.Now().UnixMilli()) {
+		return nil, ErrNotFound
+	}
+	return bytes.Clone(buf[8:]), nil
+}
+
+type memory struct {
+	mu    sync.Mutex
+	items map[string][]byte
+	size  int
+}
+
+func NewMemory() Store                       { return client{&memory{items: map[string][]byte{}}} }
+func (m *memory) Ping(context.Context) error { return nil }
+func (m *memory) Close() error               { return nil }
+func (m *memory) drop(k string) {
+	m.size -= len(m.items[k])
+	delete(m.items, k)
+}
+
+func (m *memory) read(_ context.Context, k string) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, err := unpack(m.items[k])
+	if err != nil {
+		m.drop(k)
+	}
+	return b, err
+}
+
+func (m *memory) remove(_ context.Context, k string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.drop(k)
+	return nil
+}
+
+func (m *memory) write(_ context.Context, k string, v []byte, ttl time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	data := pack(v, ttl)
+	full := func() bool {
+		return (len(m.items) >= 1000 && m.items[k] == nil) || m.size+len(data)-len(m.items[k]) > 16<<20
+	}
+	if full() {
+		now := uint64(time.Now().UnixMilli())
+		for key, b := range m.items {
+			if expiry := binary.BigEndian.Uint64(b); expiry > 0 && expiry <= now {
+				m.drop(key)
+			}
+		}
+		if full() {
+			return ErrFull
+		}
+	}
+	m.size += len(data) - len(m.items[k])
+	m.items[k] = data
+	return nil
+}

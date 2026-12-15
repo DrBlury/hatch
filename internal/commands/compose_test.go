@@ -34,22 +34,29 @@ func TestComposeStacks(t *testing.T) {
 		if !slices.Contains(serviceconfig.Transports, transport) {
 			t.Fatalf("unknown transport %q", transport)
 		}
-		t.Run(transport, func(t *testing.T) { checkStack(t, transport) })
+		t.Run(transport, func(t *testing.T) { checkStack(t, transport, "", "", false) })
 	}
 }
 
-func checkStack(t *testing.T, transport string) {
+func checkStack(t *testing.T, transport, db, kv string, tools bool) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Chdir(dir)
-	runCLI(t, "init", "shop", "--template", "orders", "--with-simulator", "--transport", transport)
+	flags := []string{"init", "shop", "--template", "orders", "--with-simulator", "--transport", transport}
+	if db != "" {
+		flags = append(flags, "--database", db, "--kv", kv, "--with-kv-api")
+	}
+	if tools {
+		flags = append(flags, "--tools", "mailpit,s3,adminer,redis-commander,jaeger,grafana")
+	}
+	runCLI(t, flags...)
 	project := "hatch-test-" + strings.ToLower(rand.Text())
 	selected := ports(t)
 	env := os.Environ()
 	for i, name := range []string{"APP_SERVER_PORT", "WEBUI_PORT", "METRICS_PORT"} {
 		env = append(env, name+"="+strconv.Itoa(selected[i]))
 	}
-	for _, key := range []string{"NATS", "AMQP", "KAFKA", "POSTGRES", "MOTO", "HTTP", "MONGO"} {
+	for _, key := range []string{"NATS", "AMQP", "KAFKA", "POSTGRES", "MOTO", "HTTP", "MONGO", "DB", "KV", "SMTP", "MAILPIT", "S3", "S3_CONSOLE", "ADMINER", "REDIS_COMMANDER", "JAEGER", "OTLP", "PROMETHEUS", "GRAFANA"} {
 		env = append(env, "HATCH_"+key+"_PORT=0")
 	}
 	// Kafka advertises the host listener even when the service uses its
@@ -58,11 +65,13 @@ func checkStack(t *testing.T, transport string) {
 		env = append(env, fmt.Sprintf("HATCH_KAFKA_PORT=%d", ports(t)[0]))
 	}
 	opts := []string{"compose", "-p", project}
-	database := transport == "sqlite"
-	if database {
+	legacyMongo := transport == "sqlite" && db == ""
+	if legacyMongo || db != "" {
 		t.Chdir("shop")
 		addCatalog(t)
 		t.Chdir(dir)
+	}
+	if legacyMongo {
 		opts = append(opts, "--profile", "mongo")
 		env = append(env, "HATCH_COMPOSE_MONGO_URL=mongodb://mongo:27017")
 	}
@@ -93,7 +102,7 @@ func checkStack(t *testing.T, transport string) {
 		}
 	})
 	run("config", "--quiet")
-	if database {
+	if legacyMongo {
 		run("up", "-d", "--wait", "mongo")
 	}
 	run("up", "--build", "-d", "--wait", "--wait-timeout", "120")
@@ -141,15 +150,32 @@ func checkStack(t *testing.T, transport string) {
 	if err != nil || metrics.StatusCode != 200 {
 		t.Fatalf("prometheus: %d %v", metrics.StatusCode, err)
 	}
-	if database {
+	if legacyMongo {
 		count := run("exec", "-T", "mongo", "mongosh", "shop", "--quiet", "--eval", "db.outbox.countDocuments({})")
 		if n, err := strconv.Atoi(strings.TrimSpace(count)); err != nil || n < 1 {
 			t.Fatalf("expected outgoing messages, got %q", count)
+		}
+	}
+	if tools {
+		checkDeveloperTools(t, client, filepath.Join(dir, "shop"), run)
+	}
+	if legacyMongo || db != "" {
+		if kv != "" {
+			exerciseKeys(t, client, base)
 		}
 		finish := exerciseCatalog(t, client, base)
 		awaitNotifications(t, client, fmt.Sprintf("http://127.0.0.1:%d", selected[1]), 9)
 		run("restart", "service")
 		awaitReceipt()
+		if kv != "" {
+			want := 200
+			if kv == "memory" {
+				want = 404
+			}
+			keyRequest(t, client, base, "GET", "", want)
+			keyRequest(t, client, base, "DELETE", "", 204)
+			keyRequest(t, client, base, "GET", "", 404)
+		}
 		finish()
 	}
 }

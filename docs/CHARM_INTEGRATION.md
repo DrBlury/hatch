@@ -1,33 +1,77 @@
-# Terminal setup
+# Hatch in the terminal
 
-Run `hatch init` to create a service or `hatch add` inside a project to register another handler. Use `-i` with a name to prefill a wizard.
+Run `hatch` in an empty directory to create a Go service. Inside a generated module, the same command opens project actions. Start development, inspect the recipe, send a sample event, add a handler or collection, check the project or manage its Compose stack.
+
+![Hatch launcher with an animated capsule and a choice of creating a service or exploring templates and integrations](../assets/terminal.png)
+
+## From a template to a project
+
+1. Choose **Create a service** and enter a directory name. You can also start with **Explore templates** or **Browse integrations**. Selecting a tool in the browser preselects compatible storage.
+2. Select a starter. Check the event flow under the list. Leave the Go module field blank to use the service name.
+3. Choose the [event transport, application database and key-value store](INTEGRATIONS.md) separately. For a service with no external servers, use `channel`, `memory` and `none`.
+4. Toggle tools and service features. Hatch explains unavailable selections. For example, Grafana adds Prometheus and enables the service metrics endpoint.
+5. Review the project. Open any numbered row to change it, then return to review. Press `f` to see the file list. Hatch checks for conflicts before it writes anything.
+
+![Review of a storefront project showing its directory tree, local dependencies and eight editable options](../assets/review.png)
+
+Changing a starter resets its sample handlers, routes and feature defaults. Use `hatch init -i --from existing/hatch.yaml` to start with a saved recipe. Supply another directory name before confirming. Custom Go edits stay in the original directory.
+
+### Keyboard
 
 | Key | Action |
 | --- | --- |
-| ↑ / ↓ or `k` / `j` | Move through a list |
-| Space | Toggle a feature |
-| Enter | Accept a field, advance or confirm the final review |
-| Shift+Tab or Ctrl+B | Go back one step |
-| Escape or Ctrl+C | Cancel before generation |
+| `↑` `↓` or `k` `j` | Move through choices |
+| `1`–`9` | Highlight a numbered choice |
+| `Home` `End` `PgUp` `PgDn` | Navigate a long list or the file preview |
+| `/` or `Ctrl+F` | Search names, descriptions and event flows |
+| `Space` | Toggle the selected tool or feature |
+| `Enter` | Accept a choice, apply a filter result or confirm review |
+| `Shift+Tab` or `Ctrl+B` | Go back one step |
+| `Ctrl+U` | Clear the input before the cursor or clear a search |
+| `Ctrl+R` | Review a new service using remaining defaults |
+| `f` | Open or close the planned files at review |
+| `?` or `F1` | Show help. Use `F1` in a text field. |
+| `Esc` | Dismiss a filter or overlay, return home or cancel a direct wizard |
+| `Ctrl+C` | Quit setup without writing |
 
-A blank module field uses the service name. A blank publish topic creates a terminal consumer. The wizard keeps the current choice visible in a short terminal. Selecting another starter replaces the feature and starter defaults, including any sample routes and handlers.
-
-## Scripts
-
-Supply explicit values in a non-interactive terminal. Use `--interactive=false` to suppress automatic prompts, `--no-color` or `NO_COLOR=1` to disable color, and `--dry-run` to preview file changes. Results go to stdout. The interactive UI, progress and errors go to stderr.
+Prefill a wizard from flags. In a service with an HTTP API, the collection wizard builds a validated schema and five HTTP operations. Leave the path and fields empty for the suggested defaults.
 
 ```sh
-hatch templates --json
-hatch init events --template minimal --module example.com/events --interactive=false
-cd events
-hatch add Relay --type json --consume events.in --publish events.out
-hatch inspect --json
+hatch init -i storefront --template orders --database sqlite --kv bbolt
+cd storefront
+hatch add -i Dispatch --type json
+hatch api add-resource -i Ticket
 ```
+
+## Develop with live logs
+
+Run `hatch stack deps` when the project needs external services. Then start `hatch dev`. It compiles the service, runs it in the module root, and watches Go source, API contracts, browser assets, module files and `.env`. It ignores build output, database files and Go test files.
+
+![Development console with live prices and simulator events from a running service](../assets/dev.png)
+
+| Key | Action |
+| --- | --- |
+| `Tab` or `?` | Show configured local addresses and shortcuts |
+| `/` then `Enter` | Filter by log level, message or displayed fields |
+| `e` | Toggle warnings and errors |
+| `p` or `Space` | Freeze or resume the view while the service keeps running |
+| `↑` `↓` `PgUp` `PgDn` | Scroll through the last 500 lines |
+| `Esc` | Clear filters and resume live output |
+| `c` | Clear the display buffer |
+| `r` | Request another build |
+| `q` or `Ctrl+C` | Stop the child process and leave the console |
+
+The small activity graph counts incoming log lines. The dashboard at `http://localhost:8081/` measures actual handler throughput. The address list reflects the latest build's configuration. Use `/readyz` on services with probes to check dependencies.
+
+Hatch builds a replacement binary before stopping the previous one. Failed compilation or configuration checks leave the last good process running. A startup failure after replacement appears in the log. Correct the problem and save, or press `r` to retry. In-memory data resets on a successful restart. On Windows the development runner terminates the child directly. Compose dependencies stay up until `hatch stack down`.
+
+## Scripts and accessibility
+
+- `hatch --no-motion` or `HATCH_NO_MOTION=1` disables the moving illustration, animated progress, cursor blink and spinner. `--no-color` and `NO_COLOR=1` turn off color.
+- `hatch tui` explicitly opens the builder. Redirecting plain `hatch` prints help. For automation, pass flags, use `--interactive=false` and add `--dry-run` to preview generator changes.
+- `hatch dev --plain` streams the service's original output. Add `--watch=false` to run once. Redirected development sessions automatically use plain output.
+- `hatch templates --json`, `hatch integrations --json` and `hatch inspect --json` are suitable for scripts. Use `hatch completion --help` for shell integration.
 
 ## Implementation
 
-[The wizard](../internal/ui/init.go) is a Bubble Tea model. Bubbles supplies the text input and Lip Gloss handles wrapping and styles. The model stores a `scaffold.Project` or `scaffold.Handler`. Navigation and review are separate from writes. Only the command layer starts generation after confirmation.
-
-The [spinner](../internal/ui/spinner.go) runs on an interactive stderr while the Go toolchain resolves modules. Redirected output contains no progress frames.
-
-Run `go test ./internal/ui` for keyboard, validation, resizing and cancellation tests. For manual checks, shrink the terminal, navigate back from review and switch between the catalog and minimal starters before confirming.
+[Bubble Tea](../internal/ui/init.go) manages the terminal state. Bubbles supplies text inputs, Lip Gloss styles the light and dark palettes, and Harmonica drives progress. The [illustration](../internal/ui/art.go) uses terminal block characters. The [runner](../internal/dev/runner.go) owns the subprocess separately from the [log viewer](../internal/ui/dev.go). Both guided setup and the command-line flags use the same generator and validation rules.

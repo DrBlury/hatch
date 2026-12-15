@@ -1,0 +1,116 @@
+package resource
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"{{.Project.Module}}/internal/database"
+)
+
+type sqlStore struct {
+	db         *database.Database
+	collection string
+}
+
+func NewSQL(db *database.Database, collection string) Store { return &sqlStore{db, collection} }
+
+func (s *sqlStore) Create(ctx context.Context, data json.RawMessage) (Record, error) {
+	r := newRecord(data)
+	_, err := s.db.ExecContext(ctx, database.Bind("INSERT INTO hatch_records(collection,id,revision,data) VALUES(?,?,?,?)"), s.collection, r.ID, r.Revision, []byte(r.Data))
+	return r, err
+}
+
+func readRow(row *sql.Row, rev int64) (Record, error) {
+	var r Record
+	var data []byte
+	err := row.Scan(&r.ID, &r.Revision, &data)
+	if errors.Is(err, sql.ErrNoRows) {
+		if rev != 0 {
+			return Record{}, ErrConflict
+		}
+		return Record{}, ErrNotFound
+	}
+	r.Data = data
+	return r, err
+}
+
+func (s *sqlStore) Get(ctx context.Context, id string) (Record, error) {
+	return readRow(s.db.QueryRowContext(ctx, database.Bind("SELECT id,revision,data FROM hatch_records WHERE collection=? AND id=?"), s.collection, id), 0)
+}
+
+func (s *sqlStore) List(ctx context.Context, after string, limit int) (page []Record, err error) {
+	rows, err := s.db.QueryContext(ctx, database.Bind("SELECT id,revision,data FROM hatch_records WHERE collection=? AND id>? ORDER BY id LIMIT ?"), s.collection, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	page = make([]Record, 0, limit)
+	for rows.Next() {
+		var r Record
+		var data []byte
+		if err = rows.Scan(&r.ID, &r.Revision, &data); err != nil {
+			return nil, err
+		}
+		r.Data = data
+		page = append(page, r)
+	}
+	return page, rows.Err()
+}
+
+func (s *sqlStore) Replace(ctx context.Context, id string, rev int64, data json.RawMessage) (Record, error) {
+	return s.mutate(ctx, id, rev, data, false)
+}
+
+func (s *sqlStore) Delete(ctx context.Context, id string, rev int64) (Record, error) {
+	return s.mutate(ctx, id, rev, nil, true)
+}
+
+{{if .Project.MySQL}}
+// Lock the row through the write so If-Match is atomic across processes.
+func (s *sqlStore) mutate(ctx context.Context, id string, rev int64, data json.RawMessage, remove bool) (Record, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Record{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	r, err := readRow(tx.QueryRowContext(ctx, "SELECT id,revision,data FROM hatch_records WHERE collection=? AND id=? FOR UPDATE", s.collection, id), rev)
+	if err != nil {
+		return Record{}, err
+	}
+	if rev > 0 && r.Revision != rev {
+		return Record{}, ErrConflict
+	}
+	if remove {
+		_, err = tx.ExecContext(ctx, "DELETE FROM hatch_records WHERE collection=? AND id=?", s.collection, id)
+	} else {
+		r.Revision++
+		r.Data = data
+		_, err = tx.ExecContext(ctx, "UPDATE hatch_records SET data=?,revision=? WHERE collection=? AND id=?", []byte(data), r.Revision, s.collection, id)
+	}
+	if err != nil {
+		return Record{}, err
+	}
+	return r, tx.Commit()
+}
+
+{{else}}
+// RETURNING obtains the exact row changed by this statement, even with concurrent writers.
+func (s *sqlStore) mutate(ctx context.Context, id string, rev int64, data json.RawMessage, remove bool) (Record, error) {
+	query := "DELETE FROM hatch_records"
+	var args []any
+	if !remove {
+		query = "UPDATE hatch_records SET revision=revision+1, data=?"
+		args = append(args, []byte(data))
+	}
+	query += " WHERE collection=? AND id=?"
+	args = append(args, s.collection, id)
+	if rev > 0 {
+		query += " AND revision=?"
+		args = append(args, rev)
+	}
+	return readRow(s.db.QueryRowContext(ctx, database.Bind(query+" RETURNING id,revision,data"), args...), rev)
+}
+
+{{end}}

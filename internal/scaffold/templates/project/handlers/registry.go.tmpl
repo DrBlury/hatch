@@ -8,6 +8,12 @@ import (
 
 // RegisterAll defines the subscription graph before the router starts.
 func RegisterAll(svc *protoflow.Service, logic *usecase.AppLogic) error {
+	{{if eq .Template "cache"}}
+	logic.Expect("cache.put")
+	if err := RegisterCache(svc, logic); err != nil {
+		return err
+	}
+	{{end}}
 	{{if .Worker}}
 	logic.Expect("jobs.in")
 	if err := RegisterWorker(svc); err != nil {

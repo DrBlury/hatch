@@ -26,13 +26,37 @@ tasks:
     desc: Run the service
     cmds:
       - go run .
+  dev:
+    desc: Rebuild on changes and follow logs with Hatch
+    cmds:
+      - hatch dev
+  {{- if .Tool "mailpit"}}
+  demo-mail:
+    desc: Send a preview to the local Mailpit inbox
+    cmds:
+      - go run ./cmd/demo mail
+  {{- end}}
+  {{- if .Tool "s3"}}
+  demo-s3:
+    desc: Write, verify and delete an object in local S3 storage
+    cmds:
+      - go run ./cmd/demo s3
+  {{- end}}
   {{- if .Broker}}
   broker:
     desc: Start the local event broker
     cmds:
       - docker compose up -d --wait broker
   {{- end}}
-  {{- if .WithDatabase}}
+  {{- if .HasServices}}
+  deps:
+    desc: Start dependencies for a native service
+    env:
+      HATCH_SCRAPE_MODE: native
+    cmds:
+      - docker compose up -d --wait {{.DependencyNames}}
+  {{- end}}
+  {{- if eq .DB "optional"}}
   up-mongo:
     desc: Start MongoDB for a service running on your host
     cmds:
@@ -52,4 +76,4 @@ tasks:
   down:
     desc: Stop containers and keep volumes
     cmds:
-      - docker compose {{if .WithDatabase}}--profile mongo {{end}}down
+      - docker compose {{if eq .DB "optional"}}--profile mongo {{end}}down

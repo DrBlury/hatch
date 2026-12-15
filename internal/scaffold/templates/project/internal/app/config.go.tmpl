@@ -14,6 +14,6 @@ func LoadConfig() (*serviceconfig.Config, error) {
 	return serviceconfig.Load(".env", serviceconfig.Defaults{
 		Name: "{{.ProjectName}}", Transport: "{{.Transport}}",
 		API: {{.WithAPIWeaver}}, Metrics: {{.MetricsEnabled}}, Dashboard: {{.WebUIEnabled}},
-		Database: {{.WithDatabase}}, Telemetry: {{.WithOTEL}}, Simulator: {{.WithSimulator}},
+		Database: {{.Mongo}}, DB: "{{.DB}}", KV: "{{.KVName}}", Mail: {{.Tool "mailpit"}}, S3: {{.Tool "s3"}}, Telemetry: {{.WithOTEL}}, Simulator: {{.WithSimulator}},
 	}, true)
 }

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,20 +23,24 @@ import (
 var Transports = []string{"channel", "io", "sqlite", "postgres", "nats", "nats-jetstream", "rabbitmq", "kafka", "http", "aws"}
 
 type Defaults struct {
+	DB, KV                                                  string
+	Mail, S3                                                bool
 	Name, Transport                                         string
 	API, Metrics, Dashboard, Database, Telemetry, Simulator bool
 }
 
 type Config struct {
-	Protoflow                                   protoflow.Config
-	Name, Format                                string
-	Level                                       slog.Level
-	ServerPort                                  int
-	ServerTimeout, SimulatorInterval            time.Duration
-	MongoURL, MongoDB, MongoUser, MongoPassword string
-	Tracing, OTelMetrics, OTelLogs              bool
-	Endpoint, ServiceName                       string
-	values                                      map[string]string
+	DB, DatabaseURL, KV, KVURL                                      string
+	SMTPAddress, S3Endpoint, S3Bucket, S3Access, S3Secret, S3Region string
+	Protoflow                                                       protoflow.Config
+	Name, Format                                                    string
+	Level                                                           slog.Level
+	ServerPort                                                      int
+	ServerTimeout, SimulatorInterval                                time.Duration
+	MongoURL, MongoDB, MongoUser, MongoPassword                     string
+	Tracing, OTelMetrics, OTelLogs                                  bool
+	Endpoint, ServiceName                                           string
+	values                                                          map[string]string
 }
 
 // Value gives an explicitly set environment variable (including an empty
@@ -270,10 +275,105 @@ func Load(path string, d Defaults, optional bool) (*Config, error) {
 	default:
 		problem("PUB_SUB_SYSTEM", "choose "+strings.Join(Transports, ", "))
 	}
+	c.DB, c.KV = d.DB, d.KV
+	if c.DB == "" {
+		c.DB = "memory"
+	}
+	if c.KV == "" {
+		c.KV = "none"
+	}
+	databaseURL := func(schemes ...string) {
+		c.DatabaseURL = required("DATABASE_URL")
+		checkURL("DATABASE_URL", c.DatabaseURL, schemes...)
+		u, e := url.Parse(c.DatabaseURL)
+		if e == nil && (len(u.Path) < 2 || strings.Contains(u.Path[1:], "/")) {
+			problem("DATABASE_URL", "include a database name")
+		}
+		if c.DB == "mysql" || c.DB == "mariadb" {
+			if e == nil && (u.User == nil || u.User.Username() == "" || u.Port() == "") {
+				problem("DATABASE_URL", "include the user, host, port and schema")
+			}
+			if e == nil {
+				for key := range u.Query() {
+					if key != "tls" {
+						problem("DATABASE_URL", "only the tls option is supported for MySQL")
+					}
+				}
+			}
+		}
+	}
+	switch c.DB {
+	case "postgres", "cockroachdb":
+		databaseURL("postgres", "postgresql")
+	case "mysql", "mariadb":
+		databaseURL("mysql")
+	case "sqlite":
+		c.DatabaseURL = required("DATABASE_URL")
+		if strings.ContainsAny(c.DatabaseURL, "?#") || strings.HasPrefix(c.DatabaseURL, "file:") || c.DatabaseURL == ":memory:" {
+			problem("DATABASE_URL", "use a SQLite file path")
+		}
+	}
+	switch c.KV {
+	case "redis", "valkey":
+		c.KVURL = required("KV_URL")
+		checkURL("KV_URL", c.KVURL, "redis", "rediss")
+		if u, err := url.Parse(c.KVURL); err == nil && u.Path != "" && u.Path != "/" {
+			if _, err := strconv.ParseUint(strings.TrimPrefix(u.Path, "/"), 10, 31); err != nil {
+				problem("KV_URL", "expected a numeric database index")
+			}
+		}
+	case "memcached":
+		c.KVURL = required("KV_URL")
+		address("KV_URL", c.KVURL, false)
+	case "bbolt":
+		c.KVURL = required("KV_URL")
+	case "nats":
+		c.KVURL = required("KV_URL")
+		checkURL("KV_URL", c.KVURL, "nats", "tls")
+	}
+	// A queue, an application database and a bucket must never share a file.
+	used := map[string]string{}
+	file := func(key, path string) {
+		if path == "" {
+			return
+		}
+		clean, e := filepath.Abs(path)
+		if e != nil {
+			problem(key, "invalid path")
+			return
+		}
+		if other, ok := used[clean]; ok {
+			problem(key, "choose a different file from "+other)
+		}
+		used[clean] = key
+	}
+	file("SQLITE_FILE", p.SQLiteFile)
+	file("IO_FILE", p.IOFile)
+	if c.DB == "sqlite" {
+		file("DATABASE_URL", c.DatabaseURL)
+	}
+	if c.KV == "bbolt" {
+		file("KV_URL", c.KVURL)
+	}
+	if d.Mail {
+		c.SMTPAddress = required("SMTP_ADDRESS")
+		address("SMTP_ADDRESS", c.SMTPAddress, false)
+	}
+	if d.S3 {
+		c.S3Endpoint = required("S3_ENDPOINT")
+		checkURL("S3_ENDPOINT", c.S3Endpoint, "http", "https")
+		c.S3Bucket = required("S3_BUCKET")
+		c.S3Access = required("S3_ACCESS_KEY")
+		c.S3Secret = required("S3_SECRET_KEY")
+		c.S3Region = required("S3_REGION")
+	}
 	c.MongoURL = get("MONGO_URL", "")
+	if c.DB == "mongodb" && c.MongoURL == "" {
+		problem("MONGO_URL", "required for MongoDB")
+	}
 	if c.MongoURL != "" {
 		if !d.Database {
-			problem("MONGO_URL", "this project was generated without --with-database")
+			problem("MONGO_URL", "this service has no MongoDB adapter")
 		}
 		checkURL("MONGO_URL", c.MongoURL, "mongodb", "mongodb+srv")
 		c.MongoDB = get("MONGO_DB", c.Name)

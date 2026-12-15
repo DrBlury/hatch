@@ -13,13 +13,19 @@ Hatch writes a standalone Go module. The generator and the service share a confi
 
 ### What belongs in the recipe
 
-`hatch.yaml` contains a version, project name, Go module, starter, transport, feature flags and optional handler, schema, resource and endpoint lists. The CLI records additions so they can be replayed into another directory. Your own source changes, credentials, running data and external dependencies remain outside the recipe.
+`hatch.yaml` contains a version, project name, Go module, starter, event transport, application database, key-value store, developer tools, feature flags and optional handler, schema, resource and endpoint lists. The CLI records additions so they can be replayed into another directory. Your own source changes, credentials, running data and external dependencies remain outside the recipe.
+
+## Terminal and development runner
+
+The [terminal models](../internal/ui) produce typed requests. A preview calls the same renderer or edit planner as the corresponding command. The UI can inspect the resulting file names before confirmation. [The integration catalog](../internal/scaffold/integrations.go) supplies the direct flags, guided choices and JSON output. Implied settings are resolved before validation.
+
+[The development runner](../internal/dev/runner.go) scans relevant file metadata every 400 ms and alternates build destinations in a temporary directory. It checks configuration and compiles with `-mod=readonly` before signaling its own previous child. This protects the running binary from build errors. A later startup error requires another edit or manual retry.
 
 ## Service lifecycle
 
-[The application](../internal/scaffold/templates/project/internal/app) loads configuration, sets up structured logging and optional telemetry, connects to MongoDB if configured, and prepares the application listener. [The events package](../internal/scaffold/templates/project/internal/events) constructs a Protoflow service, binds the generated registry and starts the Watermill router.
+[The application](../internal/scaffold/templates/project/internal/app) loads configuration, sets up structured logging and optional telemetry, opens the selected receipt and key-value stores, and prepares the application listener. [The events package](../internal/scaffold/templates/project/internal/events) constructs a Protoflow service, binds the generated registry and starts the Watermill router.
 
-The registry declares expected subscriptions before startup. The transport adapter marks a subject subscribed only after the underlying subscriber accepts it. The simulator and application publisher wait for that gate. The optional readiness endpoint also checks the configured receipt store. These checks cover initialization and database reachability. Continuous broker availability still depends on the transport.
+The registry declares expected subscriptions before startup. The transport adapter marks a subject subscribed only after the underlying subscriber accepts it. The simulator and application publisher wait for that gate. The optional readiness endpoint checks both application stores when configured. These checks cover initialization and database reachability. Continuous broker availability still depends on the transport.
 
 The main process handles SIGINT and SIGTERM. Shutdown cancels the simulator and event service, stops HTTP listeners, disconnects the database and flushes telemetry.
 
@@ -43,21 +49,25 @@ sequenceDiagram
     API-->>Client: 200 or 404
 ```
 
-The HTTP adapter validates the request. The pricing function validates again because other producers can publish directly. Amounts use integer cents with bounded inputs. Memory stores the latest 1,000 receipt IDs per process. MongoDB upserts receipts by ID so another instance can read them.
+The HTTP adapter validates the request. The pricing function validates again because other producers can publish directly. Amounts use integer cents with bounded inputs. Memory stores the latest 1,000 receipt IDs per process. SQL and MongoDB upsert receipts by ID so subsequent reads work across process restarts.
 
 ### Delivery and recovery
 
 - Transports have different durability and redelivery behavior. The channel transport is local to one process. Broker-backed services should make side effects idempotent.
 - Retry middleware handles transient handler errors. Canceled and explicitly unprocessable messages skip retry. When configured, the poison queue receives failed events. Retention and redrive are operational choices.
-- With MongoDB configured, the outbox middleware records outgoing handler messages by UUID. This is a message log. It supplies neither an atomic transaction with unrelated writes nor a background replay worker.
+- With SQL or MongoDB configured, the outbox middleware records outgoing handler messages by UUID. This is a message log. It supplies neither an atomic transaction with unrelated writes nor a background replay worker.
 - A generated HTTP resource writes the record before publishing a change notification. The `Hatch-Event` header distinguishes publication success from failure. Consumers should handle duplicates. Workflows that need guaranteed delivery should coordinate writes and pending events transactionally.
-- The [local runner](../internal/scaffold/templates/project/internal/tryflow) replaces external transport and storage with an in-process channel and receipt store. It prints each publication and surfaces handler errors directly. Use real transport tests to verify broker behavior.
+- The [local runner](../internal/scaffold/templates/project/internal/tryflow) replaces external transport and storage with an in-process channel, an in-memory receipt store and an isolated key-value store when selected. It prints each publication and surfaces handler errors directly. Use real transport tests to verify broker behavior.
 
 ## API and storage
 
 [API generation](../internal/scaffold/api.go) writes OpenAPI operations, indexes and matching Go routes. The generated module embeds YAML, resolves references from its own filesystem image and validates the contract in tests. APIWeaver checks requests against that contract. The embedded explorer renders the document locally and sends requests to the same origin.
 
-[Resource generation](../internal/scaffold/resource.go) adds a collection route, an item route, schemas, a registration and shared code under `internal/resource`. A collection stores the original JSON object alongside its ID and revision. Cursor pagination uses ordered IDs. Conditional PUT and DELETE check the revision under a lock in memory or as part of the MongoDB write filter.
+[Resource generation](../internal/scaffold/resource.go) adds a collection route, an item route, schemas, a registration and shared code under `internal/resource`. A collection stores the original JSON object alongside its ID and revision. Cursor pagination uses ordered IDs. Conditional PUT and DELETE check the revision under a lock in memory or as part of the MongoDB write filter. SQLite, PostgreSQL and CockroachDB return the changed row from a single statement. MySQL and MariaDB lock the record inside a transaction before comparing the revision and applying the change.
+
+### Key-value stores
+
+When configured, [the store adapter](../internal/scaffold/templates/project/internal/kv) validates names, values, TTLs and canceled contexts consistently. Only the chosen network or disk backend is rendered. The in-memory implementation also backs isolated event tests. The optional key-value API uses the same store as event handlers. See [the adapter guide](INTEGRATIONS.md) for retention, limits and local tools.
 
 ## Monitoring
 

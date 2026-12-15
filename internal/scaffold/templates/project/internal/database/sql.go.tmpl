@@ -1,0 +1,143 @@
+// Package database stores application records separately from the event transport.
+package database
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+	{{if .PQ}}
+	_ "github.com/lib/pq"
+	"strconv"
+	"strings"
+	{{else if .MySQL}}
+	"github.com/go-sql-driver/mysql"
+	"net/url"
+	"strings"
+	{{else}}
+	_ "github.com/mattn/go-sqlite3"
+	{{end}}
+	"{{.Module}}/internal/usecase"
+)
+
+type Database struct{ *sql.DB }
+
+// The application only sends fixed statements to Bind. No user values are interpolated.
+func Bind(query string) string {
+	{{if .PQ}}
+	var out strings.Builder
+	index := 1
+	for _, c := range query {
+		if c == '?' {
+			out.WriteByte('$')
+			out.WriteString(strconv.Itoa(index))
+			index++
+		} else {
+			out.WriteRune(c)
+		}
+	}
+	return out.String()
+	{{else}}
+	return query
+	{{end}}
+}
+
+func Open(parent context.Context, address string) (*Database, error) {
+	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
+	defer cancel()
+	{{if .PQ}}
+	conn, err := sql.Open("postgres", address)
+	{{else if .MySQL}}
+	u, err := url.Parse(address)
+	if err != nil || u.User == nil || u.Host == "" || len(u.Path) < 2 {
+		return nil, errors.New("invalid MySQL DATABASE_URL")
+	}
+	cfg := mysql.NewConfig()
+	cfg.User = u.User.Username()
+	cfg.Passwd, _ = u.User.Password()
+	cfg.Net, cfg.Addr, cfg.DBName = "tcp", u.Host, strings.TrimPrefix(u.Path, "/")
+	cfg.TLSConfig = u.Query().Get("tls")
+	cfg.Timeout = 8 * time.Second
+	cfg.ReadTimeout, cfg.WriteTimeout = 15*time.Second, 15*time.Second
+	connector, err := mysql.NewConnector(cfg)
+	if err != nil {
+		return nil, errors.New("check MySQL connection settings")
+	}
+	conn := sql.OpenDB(connector)
+	{{else}}
+	conn, err := sql.Open("sqlite3", address+"?_busy_timeout=10000&_journal_mode=WAL&_foreign_keys=on")
+	{{end}}
+	if err != nil {
+		return nil, errors.New("invalid {{.DB}} connection settings")
+	}
+	{{if eq .DB "sqlite"}}
+	// Serialize writes in this process and allow readers in other processes.
+	conn.SetMaxOpenConns(1)
+	{{else}}
+	conn.SetMaxOpenConns(12)
+	conn.SetMaxIdleConns(4)
+	conn.SetConnMaxLifetime(4 * time.Minute)
+	{{end}}
+	if err = conn.PingContext(ctx); err != nil {
+		_ = conn.Close()
+		return nil, errors.New("cannot reach {{.DB}}, check DATABASE_URL and start local dependencies")
+	}
+	// Bootstrap is idempotent. Put future schema changes in versioned migrations.
+	for _, ddl := range []string{
+		`CREATE TABLE IF NOT EXISTS hatch_receipts (
+    id VARCHAR(128) PRIMARY KEY,
+    data {{if .PQ}}BYTEA{{else if .MySQL}}MEDIUMBLOB{{else}}BLOB{{end}} NOT NULL
+  )`,
+		`CREATE TABLE IF NOT EXISTS hatch_outbox (
+    id VARCHAR(128) PRIMARY KEY,
+    event_type TEXT NOT NULL,
+    payload {{if .PQ}}BYTEA{{else if .MySQL}}MEDIUMBLOB{{else}}BLOB{{end}} NOT NULL,
+    created_ms BIGINT NOT NULL
+  )`,
+		`CREATE TABLE IF NOT EXISTS hatch_records (
+    collection VARCHAR(100) NOT NULL,
+    id VARCHAR(128) {{if .MySQL}}CHARACTER SET ascii COLLATE ascii_bin {{end}}NOT NULL,
+    revision BIGINT NOT NULL,
+    data {{if .PQ}}BYTEA{{else if .MySQL}}MEDIUMBLOB{{else}}BLOB{{end}} NOT NULL,
+    PRIMARY KEY (collection,id)
+  )`,
+	} {
+		if _, err = conn.ExecContext(ctx, ddl); err != nil {
+			_ = conn.Close()
+			return nil, errors.New("could not initialize {{.DB}} schema, check database permissions")
+		}
+	}
+	return &Database{conn}, nil
+}
+
+func (db *Database) Ping(ctx context.Context) error { return db.PingContext(ctx) }
+
+func (db *Database) Save(ctx context.Context, r usecase.Receipt) error {
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, Bind(`INSERT INTO hatch_receipts(id,data) VALUES(?,?)
+ {{if .MySQL}}ON DUPLICATE KEY UPDATE data=?{{else}}ON CONFLICT(id) DO UPDATE SET data=excluded.data{{end}}`), r.ID, data{{if .MySQL}}, data{{end}})
+	return err
+}
+
+func (db *Database) Lookup(ctx context.Context, id string) (usecase.Receipt, bool, error) {
+	var receipt usecase.Receipt
+	var data []byte
+	err := db.QueryRowContext(ctx, Bind("SELECT data FROM hatch_receipts WHERE id=?"), id).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return receipt, false, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &receipt)
+	}
+	return receipt, err == nil, err
+}
+
+func (db *Database) StoreOutgoingMessage(ctx context.Context, eventType, id, payload string) error {
+	_, err := db.ExecContext(ctx, Bind(`INSERT INTO hatch_outbox(id,event_type,payload,created_ms) VALUES(?,?,?,?)
+ {{if .MySQL}}ON DUPLICATE KEY UPDATE id=id{{else}}ON CONFLICT(id) DO NOTHING{{end}}`), id, eventType, []byte(payload), time.Now().UnixMilli())
+	return err
+}

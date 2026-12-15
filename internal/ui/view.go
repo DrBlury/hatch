@@ -1,0 +1,631 @@
+package ui
+
+import (
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/drblury/hatch/internal/scaffold"
+)
+
+func ink(dark, light string) lipgloss.Style {
+	return lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: dark, Light: light})
+}
+
+var (
+	accent        = ink("#FF944F", "#B44604").Bold(true)
+	muted         = ink("#A3A6B0", "#636775")
+	faint         = ink("#555865", "#B4B5BD")
+	mint          = ink("#76DCC0", "#087158")
+	warn          = ink("#FF827B", "#AD252C").Bold(true)
+	strong        = lipgloss.NewStyle().Bold(true)
+	selectedStyle = lipgloss.NewStyle().Bold(true).
+			Background(lipgloss.AdaptiveColor{Dark: "#40291F", Light: "#FFE6D1"}).
+			Foreground(lipgloss.AdaptiveColor{Dark: "#FFAE72", Light: "#953900"})
+	button = lipgloss.NewStyle().Bold(true).
+		Background(lipgloss.AdaptiveColor{Dark: "#FF944F", Light: "#C94E08"}).
+		Foreground(lipgloss.AdaptiveColor{Dark: "#231B17", Light: "#FFFFFF"})
+)
+
+func trim(text string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	return ansi.Truncate(text, w, "…")
+}
+func pad(text string, w int) string {
+	s := trim(text, w)
+	return s + strings.Repeat(" ", max(0, w-lipgloss.Width(s)))
+}
+func pair(left, right string, w int) string {
+	if lipgloss.Width(right) > w-8 {
+		return trim(left, w)
+	}
+	return pad(left, w-lipgloss.Width(right)) + right
+}
+func center(text string, w int) string {
+	return strings.Repeat(" ", max(0, (w-lipgloss.Width(text))/2)) + trim(text, w)
+}
+func note(text string, w, n int) []string {
+	if n <= 0 || w < 1 {
+		return nil
+	}
+	lines := strings.Split(ansi.Wordwrap(plain(text), w, ""), "\n")
+	if len(lines) > n {
+		lines = append(lines[:n-1], strings.Join(lines[n-1:], " "))
+	}
+	for i, line := range lines {
+		lines[i] = trim(line, w)
+	}
+	return lines
+}
+func section(lines []string, w, h int) []string {
+	out := make([]string, h)
+	for i, line := range lines[:min(h, len(lines))] {
+		out[i] = trim(line, w)
+	}
+	return out
+}
+func window(n, index, rows int) (int, int) {
+	rows = min(n, max(1, rows))
+	start := min(n-rows, max(0, index-rows/2))
+	return start, start + rows
+}
+func (m *wizard) canvasWidth() int {
+	return min(112, max(8, m.width-2*min(4, m.width/26)))
+}
+func (m *wizard) bodyHeight() int { return max(2, min(25, m.height-6)) }
+func (m *wizard) sideWidth() int {
+	w := m.canvasWidth()
+	if w < 72 || m.bodyHeight() < 13 || len(m.steps) < 2 || m.help || m.showFiles {
+		return 0
+	}
+	return min(30, w/3)
+}
+func (m *wizard) inputWidth() int { return max(3, m.canvasWidth()-m.sideWidth()-9) }
+
+func (m *wizard) mode() string {
+	return map[string]string{"init": "New service", "add": "Add handler", "resource": "New collection", "try": "Try an event", "stack": "Docker Compose", "browse": "Templates", "discover": "Integrations"}[m.action]
+}
+
+func (m *wizard) header(w int) string {
+	brand := accent.Render("◢██◤") + strong.Render("  Hatch")
+	if m.mode() != "" && w >= 42 {
+		brand += faint.Render("  /  ") + muted.Render(m.mode())
+	}
+	var right string
+	if len(m.steps) > 1 {
+		width := max(4, min(26, w-lipgloss.Width(brand)-16))
+		filled := max(0, min(width, int(math.Round(float64(width)*m.motion.position))))
+		right = accent.Render(strings.Repeat("━", filled)) + faint.Render(strings.Repeat("─", width-filled)) + "  " + muted.Render(fmt.Sprintf("%02d / %02d", m.index+1, len(m.steps)))
+	} else {
+		right = muted.Render("Go services  ") + mint.Render("●")
+		if m.options.Current != nil {
+			right = mint.Render("● ") + strong.Render(trim(plain(m.options.Current.ProjectName), w/2))
+		}
+	}
+	return pair(brand, right, w)
+}
+
+func (m *wizard) sidebar(w, h int) []string {
+	if m.current() == review && m.action == "init" {
+		return m.planSidebar(w, h)
+	}
+	lines := []string{muted.Render("WORKFLOW"), ""}
+	double := h >= 2*len(m.steps)+3
+	for i, s := range m.steps {
+		text := short(s)
+		entry := faint.Render(fmt.Sprintf("%02d", i+1)) + "  " + muted.Render(text)
+		if i == m.index {
+			entry = accent.Render("▸   " + text)
+		} else if i < m.index || m.editing {
+			entry = mint.Render("✓") + "   " + text
+		}
+		lines = append(lines, entry)
+		if double {
+			detail := ""
+			if i < m.index || m.editing {
+				detail = muted.Render(trim(plain(m.value(s)), w-10))
+			}
+			lines = append(lines, "    "+detail)
+		}
+	}
+	if !double && m.action == "init" && m.project.ProjectName != "" && len(lines)+3 <= h {
+		lines = append(lines, "", strong.Render(m.project.ProjectName), muted.Render(m.project.Template+" · "+m.project.Transport))
+	}
+	return section(lines, w-4, h)
+}
+
+func (m *wizard) heading() string {
+	switch m.current() {
+	case home:
+		if m.options.Current != nil {
+			return "Project actions"
+		}
+		return "Start building"
+	case review:
+		if m.options.DryRun {
+			return "Review changes"
+		}
+		switch m.action {
+		case "init":
+			return "Review your service"
+		case "add":
+			return "Review your handler"
+		case "resource":
+			return "Review your collection"
+		case "try":
+			return "Review your event"
+		case "stack":
+			return "Review command"
+		}
+	}
+	return string(m.current())
+}
+
+func (m *wizard) subtitle() string {
+	if m.current() == home {
+		if p := m.options.Current; p != nil {
+			return p.Template + "   ·   " + p.Transport + "   ·   " + p.DB() + "   ·   " + p.KVName()
+		}
+		return "Build an event-driven Go service."
+	}
+	if m.current() == review {
+		if m.action == "try" {
+			return "Run your Go code with in-memory storage and messaging."
+		}
+		if m.action == "stack" {
+			return "Run Docker Compose in the current project."
+		}
+		if m.options.DryRun {
+			return "Preview file changes without writing anything."
+		}
+		return "Choose any row to edit it before confirming."
+	}
+	return map[step]string{
+		name:         "Choose a name for the new project directory.",
+		starter:      "Start with a working example or an empty registry.",
+		module:       "Use the repository path or press Enter to use the service name.",
+		transport:    "How should handlers exchange messages?",
+		database:     "Where should receipts and HTTP collections live?",
+		keys:         "Choose a separate store for expiring keys.",
+		tools:        "Use Space to select any local tools you need.",
+		features:     "Customize the starter. Space turns a feature on or off.",
+		handlerName:  "Choose a Go identifier for the registration.",
+		kind:         "How should the handler read incoming data?",
+		consume:      "Which topic should trigger this handler?",
+		publish:      "Leave this empty for a terminal consumer.",
+		resourceName: "Name the record in singular form.",
+		route:        "Press Enter for the suggested collection path.",
+		fields:       "List the fields or press Enter to start with a title and status.",
+		change:       "Leave empty to skip change notifications.",
+		browse:       "Choose a starting point and customize it.",
+		discover:     "Pick an integration to start a new service with it enabled.",
+		event:        "Choose a registered handler to run without a broker.",
+		payload:      "Edit the sample to send through the selected handler.",
+		stack:        "Choose a Docker Compose operation. Review before running.",
+	}[m.current()]
+}
+
+func (m *wizard) contextNote() string {
+	switch m.current() {
+	case name:
+		return "Use letters, numbers, hyphens or underscores. Hatch never replaces an existing directory."
+	case module:
+		return "For a shared repository, try github.com/team/" + m.project.ProjectName
+	case handlerName:
+		return "For example, OrderCreated or Dispatch. Hatch adds the Go file and registers it for you."
+	case consume:
+		return "Use letters, numbers, dots, hyphens or underscores. Each generated topic has one consumer."
+	case publish:
+		return "Choose a different topic to continue the flow. Hatch checks for routing loops."
+	case resourceName:
+		return "One collection includes create, list, get, replace and delete operations."
+	case route:
+		return "Use a static path such as /tickets. The item route adds /{id}."
+	case fields:
+		return "Separate fields with commas. Use name:type or name:type:required. Types include string, number, integer, boolean, object and array."
+	case change:
+		return "For example, tickets.changed includes the action, record ID, revision and data."
+	case payload:
+		return "Input topic  ·  " + m.topic
+	}
+	return ""
+}
+
+func (m *wizard) textField(w, h int) []string {
+	lines := []string{strong.Render(m.heading())}
+	if h < 3 {
+		lines = nil
+	}
+	if h >= 6 {
+		lines = append(lines, muted.Render(trim(m.subtitle(), w)), "")
+	}
+	lines = append(lines, "  "+m.input.View(), accent.Render(strings.Repeat("─", max(1, w-1))))
+	if h > 8 {
+		lines = append(lines, "")
+		for _, l := range note(m.contextNote(), w-2, 3) {
+			lines = append(lines, "  "+muted.Render(l))
+		}
+	}
+	if m.current() == name || m.current() == module {
+		field := m.input.Value()
+		if field == "" {
+			field = m.input.Placeholder
+		}
+		path := "./" + field + "/"
+		if m.current() == module {
+			path = "module " + field
+		}
+		if len(lines)+4 <= h {
+			lines = append(lines, "", faint.Render("  ┌ ")+muted.Render("PREVIEW"), faint.Render("  │ ")+mint.Render(trim(plain(path), w-5)))
+			if len(lines) < h {
+				if m.current() == name {
+					lines = append(lines, faint.Render("  └── ")+muted.Render("hatch.yaml   go.mod   handlers/"))
+				} else {
+					lines = append(lines, faint.Render("  └── ")+muted.Render("go 1.26.0"))
+				}
+			}
+		}
+	}
+	return section(lines, w, h)
+}
+
+func (m *wizard) row(row item, index, width int) string {
+	active := index == m.cursor
+	prefix := fmt.Sprintf("  %2d  ", index+1)
+	text := plain(row.label)
+	multi := m.current() == features || m.current() == tools
+	if multi {
+		prefix = "  ○   "
+		if row.checked {
+			prefix = "  ✓   "
+		}
+		if row.lock != "" && !row.checked {
+			prefix = "  ─   "
+		}
+	} else if m.current() == review {
+		if index == 0 {
+			prefix = "  →   "
+		} else {
+			prefix = fmt.Sprintf("  %d   ", index)
+		}
+	}
+	if active {
+		marker := "›"
+		if m.motion.flash >= 4 {
+			marker = "»"
+		}
+		prefix = marker + prefix[1:]
+	}
+	labelWidth := min(21, max(12, width/3))
+	if m.current() == starter || m.current() == browse || m.current() == review {
+		labelWidth = 13
+	}
+	if m.current() == tools {
+		labelWidth = 18
+	}
+	showNote := width >= 55 || m.current() == review || m.current() == discover
+	if m.current() == home {
+		showNote = false
+	}
+	if showNote && width > 22 {
+		if m.current() == discover && width < 52 {
+			text = pair(text, strings.ToUpper(row.detail), width-8)
+		} else {
+			if m.current() == review && index == 0 {
+				labelWidth = max(labelWidth, len(row.label)+2)
+			}
+			if width < 45 {
+				labelWidth = min(12, width/2)
+			}
+			right := plain(row.note)
+			if m.current() == tools {
+				right = fmt.Sprintf("localhost:%d", scaffold.ToolPorts[row.id])
+			}
+			if row.lock != "" {
+				right = "Required"
+				if !row.checked {
+					right = "Unavailable"
+				}
+			}
+			if active {
+				text = pad(text, labelWidth) + " " + right
+			} else {
+				text = pad(text, labelWidth) + " " + muted.Render(trim(right, width-labelWidth-9))
+			}
+		}
+	}
+	if active {
+		line := pad(prefix+text, width-2) + "  "
+		if index == 0 && m.current() == review && m.planError == nil {
+			return button.Render(line)
+		}
+		return selectedStyle.Render(line)
+	}
+	if multi && row.checked {
+		prefix = mint.Render(prefix)
+	} else {
+		prefix = faint.Render(prefix)
+	}
+	if row.lock != "" && !row.checked {
+		return prefix + muted.Render(text)
+	}
+	return prefix + text
+}
+
+func (m *wizard) list(w, h int) []string {
+	rows := m.filtered()
+	n := len(rows)
+	title := strong.Render(m.heading())
+	if n > 0 && m.current() != review && m.current() != home && w >= 34 {
+		title = pair(title, muted.Render(fmt.Sprintf("%d / %d", m.cursor+1, n)), w)
+	}
+	lines := []string{title}
+	if h < 5 && !m.searching {
+		lines = nil
+	}
+	if m.current() == home && m.options.Current == nil && h >= 20 && w >= 44 && !m.searching {
+		lines = wordmark()
+		lines = append(lines, "")
+	}
+	if m.searching {
+		if h < 4 {
+			lines = nil
+		}
+		lines = append(lines, accent.Render("/ ")+trim(m.filter, w-5)+accent.Render("▌"))
+	} else if h >= 12 || (h >= 9 && n+4 <= h) {
+		for _, row := range note(m.subtitle(), w, 2) {
+			lines = append(lines, muted.Render(row))
+		}
+	}
+	if h >= 10 {
+		lines = append(lines, "")
+	}
+	if n == 0 {
+		lines = append(lines, muted.Render("No matches. Esc clears the search."))
+		return section(lines, w, h)
+	}
+	selected := rows[m.cursor]
+	detail := selected.note
+	if selected.detail != "" && m.current() != discover {
+		detail = selected.detail
+	}
+	if selected.lock != "" {
+		detail = selected.lock
+	}
+	if m.current() == review && m.cursor == 0 {
+		if m.action == "init" {
+			detail = "./" + m.project.ProjectName + "   ·   " + m.project.Template + "   ·   " + m.project.Transport
+		}
+		if m.steps[0] == handlerName {
+			detail = m.handler.Consume + " → " + m.handler.Name
+			if m.handler.Publish != "" {
+				detail += " → " + m.handler.Publish
+			}
+		}
+		if m.action == "resource" {
+			detail = "GET   POST   PUT   DELETE    " + m.resource.Route()
+		}
+		if m.action == "stack" {
+			detail = "hatch stack " + m.operation
+		}
+	}
+	if m.current() == home && m.options.Current == nil && h >= 15 {
+		lines = append(lines, "")
+	}
+	tailRows := 0
+	if h >= 12 {
+		tailRows = 4
+	} else if h >= 7 && m.current() != review {
+		tailRows = 2
+	}
+	capacity := max(1, h-len(lines)-tailRows)
+	start, end := window(n, m.cursor, capacity)
+	roomy := capacity >= n*2-1 && (m.current() == home || m.current() == starter || m.current() == browse || m.current() == tools)
+	for i := start; i < end; i++ {
+		lines = append(lines, m.row(rows[i], i, w))
+		if roomy && i < end-1 {
+			lines = append(lines, "")
+		}
+	}
+	if tailRows > 0 {
+		if len(lines) < h-tailRows+1 {
+			lines = append(lines, "")
+		}
+		if tailRows == 4 {
+			label := "DETAILS"
+			switch m.current() {
+			case starter, browse:
+				label = "EVENT FLOW"
+			case review:
+				label = "SUMMARY"
+			case discover:
+				label = strings.ToUpper(selected.detail)
+			case home:
+				label = "NEXT"
+			}
+			lines = append(lines, faint.Render("╰─ ")+accent.Render(label))
+		}
+		for _, s := range note(detail, w-2, h-len(lines)) {
+			lines = append(lines, "  "+muted.Render(s))
+		}
+	}
+	return section(lines, w, h)
+}
+
+func (m *wizard) body(w, h int) []string {
+	if m.help {
+		lines := []string{strong.Render("Keyboard shortcuts"), ""}
+		keys := [][]string{{"↑ ↓   j k", "Move through choices"}, {"Enter", "Accept a field or choice"}, {"Space", "Turn a feature or tool on or off"}, {"/   Ctrl+F", "Filter choices by name or purpose"}, {"1–9", "Highlight a numbered row"}, {"PgUp  PgDn", "Jump one screen"}, {"Shift+Tab", "Go back one step"}, {"Ctrl+R", "Review with remaining defaults"}, {"f", "Inspect the planned files at review"}, {"Ctrl+U", "Clear the current input or filter"}, {"Esc", "Close the overlay or cancel setup"}, {"Ctrl+C", "Quit without writing"}}
+		for _, k := range keys {
+			lines = append(lines, accent.Render(pad(k[0], 14))+k[1])
+		}
+		return section(lines, w, h)
+	}
+	if m.showFiles {
+		lines := []string{pair(strong.Render("Planned files"), muted.Render(fmt.Sprintf("%d / %d", m.fileCursor+1, len(m.files))), w), ""}
+		start, end := window(len(m.files), m.fileCursor, h-2)
+		for i := start; i < end; i++ {
+			if i == m.fileCursor {
+				lines = append(lines, selectedStyle.Render(pad("› "+plain(m.files[i]), w)))
+			} else {
+				lines = append(lines, "  "+plain(m.files[i]))
+			}
+		}
+		return section(lines, w, h)
+	}
+	side := m.sideWidth()
+	art := m.current() == home && w >= 72 && h >= 18
+	available := w - side
+	if art {
+		available -= 45
+	}
+	var rows []string
+	if m.input.Focused() {
+		rows = m.textField(available, h)
+	} else {
+		rows = m.list(available, h)
+	}
+	if side > 0 {
+		nav := m.sidebar(side, h)
+		for i := range rows {
+			rows[i] = pad(nav[i], side-4) + faint.Render("│") + "   " + rows[i]
+		}
+	}
+	if art {
+		icon := capsule(m.motion.phase)
+		offset := (h - len(icon)) / 2
+		for i, s := range icon {
+			rows[offset+i] = pad(rows[offset+i], available+3) + center(s, 42)
+		}
+	}
+	return rows
+}
+func (m *wizard) footer(w int) string {
+	if m.help {
+		return muted.Render("Esc or ?  close shortcuts")
+	}
+	if m.showFiles {
+		return muted.Render("↑↓ move   PgUp PgDn jump   Esc back")
+	}
+	if m.searching {
+		return muted.Render("↑↓ move   enter choose   esc clear")
+	}
+	hints := []string{}
+	if !m.input.Focused() {
+		hints = append(hints, "↑↓ move")
+		if m.current() == features || m.current() == tools {
+			hints = append(hints, "space toggle")
+		}
+	}
+	apply := "next"
+	if m.current() == home {
+		apply = "select"
+	}
+	if m.current() == review {
+		apply = "confirm"
+		if m.cursor > 0 {
+			apply = "edit"
+		}
+	}
+	if m.editing {
+		apply = "review"
+	}
+	hints = append(hints, "enter "+apply)
+	if m.index > 0 {
+		hints = append(hints, "⇧tab back")
+	}
+	if m.current() == review && len(m.files) > 0 {
+		hints = append(hints, "f files")
+	}
+	if !m.input.Focused() && m.current() != review {
+		hints = append(hints, "/ search")
+	}
+	if m.current() == home {
+		hints = append(hints, "q quit")
+	} else {
+		hints = append(hints, "esc cancel")
+	}
+	if m.input.Focused() {
+		hints = append(hints, "F1 help")
+	} else {
+		hints = append(hints, "? help")
+	}
+	if m.action == "init" && m.current() != review {
+		hints = append(hints, "ctrl+r review")
+	}
+	var parts []string
+	for _, hint := range hints {
+		a, b, _ := strings.Cut(hint, " ")
+		next := append(parts, strong.Render(a)+muted.Render(" "+b))
+		if lipgloss.Width(strings.Join(next, "   ")) > w {
+			break
+		}
+		parts = next
+	}
+	return strings.Join(parts, "   ")
+}
+func (m *wizard) View() string {
+	if m.confirmed {
+		return ""
+	}
+	w, h := m.canvasWidth(), m.bodyHeight()
+	if m.width < 20 || m.height < 8 {
+		return trim("Resize · Esc quits", max(1, m.width-1))
+	}
+	lines := []string{m.header(w), faint.Render(strings.Repeat("─", w)), ""}
+	issue := m.problem
+	if issue == nil {
+		issue = m.planError
+	}
+	var messages []string
+	if issue != nil && !m.help && !m.showFiles {
+		for _, row := range note(issue.Error(), w-3, min(2, h-1)) {
+			messages = append(messages, warn.Render("!  "+row))
+		}
+	}
+	body := append(m.body(w, h-len(messages)), messages...)
+	lines = append(lines, body...)
+	lines = append(lines, faint.Render(strings.Repeat("─", w)), m.footer(w))
+	offset := strings.Repeat(" ", max(0, (m.width-w)/2))
+	for i, line := range lines {
+		lines[i] = offset + trim(line, w)
+	}
+	return strings.Repeat("\n", max(0, (m.height-len(lines))/2)) + strings.Join(lines, "\n")
+}
+
+func wordmark() []string {
+	return []string{
+		"██   ██             ██             ██",
+		"██   ██   ▄████▄  ██████   ▄████▄  ██ ▄██▄",
+		"███████  ▄▄▄▄ ██    ██    ██       ███  ██",
+		"██   ██  ██   ██    ██    ██       ██   ██",
+		"██   ██  ▀█████▀    ▀███   ▀████▀  ██   ██" + accent.Render(" ▪"),
+	}
+}
+func (m *wizard) planSidebar(w, h int) []string {
+	p := m.project
+	parts := []string{muted.Render("PROJECT"), "", strong.Render(trim(p.ProjectName+"/", w-6))}
+	for _, name := range []string{"go.mod", "hatch.yaml", "handlers/", "internal/"} {
+		parts = append(parts, faint.Render("├─ ")+name)
+	}
+	if p.WithAPIWeaver {
+		parts = append(parts, faint.Render("├─ ")+"api/")
+	}
+	parts = append(parts, faint.Render("└─ ")+"docker-compose.yml", "", muted.Render("LOCAL STACK"), "")
+	deps := p.Dependencies()
+	if len(deps) == 0 {
+		parts = append(parts, mint.Render("No server required"))
+	}
+	for i, dep := range deps {
+		if len(parts) == h-1 && i < len(deps)-1 {
+			parts = append(parts, muted.Render(fmt.Sprintf("+ %d more", len(deps)-i)))
+			break
+		}
+		parts = append(parts, mint.Render("●  ")+dep)
+	}
+	return section(parts, w-5, h)
+}

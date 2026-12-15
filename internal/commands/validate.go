@@ -48,6 +48,7 @@ func NewValidateCmd() *cobra.Command {
 				if c.ServerPort != 0 {
 					cmd.Printf("  HTTP API      :%d\n", c.ServerPort)
 				}
+				cmd.Printf("  Database      %s\n  Key-value     %s\n", c.DB, c.KV)
 				cmd.Printf("  MongoDB       %t\n  OTLP          traces=%t metrics=%t logs=%t\n", c.MongoURL != "", c.Tracing, c.OTelMetrics, c.OTelLogs)
 			}
 			return nil
@@ -128,7 +129,7 @@ func doctorCmd() *cobra.Command {
 				}
 				return strings.TrimSpace(string(data)), nil
 			}
-			if c.Protoflow.PubSubSystem == "sqlite" {
+			if c.Protoflow.PubSubSystem == "sqlite" || p.DB() == "sqlite" {
 				enabled, err := goCommand("env", "CGO_ENABLED")
 				if err != nil {
 					return err

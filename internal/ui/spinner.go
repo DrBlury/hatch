@@ -15,7 +15,7 @@ type Spinner struct {
 
 func NewSpinner(text string) *Spinner { return &Spinner{text: text} }
 func (s *Spinner) Start() {
-	if s.stop != nil || !term.IsTerminal(os.Stderr.Fd()) {
+	if s.stop != nil || !term.IsTerminal(os.Stderr.Fd()) || os.Getenv("TERM") == "dumb" || os.Getenv("HATCH_NO_MOTION") != "" {
 		return
 	}
 	s.stop, s.stopped = make(chan struct{}), make(chan struct{})
@@ -29,7 +29,7 @@ func (s *Spinner) Start() {
 			case <-s.stop:
 				return
 			case <-tick.C:
-				fmt.Fprintf(os.Stderr, "\r  %c  %s", frames[i%len(frames)], s.text)
+				fmt.Fprintf(os.Stderr, "\r  %s  %s", accent.Render(string(frames[i%len(frames)])), s.text)
 			}
 		}
 	}()
