@@ -42,6 +42,8 @@ The main process owns SIGINT and SIGTERM. It uses [Protoflow’s context-control
 
 A connection check reads local state. It cannot confirm delivery or detect every network failure immediately. Other transports report worker lifecycle unless their adapter implements [connection status](https://github.com/DrBlury/protoflow/blob/main/docs/configuration/README.md#service-lifecycle). Use [the recovery exercise](WORKFLOW.md#test-a-broker-outage) on a disposable project.
 
+A permanent loss of a JetStream consumer or its parent stream ends the worker with `ErrSubscriptionLost`. The HTTP host shuts down even if the broker port is still open. Inspect `hatch stack logs` for the failed topic and check the stream's retention and replay policy before restarting. In a disposable backend stack, `docker compose start service` recreates the missing consumer. Verify `hatch status --wait 1m` and use `hatch receipt` on an earlier submission before testing a new write. Recreating a consumer can redeliver stored events. Deleting a stream can lose the messages it contained.
+
 During normal shutdown the [HTTP host](../internal/scaffold/templates/project/internal/app/http_server.go.tmpl) marks the service as draining and refuses new work. It allows active requests to finish publishing before stopping workers. Startup cancellation and worker failures close the remaining listeners. The app joins the simulator, closes stores and flushes telemetry. Cancellation alone does not send an event to the poison queue.
 
 ## Follow an order

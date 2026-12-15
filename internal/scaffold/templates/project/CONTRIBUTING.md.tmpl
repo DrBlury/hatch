@@ -38,7 +38,7 @@ Keep `.env` private. The recipe and `.env.example` contain shareable defaults. T
 - Test the status, response body, headers and failure behavior. Keep client-safe explanations in problem responses and implementation details in service logs. {{if .Bearer}}Check rejection of absent and incorrect tokens on application routes.{{end}}
 - A route that publishes an event must match the topic and message schema of its consumer. Check `hatch api export` and `hatch events --json` before changing field names, types or requirements.
 - For stored collections, send the quoted `ETag` from a read as `If-Match` on updates or deletes. A `412` means the revision changed. Read the record again before deciding how to merge.
-{{if .Submissions}}- On a delayed receipt, use the returned `Location`. Follow the submission’s `X-Request-ID` through the handlers to `correlation_id`. Repeating the original POST can create another record.
+{{if .Submissions}}- On a delayed receipt, use `hatch receipt` with the returned `Location` and `--request-id` with the original POST's `X-Request-ID`. This checks the receipt's `correlation_id` after the event passes through the handlers. Repeating the original POST can create another record.
 {{end}}{{end}}
 ## Before review
 

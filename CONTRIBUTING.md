@@ -28,7 +28,7 @@ Work on a feature branch. Include a regression test for behavior changes and upd
 | Database, key-value and tool catalog | [integrations.go](internal/scaffold/integrations.go) |
 | Reusable recipes | [examples](examples) |
 
-Keep the generator independent of the current working tree. Templates ship inside the CLI, including dotfiles. Format Go files with `gofmt` and exercise the rendered code. A template can parse successfully while producing Go that fails at build time.
+Keep the generator independent of the current working tree. Templates ship inside the CLI, including dotfiles. Format Go files with `gofmt` and exercise the rendered code. A template can parse successfully while producing Go that fails at build time. The [starter matrix](internal/scaffold/project_test.go) checks the APIWeaver dependency, the shared Protoflow version and relative links in both generated guides for every transport.
 
 ## Change a contract
 

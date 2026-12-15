@@ -223,7 +223,23 @@ async function explorer(p, api, width, token) {
   const receipt = JSON.parse(await p.locator("#output").innerText());
   assert.equal(receipt.total_cents, 3897);
   assert.equal(receipt.correlation_id, requestID);
-  assert.ok(!(await p.locator("#headers").innerText()).includes(requestID), "receipt read reused the submission ID");
+  const previous = await p.locator("#headers").innerText();
+  assert.ok(!previous.includes(requestID), "receipt read reused the submission ID");
+  const origin = p.locator("#topic-link");
+  assert.equal(await origin.isVisible(), true);
+  assert.match(await origin.innerText(), /Originating event/);
+  assert.equal(await origin.evaluate((a) => a.href), api + "/info/asyncapi.html#orders.created");
+  // A manual retry must carry the original POST's identity, even though
+  // every receipt read has a different request ID.
+  await p.locator("#send").click();
+  await p.waitForFunction((before) =>
+    document.getElementById("headers").innerText !== before &&
+    document.getElementById("status").innerText.startsWith("200") &&
+    document.getElementById("delivery").innerText.includes("matches the original request ID"), previous);
+  assert.equal(JSON.parse(await p.locator("#output").innerText()).correlation_id, requestID);
+  await p.locator("#params input").first().fill("another-order");
+  assert.equal(await origin.isVisible(), false);
+  assert.equal(await p.locator("#delivery").isVisible(), false);
   if (width > 800) {
     await p.locator("#filter").fill("tickets");
     assert.equal(await p.locator("#routes button").count(), 5);
