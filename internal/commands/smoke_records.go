@@ -35,7 +35,7 @@ func (r *smokeReport) key(ctx context.Context, a *localAPI) (err error) {
 		return err
 	}
 	defer r.removeSample(ctx, a, path, "", &err)
-	if err = r.submitted(result); err != nil {
+	if r.RequestID, err = a.writeID(result); err != nil {
 		return err
 	}
 	reply, err := a.expect(ctx, "GET", path, "", "", http.StatusOK)
@@ -58,8 +58,8 @@ func (r *smokeReport) product(ctx context.Context, a *localAPI) (err error) {
 		return err
 	}
 	path, err := result.recordPath(r.Flow)
-	if err != nil {
-		return err
+	if err != nil || a.display(path) != path {
+		return errors.New("invalid location for the sample product")
 	}
 	var record struct {
 		Data     struct{ SKU string }
@@ -70,7 +70,7 @@ func (r *smokeReport) product(ctx context.Context, a *localAPI) (err error) {
 		return fmt.Errorf("could not confirm ownership of %s, leaving the record untouched", path)
 	}
 	defer r.removeSample(ctx, a, path, `"1"`, &err)
-	if err = r.submitted(result); err != nil {
+	if r.RequestID, err = a.writeID(result); err != nil {
 		return err
 	}
 	if result.header.Get("Hatch-Event") != "published" {

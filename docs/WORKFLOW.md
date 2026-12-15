@@ -43,9 +43,21 @@ hatch request POST /orders --wait -i \
   -d '{"sku":"clay","quantity":3,"unit_price_cents":1299}'
 ```
 
-The CLI reads the local token. `-i` shows the status and selected headers of both requests. `--wait` polls the validated receipt location for up to 30 seconds. Set `--timeout 1m` for a slower stack. If you see a timeout after acceptance, use the suggested `hatch request /orders/<id>` command to continue reading. A second POST creates another order.
+The CLI reads the local token. `-i` shows the status and selected headers of both requests. `--wait` polls the validated receipt location for up to 30 seconds. Set `--timeout 1m` for a slower stack. If the API accepted the order and the wait expired, use the suggested `hatch receipt` command to continue reading. A second POST creates another order.
 
 A successful receipt has `state` set to `priced`, `total_cents` equal to `3897` and a `correlation_id` matching the submission’s `X-Request-ID`. Keep the order ID separate when investigating retries. It identifies the record, while each message also has its own ID.
+
+### Resume a receipt check
+
+Use the original `Location` and the POST's `X-Request-ID` from `-i`. For example, an order accepted at `/orders/abc` with request ID `req-123` can be checked again with the following command.
+
+```sh
+hatch receipt /orders/abc --request-id req-123 --timeout 1m
+```
+
+This sends only GET requests. It keeps polling while the service returns 404. Any other error stops the check. The CLI verifies the record ID before printing a receipt. With `--request-id` it also requires an exact match to the receipt's `correlation_id`. The GET has its own request ID, which is unrelated to the original submission.
+
+You can also pass a bare record ID. Hatch uses `/orders` or `/examples` according to the recipe. A [smoke check](#choose-a-check) prints a ready-to-run command. In `hatch smoke --json` use the `receipt` and `request_id` fields.
 
 ## Explore in the browser
 
@@ -123,7 +135,7 @@ hatch contracts --live
 hatch smoke
 ```
 
-The clients normally reconnect on their own after a short outage. The final command creates a new order and verifies its receipt. If you already have a receipt URL, read it directly with `hatch request GET /orders/<id>` using the real ID. Retrying a POST creates another order.
+The clients normally reconnect on their own after a short outage. The final command creates a new order and verifies its receipt. If you already have a receipt URL, check it again with `hatch receipt /orders/<id>` using the real ID. Retrying a POST creates another order.
 
 ## Stop and investigate
 

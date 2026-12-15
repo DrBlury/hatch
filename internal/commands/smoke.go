@@ -74,7 +74,7 @@ func (r *smokeReport) show(cmd *cobra.Command) {
 		cmd.Println("  Request ID   " + r.RequestID)
 	}
 	if r.Receipt != "" {
-		cmd.Println("  Receipt      hatch request " + r.Receipt)
+		cmd.Println("  Receipt      " + (receiptRef{path: r.Receipt, requestID: r.RequestID}).command())
 	}
 	if r.OK {
 		cmd.Printf("\n  Passed in %d ms\n", r.ElapsedMS)
@@ -176,15 +176,6 @@ func expectStatus(reply localResponse, method, path string, code int) error {
 	return fmt.Errorf("%s %s returned HTTP %d, expected %d%s", method, path, reply.code, code, hint)
 }
 
-func (r *smokeReport) submitted(reply localResponse) error {
-	id := reply.header.Get("X-Request-ID")
-	if !safeLocalID.MatchString(id) {
-		return errors.New("missing or invalid X-Request-ID on the write")
-	}
-	r.RequestID = id
-	return nil
-}
-
 func (r *smokeReport) submit(ctx context.Context, a *localAPI) error {
 	data, status := `{"name":"Hatch smoke test","description":"Verify the event pipeline"}`, http.StatusCreated
 	if r.Flow == "/orders" {
@@ -194,31 +185,23 @@ func (r *smokeReport) submit(ctx context.Context, a *localAPI) error {
 	if err != nil {
 		return err
 	}
-	if r.Receipt, err = result.recordPath(r.Flow); err != nil {
-		return err
-	}
-	if err = r.submitted(result); err != nil {
-		return err
-	}
-	if result.header.Get("Hatch-Event") != "published" {
-		return errors.New("the API did not confirm event publication")
-	}
-	r.Checks = append(r.Checks, "Sample accepted and event published")
-	reply, err := a.receipt(ctx, r.Receipt)
+	ref, err := a.submission(result, r.Flow, false)
 	if err != nil {
-		return fmt.Errorf("sample accepted, retry hatch request %s: %w", r.Receipt, err)
-	}
-	if err = expectStatus(reply, "GET", r.Receipt, 200); err != nil {
 		return err
+	}
+	r.Receipt, r.RequestID = ref.path, ref.requestID
+	r.Checks = append(r.Checks, "Sample accepted and event published")
+	reply, err := a.readReceipt(ctx, ref)
+	if err != nil {
+		return fmt.Errorf("sample accepted: %w", err)
 	}
 	var receipt struct {
-		ID, Name, State, SKU string
-		Quantity             int64
-		Total                int64  `json:"total_cents"`
-		Correlation          string `json:"correlation_id"`
+		Name, State, SKU string
+		Quantity         int64
+		Total            int64 `json:"total_cents"`
 	}
-	if json.Unmarshal(reply.body, &receipt) != nil || r.Flow+"/"+receipt.ID != r.Receipt || receipt.Correlation != r.RequestID {
-		return errors.New("the receipt does not match the submission ID and request ID")
+	if json.Unmarshal(reply.body, &receipt) != nil {
+		return errors.New("invalid sample receipt")
 	}
 	if r.Flow == "/orders" {
 		if receipt.State != "priced" || receipt.Total != 3897 || receipt.SKU != "clay" || receipt.Quantity != 3 {

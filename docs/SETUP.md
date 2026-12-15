@@ -51,7 +51,7 @@ hatch request /kv/greeting
 hatch config
 ```
 
-Use the `location` from the POST response with `hatch request /orders/<id>`. Once the asynchronous handlers finish, expect `state` to be `priced` and `total_cents` to be `5196`. The key expires after one minute.
+Use the `location` from the POST response with `hatch receipt /orders/<id>`, replacing `<id>` with the order ID. Pass `--request-id` with the original POST's `X-Request-ID` for a correlation check. Once the asynchronous handlers finish, expect `state` to be `priced` and `total_cents` to be `5196`. The key expires after one minute.
 
 `hatch request` uses the local API port and attaches the application token automatically. Pass a path starting with one slash. The client ignores HTTP proxies and rejects redirects. Use `-i` to see response metadata, `--if-match '"1"'` to send a revision and `-d -` to read a JSON body from standard input. For browser use, open the API explorer from `hatch config`. Enter `HATCH_API_TOKEN` from `.env` when prompted. Copying curl uses a shell variable reference for the token.
 

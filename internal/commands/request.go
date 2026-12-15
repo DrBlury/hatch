@@ -62,15 +62,15 @@ func requestCmd() *cobra.Command {
 				if headers {
 					api.showHeaders(cmd, reply)
 				}
-				target, err := reply.recordPath(path)
+				ref, err := api.submission(reply, path, true)
 				if err != nil {
 					return err
 				}
 				ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 				defer cancel()
-				reply, err = api.receipt(ctx, target)
+				reply, err = api.readReceipt(ctx, ref)
 				if err != nil {
-					return fmt.Errorf("submission accepted, retry hatch request %s: %w", target, err)
+					return fmt.Errorf("submission accepted: %w", err)
 				}
 			}
 			if headers {

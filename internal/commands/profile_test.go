@@ -169,7 +169,18 @@ func TestBackendProfile(t *testing.T) {
 	if json.Unmarshal([]byte(output), &resumed) != nil || !resumed.OK || resumed.TotalCents != 3897 || resumed.RequestID == smoke.RequestID || resumed.Receipt == smoke.Receipt {
 		t.Fatal("expected a fresh, correlated receipt after JetStream reconnect")
 	}
-	status(smoke.Receipt, before["HATCH_API_TOKEN"], 200)
+	checkSaved := func(env map[string]string) {
+		t.Helper()
+		output := runCLI(t, "receipt", smoke.Receipt, "--request-id", smoke.RequestID)
+		assertHidden(env, output)
+		var saved struct {
+			Total int `json:"total_cents"`
+		}
+		if json.Unmarshal([]byte(output), &saved) != nil || saved.Total != 3897 {
+			t.Fatal("the previous receipt was not preserved")
+		}
+	}
+	checkSaved(before)
 	var accepted struct{ Location string }
 	out := runCLI(t, "request", "POST", "/orders", "-d", `{"sku":"clay","quantity":3,"unit_price_cents":1299}`)
 	if json.Unmarshal([]byte(out), &accepted) != nil || !strings.HasPrefix(accepted.Location, "/orders/") {
@@ -220,6 +231,7 @@ func TestBackendProfile(t *testing.T) {
 	runCLI(t, "status", "--wait", "1m")
 	status(accepted.Location, oldToken, 401)
 	status(accepted.Location, after["HATCH_API_TOKEN"], 200)
+	checkSaved(after)
 	receipt()
 	checkLogs(before, after)
 }

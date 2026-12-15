@@ -39,7 +39,7 @@ In a second terminal, run the following command.
 {{.SampleRequest}}
 ```
 {{if .Submissions}}
-`--wait` submits once and reads the returned `Location` until the receipt is ready. The receipt’s `correlation_id` matches the first `X-Request-ID`. The read has its own request ID. If the wait expires, retry only the suggested GET. {{if .Orders}}The sample order costs **3,897 cents**. A handler prices the order from `orders.created` and a second handler saves the receipt from `orders.priced`.{{else}}The handler reads `example.input` and emits `example.output` for storage.{{end}}
+`--wait` submits once and reads the returned `Location` until the receipt is ready. The receipt’s `correlation_id` matches the first `X-Request-ID`. The read has its own request ID. If the wait expires, use the suggested `hatch receipt` command. It resumes the read and checks the original request ID without submitting again. {{if .Orders}}The sample order costs **3,897 cents**. A handler prices the order from `orders.created` and a second handler saves the receipt from `orders.priced`.{{else}}The handler reads `example.input` and emits `example.output` for storage.{{end}}
 {{else if and .Resources (not .WithKVAPI)}}
 Collection routes accept POST and GET. Append `/{id}` for GET, PUT or DELETE. Send the quoted `ETag` from a read as `If-Match` to protect a subsequent change. A stale revision returns 412. List pages support `?limit=25&after=<cursor>`.
 {{end}}

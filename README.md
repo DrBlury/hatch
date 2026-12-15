@@ -43,7 +43,7 @@ hatch contracts --live
 hatch request POST /orders --wait -i -d '{"sku":"clay","quantity":3,"unit_price_cents":1299}'
 ```
 
-APIWeaver validates the order. Protoflow delivers `orders.created` to the pricing handler and `orders.priced` to the receipt handler. The CLI submits just once, then follows the receipt until PostgreSQL returns **3,897 cents**. Its `correlation_id` matches the first `X-Request-ID`.
+APIWeaver validates the order. Protoflow delivers `orders.created` to the pricing handler and `orders.priced` to the receipt handler. The CLI submits just once, then follows the receipt until PostgreSQL returns **3,897 cents**. The CLI checks the record ID and matches its `correlation_id` to the first `X-Request-ID`. If a wait times out, the suggested `hatch receipt` command resumes the read without resubmitting the order.
 
 [![HTTP explorer showing the completed order and its matching request ID](assets/receipt.png)](docs/WORKFLOW.md)
 
