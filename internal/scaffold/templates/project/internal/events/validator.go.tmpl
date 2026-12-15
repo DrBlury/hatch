@@ -1,12 +1,9 @@
 package events
 
-import (
-	"github.com/drblury/protoflow"
-)
+import "github.com/drblury/protoflow"
 
-// NewValidator creates a new proto validator for event validation.
-func NewValidator() (protoflow.Validator, error) {
-	// Return a no-op validator by default
-	// Can be extended to use protovalidate or custom validation logic
-	return protoflow.NoOpValidator(), nil
+// NewValidator can return a project-specific validator. Protoflow skips
+// validation when no validator is configured.
+func NewValidator() (protoflow.ProtoValidator, error) {
+	return nil, nil
 }

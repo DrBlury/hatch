@@ -30,9 +30,9 @@ This command creates:
   - Adds handler to main.go
 
 Examples:
-  hatch handler add OrderCreated --type proto --consume orders.created
-  hatch handler add ProcessPayment --type json --consume payments.process --publish payments.completed
-  hatch handler add CloudEventHandler --type cloudevents --event-type com.example.order.created`,
+  hatch add OrderCreated --type proto --consume orders.created
+  hatch add ProcessPayment --type json --consume payments.process --publish payments.completed
+  hatch add CloudEventHandler --type cloudevents --consume com.example.order.created`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			handlerName := args[0]

@@ -38,7 +38,7 @@ func handleExample(ctx context.Context, evt protoflow.JSONMessageContext[*Exampl
 		"handler":  "example",
 		"id":       evt.Payload.ID,
 		"message":  evt.Payload.Message,
-		"queue":    evt.Queue,
+		"queue":    "example.input",
 		"metadata": evt.Metadata,
 	})
 
@@ -63,7 +63,7 @@ func handleExample(ctx context.Context, evt protoflow.JSONMessageContext[*Exampl
 	})
 
 	return []protoflow.JSONMessageOutput[*ExampleOutput]{
-		{Payload: output},
+		{Message: output},
 	}, nil
 }
 

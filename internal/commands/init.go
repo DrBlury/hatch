@@ -136,28 +136,15 @@ func runInit(projectName, transport string, withExamples, withSimulator, metrics
 		return fmt.Errorf("failed to scaffold project: %w", err)
 	}
 
-	// Run go mod tidy and download dependencies
+	// Only announce success after Go has resolved the generated module.
 	spinner.Stop()
-	fmt.Print("Downloading dependencies... ")
-
-	// First, run go mod tidy to update go.mod and go.sum (this also downloads dependencies)
-	tidyCmd := exec.Command("go", "mod", "tidy")
-	tidyCmd.Dir = projectPath
-	tidyCmd.Stdout = nil
-	tidyCmd.Stderr = nil
-	if err := tidyCmd.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "\nWarning: failed to run 'go mod tidy': %v\n", err)
-		fmt.Fprintf(os.Stderr, "You may need to run 'go mod tidy' manually in the project directory\n")
-	} else {
-		// Then, ensure all dependencies are downloaded and cached
-		downloadCmd := exec.Command("go", "mod", "download")
-		downloadCmd.Dir = projectPath
-		downloadCmd.Stdout = nil
-		downloadCmd.Stderr = nil
-		// Don't fail if download fails - tidy already downloaded what's needed
-		_ = downloadCmd.Run()
-		fmt.Println("done")
+	fmt.Print("Resolving dependencies... ")
+	tidy := exec.Command("go", "mod", "tidy")
+	tidy.Dir = projectPath
+	if output, err := tidy.CombinedOutput(); err != nil {
+		return fmt.Errorf("generated %s but go mod tidy failed: %w\n%s", projectPath, err, output)
 	}
+	fmt.Println("done")
 
 	// Print success message
 	fmt.Println()

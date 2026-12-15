@@ -4,129 +4,48 @@ import (
 	"log/slog"
 	"net/http"
 
-	"{{ .ProjectName }}/internal/app"
 	"{{ .ProjectName }}/internal/usecase"
-	{{- if .WithAPIWeaver }}
-	generator "{{ .ProjectName }}/internal/server/gen"
-	{{- end }}
 
-	infohandler "github.com/drblury/apiweaver/info"
+	"github.com/drblury/apiweaver/info"
 	"github.com/drblury/apiweaver/responder"
+	"github.com/drblury/protoflow"
 )
 
 type APIHandler struct {
-	*infohandler.InfoHandler
+	*info.InfoHandler
 	AppLogic *usecase.AppLogic
-	log      *slog.Logger
-	baseURL  string
 }
 
-func NewAPIHandler(
-	appLogic *usecase.AppLogic,
-	info *app.Info,
-	logger *slog.Logger,
-	baseURL string,
-	docsTemplatePath string,
-) *APIHandler {
-	resp := createResponder(logger)
-	swaggerProvider := createSwaggerProvider()
-	infoProvider := func() any { return info }
-
-	infoHandler := infohandler.NewInfoHandler(
-		infohandler.WithInfoResponder(resp),
-		infohandler.WithBaseURL(baseURL),
-		infohandler.WithInfoProvider(infoProvider),
-		infohandler.WithSwaggerProvider(swaggerProvider),
-	)
-
+func NewAPIHandler(logic *usecase.AppLogic, version any, logger *slog.Logger, baseURL string, swagger info.SwaggerProvider) *APIHandler {
 	return &APIHandler{
-		InfoHandler: infoHandler,
-		AppLogic:    appLogic,
-		log:         logger,
-		baseURL:     baseURL,
+		InfoHandler: info.NewInfoHandler(
+			info.WithInfoResponder(responder.NewResponder(responder.WithLogger(logger))),
+			info.WithBaseURL(baseURL),
+			info.WithInfoProvider(func() any { return version }),
+			info.WithSwaggerProvider(swagger),
+		),
+		AppLogic: logic,
 	}
 }
 
-func createResponder(logger *slog.Logger) *responder.Responder {
-	return responder.NewResponder(
-		responder.WithLogger(logger),
-	)
+func (h *APIHandler) Routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /examples", h.CreateExample)
+	{{- if .WithInfraEndpoints }}
+	mux.HandleFunc("GET /info/status", h.GetStatus)
+	mux.HandleFunc("GET /info/version", h.GetVersion)
+	mux.HandleFunc("GET /info/openapi.json", h.GetOpenAPIJSON)
+	mux.HandleFunc("GET /info/openapi.html", h.GetOpenAPIHTML)
+	mux.HandleFunc("GET /healthz", h.GetHealthz)
+	mux.HandleFunc("GET /readyz", h.GetReadyz)
+	{{- end }}
+	return mux
 }
 
-func createSwaggerProvider() func() ([]byte, error) {
-	return func() ([]byte, error) {
-		swagger, err := generator.GetSwagger()
-		if err != nil {
-			return nil, err
-		}
-		return swagger.MarshalJSON()
-	}
-}
-
-// CreateExample handles POST /examples
+// CreateExample demonstrates a JSON response after OpenAPI request validation.
 func (h *APIHandler) CreateExample(w http.ResponseWriter, r *http.Request) {
-	// TODO: Implement your business logic here
-	h.log.Info("CreateExample called")
-
-	// Example response
-	response := map[string]interface{}{
-		"id":      "123e4567-e89b-12d3-a456-426614174000",
+	h.RespondWithJSON(w, r, http.StatusCreated, map[string]string{
+		"id": protoflow.NewEventID(),
 		"message": "Example created successfully",
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	// In production, use proper JSON encoding
-	_ = response
-	// json.NewEncoder(w).Encode(response)
+	})
 }
-
-{{- if .WithInfraEndpoints }}
-// GetStatus handles GET /info/status
-func (h *APIHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
-	response := map[string]interface{}{
-		"status": "ok",
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = response
-	// json.NewEncoder(w).Encode(response)
-}
-
-// GetVersion handles GET /info/version
-func (h *APIHandler) GetVersion(w http.ResponseWriter, r *http.Request) {
-	response := map[string]interface{}{
-		"version":    "1.0.0",
-		"buildDate":  "2024-01-01",
-		"details":    "{{ .ProjectName }} API",
-		"commitHash": "unknown",
-		"commitDate": "2024-01-01T00:00:00Z",
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = response
-	// json.NewEncoder(w).Encode(response)
-}
-
-// GetHealthz handles GET /healthz
-func (h *APIHandler) GetHealthz(w http.ResponseWriter, r *http.Request) {
-	response := map[string]interface{}{
-		"status": "ok",
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = response
-	// json.NewEncoder(w).Encode(response)
-}
-
-// GetReadyz handles GET /readyz
-func (h *APIHandler) GetReadyz(w http.ResponseWriter, r *http.Request) {
-	response := map[string]interface{}{
-		"status": "ready",
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = response
-	// json.NewEncoder(w).Encode(response)
-}
-{{- end }}

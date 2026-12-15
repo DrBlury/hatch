@@ -1,6 +1,6 @@
 # Getting Started with Hatch
 
-This guide will help you get started with Hatch.
+Install Go 1.26 or newer before starting.
 
 ## Installation
 
@@ -9,7 +9,7 @@ This guide will help you get started with Hatch.
 ```bash
 git clone https://github.com/drblury/hatch.git
 cd hatch
-make install
+go install ./cmd/hatch
 ```
 
 ### Via Go Install
@@ -23,7 +23,7 @@ go install github.com/drblury/hatch/cmd/hatch@latest
 ### 1. Initialize a New Project
 
 ```bash
-hatch init my-service --transport kafka
+hatch init my-service --transport channel --with-simulator
 ```
 
 This creates:
@@ -45,15 +45,15 @@ go mod tidy
 Edit `.env` to match your environment:
 
 ```bash
-PUB_SUB_SYSTEM=kafka
-KAFKA_BROKERS=localhost:9092
-KAFKA_CONSUMER_GROUP=my-service
+PUB_SUB_SYSTEM=channel
+WEBUI_ENABLED=true
+WEBUI_PORT=8081
 ```
 
 ### 4. Add a Handler
 
 ```bash
-hatch handler add OrderCreated \
+hatch add OrderCreated \
   --type proto \
   --consume orders.created \
   --publish orders.processed
@@ -68,8 +68,10 @@ hatch validate .env
 ### 6. Run Your Service
 
 ```bash
-go run main.go
+go run .
 ```
+
+Open [the handler list](http://localhost:8081/api/handlers) to check simulator traffic. The simulator and the order handler use different queues. Press Ctrl+C to stop.
 
 ## Next Steps
 
@@ -84,7 +86,7 @@ go run main.go
 ```bash
 hatch init order-service --transport kafka
 cd order-service
-hatch handler add OrderCreated --type proto --consume orders.created
+hatch add OrderCreated --type proto --consume orders.created
 hatch validate .env
 go mod tidy
 go run main.go
@@ -95,7 +97,7 @@ go run main.go
 ```bash
 hatch init job-processor --transport postgres
 cd job-processor
-hatch handler add ProcessJob --type json --consume jobs.process
+hatch add ProcessJob --type json --consume jobs.process
 hatch validate .env
 go mod tidy
 go run main.go

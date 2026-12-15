@@ -29,7 +29,7 @@ Built with Charm components for an exceptional developer experience.
 
 Examples:
   hatch init my-service
-  hatch handler add OrderCreated --type proto --consume orders.created
+  hatch add OrderCreated --type proto --consume orders.created
   hatch validate .env`,
 		Version: fmt.Sprintf("%s (commit: %s, built: %s)", version, commit, date),
 		SilenceUsage: true,

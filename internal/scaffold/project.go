@@ -3,6 +3,7 @@ package scaffold
 import (
 	_ "embed"
 	"fmt"
+	"go/format"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,6 +58,9 @@ var simulatorHandlerTemplate string
 //
 //go:embed templates/project/api/api.yml.tmpl
 var openAPISpecTemplate string
+
+//go:embed templates/project/api/spec.go.tmpl
+var embeddedSpec string
 
 //go:embed templates/project/internal/server/handler/apihandler/api.go.tmpl
 var apiHandlerTemplate string
@@ -357,135 +361,14 @@ func (s *Scaffolder) generateMain() error {
 }
 
 func (s *Scaffolder) generateEnv() error {
-	var envContent string
-	metricsEnabled := "false"
-	if s.metricsEnabled {
-		metricsEnabled = "true"
-	}
-	webUIEnabled := "false"
-	if s.webUIEnabled {
-		webUIEnabled = "true"
-	}
-
-	switch s.transport {
-	case "kafka":
-		envContent = fmt.Sprintf(`# Transport Configuration
-PUB_SUB_SYSTEM=kafka
-POISON_QUEUE=failed.messages
-
-# Kafka Configuration
-KAFKA_BROKERS=localhost:9092
-KAFKA_CONSUMER_GROUP=%s
-
-# Metrics Configuration
-METRICS_ENABLED=%s
-METRICS_PORT=9090
-
-# WebUI Configuration
-WEBUI_ENABLED=%s
-WEBUI_PORT=8081
-`, s.projectName, metricsEnabled, webUIEnabled)
-	case "rabbitmq":
-		envContent = fmt.Sprintf(`# Transport Configuration
-PUB_SUB_SYSTEM=rabbitmq
-POISON_QUEUE=failed.messages
-
-# RabbitMQ Configuration
-RABBITMQ_URL=amqp://guest:guest@localhost:5672/
-
-# Metrics Configuration
-METRICS_ENABLED=%s
-METRICS_PORT=9090
-
-# WebUI Configuration
-WEBUI_ENABLED=%s
-WEBUI_PORT=8081
-`, metricsEnabled, webUIEnabled)
-	case "nats":
-		envContent = fmt.Sprintf(`# Transport Configuration
-PUB_SUB_SYSTEM=nats
-POISON_QUEUE=failed.messages
-
-# NATS Configuration
-NATS_URL=nats://localhost:4222
-
-# Metrics Configuration
-METRICS_ENABLED=%s
-METRICS_PORT=9090
-
-# WebUI Configuration
-WEBUI_ENABLED=%s
-WEBUI_PORT=8081
-`, metricsEnabled, webUIEnabled)
-	case "postgres":
-		envContent = fmt.Sprintf(`# Transport Configuration
-PUB_SUB_SYSTEM=postgres
-POISON_QUEUE=failed.messages
-
-# PostgreSQL Configuration
-POSTGRES_URL=postgres://protoflow:protoflow@localhost:5432/protoflow?sslmode=disable
-
-# Metrics Configuration
-METRICS_ENABLED=%s
-METRICS_PORT=9090
-
-# WebUI Configuration
-WEBUI_ENABLED=%s
-WEBUI_PORT=8081
-`, metricsEnabled, webUIEnabled)
-	case "sqlite":
-		envContent = fmt.Sprintf(`# Transport Configuration
-PUB_SUB_SYSTEM=sqlite
-POISON_QUEUE=failed.messages
-
-# SQLite Configuration
-SQLITE_FILE=queue.db
-
-# Metrics Configuration
-METRICS_ENABLED=%s
-METRICS_PORT=9090
-
-# WebUI Configuration
-WEBUI_ENABLED=%s
-WEBUI_PORT=8081
-`, metricsEnabled, webUIEnabled)
-	case "aws":
-		envContent = fmt.Sprintf(`# Transport Configuration
-PUB_SUB_SYSTEM=aws
-POISON_QUEUE=failed.messages
-
-# AWS Configuration
-AWS_REGION=us-east-1
-AWS_ACCOUNT_ID=123456789012
-
-# Metrics Configuration
-METRICS_ENABLED=%s
-METRICS_PORT=9090
-
-# WebUI Configuration
-WEBUI_ENABLED=%s
-WEBUI_PORT=8081
-`, metricsEnabled, webUIEnabled)
-	default:
-		envContent = fmt.Sprintf(`# Transport Configuration
-PUB_SUB_SYSTEM=%s
-POISON_QUEUE=failed.messages
-
-# Metrics Configuration
-METRICS_ENABLED=%s
-METRICS_PORT=9090
-
-# WebUI Configuration
-WEBUI_ENABLED=%s
-WEBUI_PORT=8081
-`, s.transport, metricsEnabled, webUIEnabled)
-	}
-
-	return s.writeFile(".env", envContent)
+	return s.writeEnvironment(".env")
 }
 
 func (s *Scaffolder) generateEnvExample() error {
-	// Create .env.example from template
+	return s.writeEnvironment(".env.example")
+}
+
+func (s *Scaffolder) writeEnvironment(filename string) error {
 	envExampleTemplate := `# Environment variables for {{ .ProjectName }}
 # Copy this file to .env and customize as needed
 
@@ -505,7 +388,7 @@ APP_SERVER_HIDE_HEADERS=Authorization
 # Router CORS
 APP_SERVER_CORS_ALLOW_CREDENTIALS=false
 APP_SERVER_CORS_HEADERS=*
-APP_SERVER_CORS_METHODS=GET,POST,PUT,DELETE,OPTIONS
+APP_SERVER_CORS_METHODS="GET POST PUT DELETE OPTIONS"
 APP_SERVER_CORS_ORIGINS=*
 {{- end }}
 
@@ -517,7 +400,7 @@ LOGGER_LEVEL=debug
 
 # OpenTelemetry Configuration
 TRACING_ENABLED=false
-METRICS_ENABLED=false
+OTEL_METRICS_ENABLED=false
 SERVICE_NAME={{ .ProjectName }}
 
 # OTEL Protocol
@@ -542,20 +425,21 @@ OTEL_EXPORTER_OTLP_METRICS_HEADERS=
 
 {{- if .WithDatabase }}
 # MongoDB Configuration
-MONGO_URL=mongodb://localhost:27017
+# Set MONGO_URL to enable persistence, e.g. mongodb://localhost:27017
+MONGO_URL=
 MONGO_DB={{ .ProjectName }}
 MONGO_USER=
 MONGO_PASSWORD=
 {{- end }}
 
 # Transport Configuration
-PUBSUB_SYSTEM={{ .Transport }}
+PUB_SUB_SYSTEM={{ .Transport }}
 
 {{- if eq .Transport "kafka" }}
 # Kafka Configuration
-KAFKA_BROKERS_URL=localhost:9092
+KAFKA_BROKERS=localhost:9092
 KAFKA_CLIENT_ID={{ .ProjectName }}
-KAFKA_CONSUMER_GROUP_ID={{ .ProjectName }}
+KAFKA_CONSUMER_GROUP={{ .ProjectName }}
 {{- else if eq .Transport "rabbitmq" }}
 # RabbitMQ Configuration
 RABBITMQ_URL=amqp://guest:guest@localhost:5672/
@@ -571,19 +455,26 @@ AWS_SECRET_ACCESS_KEY=
 AWS_ENDPOINT_URL=
 {{- else if eq .Transport "postgres" }}
 # PostgreSQL Configuration
-POSTGRES_URL=postgres://user:password@localhost:5432/{{ .ProjectName }}?sslmode=disable
+POSTGRES_URL=postgres://protoflow:protoflow@localhost:5432/protoflow?sslmode=disable
 {{- else if eq .Transport "sqlite" }}
 # SQLite Configuration
 SQLITE_FILE=queue.db
+{{- else if eq .Transport "http" }}
+HTTP_SERVER_ADDRESS=:8082
+HTTP_PUBLISHER_URL=http://localhost:8082/
+{{- else if eq .Transport "io" }}
+IO_FILE=messages.log
 {{- end }}
 
 # Protoflow Configuration
-PROTOFLOW_POISON_QUEUE=messages-poison
+METRICS_ENABLED={{ .MetricsEnabled }}
+METRICS_PORT=9090
+POISON_QUEUE=messages-poison
 PROTOFLOW_RETRY_MAX_RETRIES=5
 PROTOFLOW_RETRY_INITIAL_INTERVAL=1s
 PROTOFLOW_RETRY_MAX_INTERVAL=16s
-PROTOFLOW_WEBUI_ENABLED=true
-PROTOFLOW_WEBUI_PORT=8081
+WEBUI_ENABLED={{ .WebUIEnabled }}
+WEBUI_PORT=8081
 
 # Event Queue Configuration
 {{- if .WithSimulator }}
@@ -594,13 +485,15 @@ EVENTS_EXAMPLE_CONSUME_QUEUE=example-records
 EVENTS_EXAMPLE_PUBLISH_QUEUE=example-records-processed
 `
 
-	return s.writeTemplate(".env.example", envExampleTemplate, map[string]interface{}{
-		"ProjectName":   s.projectName,
-		"Transport":     s.transport,
-		"WithAPIWeaver": s.withAPIWeaver,
-		"WithOTEL":      s.withOTEL,
-		"WithDatabase":  s.withDatabase,
-		"WithSimulator": s.withSimulator,
+	return s.writeTemplate(filename, envExampleTemplate, map[string]interface{}{
+		"MetricsEnabled": s.metricsEnabled,
+		"WebUIEnabled":   s.webUIEnabled,
+		"ProjectName":    s.projectName,
+		"Transport":      s.transport,
+		"WithAPIWeaver":  s.withAPIWeaver,
+		"WithOTEL":       s.withOTEL,
+		"WithDatabase":   s.withDatabase,
+		"WithSimulator":  s.withSimulator,
 	})
 }
 
@@ -687,26 +580,34 @@ func (s *Scaffolder) writeTemplate(filename, tmplContent string, data interface{
 		return fmt.Errorf("failed to parse template: %w", err)
 	}
 
-	filePath := filepath.Join(s.projectPath, filename)
-	file, err := os.Create(filePath)
-	if err != nil {
-		return fmt.Errorf("failed to create file: %w", err)
-	}
-	defer file.Close()
-
-	if err := tmpl.Execute(file, data); err != nil {
+	var buf strings.Builder
+	if err := tmpl.Execute(&buf, data); err != nil {
 		return fmt.Errorf("failed to execute template: %w", err)
 	}
-
-	return nil
+	return s.writeFile(filename, buf.String())
 }
 
 func (s *Scaffolder) writeFile(filename, content string) error {
-	filePath := filepath.Join(s.projectPath, filename)
-	return os.WriteFile(filePath, []byte(content), 0644)
+	path := filepath.Join(s.projectPath, filename)
+	data := []byte(content)
+	if filepath.Ext(filename) == ".go" {
+		return writeGoFile(path, data)
+	}
+	if filename == ".env" {
+		return os.WriteFile(path, data, 0600)
+	}
+	return os.WriteFile(path, data, 0644)
 }
 
-// RegenerateResourcesIndex scans the api/resources directory and regenerates _index.yml
+func writeGoFile(path string, data []byte) error {
+	formatted, err := format.Source(data)
+	if err != nil {
+		return fmt.Errorf("format %s: %w", path, err)
+	}
+	return os.WriteFile(path, formatted, 0644)
+}
+
+// RegenerateResourcesIndex scans the api/resources directory and regenerates _index.yml.
 func RegenerateResourcesIndex(projectRoot string) error {
 	resourcesDir := filepath.Join(projectRoot, "api", "resources")
 	indexFile := filepath.Join(resourcesDir, "_index.yml")
@@ -971,11 +872,11 @@ func (s *Scaffolder) generateAPIWeaverFiles() error {
 		return err
 	}
 
-	// Generate infrastructure endpoints if requested
-	if s.withInfraEndpoints {
-		if err := s.generateInfraEndpoints(); err != nil {
-			return err
-		}
+	if err := s.writeFile("api/spec.go", embeddedSpec); err != nil {
+		return err
+	}
+	if err := s.generateAPIResources(); err != nil {
+		return err
 	}
 
 	// Generate example endpoint
@@ -1011,7 +912,7 @@ func (s *Scaffolder) generateHTTPServer() error {
 	})
 }
 
-func (s *Scaffolder) generateInfraEndpoints() error {
+func (s *Scaffolder) generateAPIResources() error {
 	// Generate resources index
 	if err := s.writeTemplate("api/resources/_index.yml", resourcesIndexTemplate, map[string]interface{}{
 		"WithInfraEndpoints": s.withInfraEndpoints,
@@ -1024,6 +925,13 @@ func (s *Scaffolder) generateInfraEndpoints() error {
 		"WithInfraEndpoints": s.withInfraEndpoints,
 	}); err != nil {
 		return err
+	}
+
+	if err := s.writeFile("api/schemas/errors/ProblemDetails.yml", problemDetailsSchemaTemplate); err != nil {
+		return err
+	}
+	if !s.withInfraEndpoints {
+		return nil
 	}
 
 	// Generate probe endpoints
@@ -1051,9 +959,6 @@ func (s *Scaffolder) generateInfraEndpoints() error {
 		return err
 	}
 	if err := s.writeFile("api/schemas/types/Version.yml", versionSchemaTemplate); err != nil {
-		return err
-	}
-	if err := s.writeFile("api/schemas/errors/ProblemDetails.yml", problemDetailsSchemaTemplate); err != nil {
 		return err
 	}
 

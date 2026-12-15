@@ -26,9 +26,10 @@ func TestSpinner_StartStop(t *testing.T) {
 
 	// Stop spinner
 	spinner.Stop()
+	spinner.Stop() // explicit stop followed by a deferred stop
 
 	// Verify it's stopped
-	if !spinner.done {
+	if spinner.stop != nil {
 		t.Error("Spinner should be done after Stop()")
 	}
 }
@@ -44,7 +45,7 @@ func TestSpinner_MultipleStartStop(t *testing.T) {
 	}
 
 	// Should still work
-	if !spinner.done {
+	if spinner.stop != nil {
 		t.Error("Spinner should be done after Stop()")
 	}
 }

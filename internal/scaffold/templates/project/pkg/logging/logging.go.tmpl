@@ -3,6 +3,7 @@ package logging
 import (
 	"context"
 	"log/slog"
+	"os"
 )
 
 type Config struct {
@@ -72,12 +73,12 @@ func SetLogger(ctx context.Context, opts ...Option) *slog.Logger {
 	var handler slog.Handler
 	switch cfg.Format {
 	case FormatText:
-		handler = slog.NewTextHandler(nil, &slog.HandlerOptions{
+		handler = slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 			Level:     parseLevel(cfg.Level),
 			AddSource: cfg.AddSource,
 		})
 	default:
-		handler = slog.NewJSONHandler(nil, &slog.HandlerOptions{
+		handler = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 			Level:     parseLevel(cfg.Level),
 			AddSource: cfg.AddSource,
 		})

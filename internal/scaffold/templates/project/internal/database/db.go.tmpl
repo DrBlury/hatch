@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
@@ -16,16 +17,15 @@ type Database struct {
 }
 
 func NewDatabase(cfg *Config, logger *slog.Logger, ctx context.Context) (*Database, error) {
-	logger.Info("Connecting to MongoDB", "url", cfg.MongoURL, "db", cfg.MongoDB, "user", cfg.MongoUser)
+	logger.Info("Connecting to MongoDB", "db", cfg.MongoDB)
 
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	clientOpts := options.Client().ApplyURI(cfg.MongoURL)
 
-	clientOpts.Auth = &options.Credential{
-		Username: cfg.MongoUser,
-		Password: cfg.MongoPassword,
+	if cfg.MongoUser != "" {
+		clientOpts.SetAuth(options.Credential{Username: cfg.MongoUser, Password: cfg.MongoPassword})
 	}
 
 	client, err := mongo.Connect(ctx, clientOpts)
@@ -35,6 +35,7 @@ func NewDatabase(cfg *Config, logger *slog.Logger, ctx context.Context) (*Databa
 	}
 	// Ping the database to verify connection
 	if err := client.Ping(ctx, nil); err != nil {
+		_ = client.Disconnect(context.Background())
 		logger.Error("MongoDB ping failed", "error", err)
 		return nil, err
 	}
@@ -60,4 +61,14 @@ func (db *Database) Ping(ctx context.Context) error {
 	}
 
 	return client.Ping(ctx, nil)
+}
+
+// StoreOutgoingMessage makes repeated writes of the same message idempotent.
+func (db *Database) StoreOutgoingMessage(ctx context.Context, eventType, uuid, payload string) error {
+	_, err := db.DB.Collection("outbox").UpdateOne(ctx,
+		bson.M{"_id": uuid},
+		bson.M{"$setOnInsert": bson.M{"event_type": eventType, "payload": payload, "created_at": time.Now().UTC()}},
+		options.Update().SetUpsert(true),
+	)
+	return err
 }

@@ -21,14 +21,14 @@ tasks:
     desc: "Build the binary"
     cmds:
       - mkdir -p bin
-      - echo "Building {{.BINARY_NAME}}..."
-      - go build -ldflags "-X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}} -X main.buildDate={{.DATE}}" -o bin/{{.BINARY_NAME}} .
+      - echo "Building {{`{{.BINARY_NAME}}`}}..."
+      - go build -ldflags "-X main.version={{`{{.VERSION}}`}} -X main.commitHash={{`{{.COMMIT}}`}} -X main.commitDate={{`{{.DATE}}`}} -X main.buildDate={{`{{.DATE}}`}}" -o bin/{{`{{.BINARY_NAME}}`}} .
 
   install:
     desc: "Install the binary"
     cmds:
-      - echo "Installing {{.BINARY_NAME}}..."
-      - go install -ldflags "-X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}} -X main.buildDate={{.DATE}}" .
+      - echo "Installing {{`{{.BINARY_NAME}}`}}..."
+      - go install -ldflags "-X main.version={{`{{.VERSION}}`}} -X main.commitHash={{`{{.COMMIT}}`}} -X main.commitDate={{`{{.DATE}}`}} -X main.buildDate={{`{{.DATE}}`}}" .
 
   test:
     desc: "Run tests"
@@ -43,7 +43,7 @@ tasks:
       - go test -v -race -coverprofile=coverage.out -covermode=atomic ./...
       - go tool cover -func=coverage.out
       - go tool cover -html=coverage.out -o coverage.html
-      - echo "Coverage report generated: coverage.html"
+      - echo "Coverage report saved to coverage.html"
 
   lint:
     desc: "Run linter"
@@ -72,7 +72,7 @@ tasks:
     deps:
       - build
     cmds:
-      - ./bin/{{.BINARY_NAME}}{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}
+      - ./bin/{{`{{.BINARY_NAME}}`}}{{`{{if .CLI_ARGS}}`}} {{`{{.CLI_ARGS}}`}}{{`{{end}}`}}
 
   {{- if eq .Transport "kafka" }}
   up-kafka:

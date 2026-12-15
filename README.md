@@ -17,10 +17,10 @@
 
 ## Installation
 
-Install the CLI with Go 1.25.4. The current Sonic dependency fails to compile with Go 1.27.4.
+Use Go 1.26 or newer. Make sure your Go binary directory is on your `PATH`.
 
 ```bash
-GOTOOLCHAIN=go1.25.4 go install github.com/drblury/hatch/cmd/hatch@latest
+go install github.com/drblury/hatch/cmd/hatch@latest
 hatch --help
 ```
 
@@ -29,7 +29,7 @@ hatch --help
 ```bash
 git clone https://github.com/drblury/hatch.git
 cd hatch
-GOTOOLCHAIN=go1.25.4 go install ./cmd/hatch
+go install ./cmd/hatch
 ```
 
 ## Quick Start
@@ -37,16 +37,16 @@ GOTOOLCHAIN=go1.25.4 go install ./cmd/hatch
 Start with the in-memory transport so you can explore the project without a broker.
 
 ```bash
-hatch init orders --transport channel
+hatch init orders --transport channel --with-simulator
 cd orders
 hatch add OrderCreated --type json --consume orders.created
 hatch validate .env
+go run .
 ```
 
-Open `handlers/ordercreated.go` and define the fields of `OrderCreatedInput` and `OrderCreatedOutput`. The generated registration connects the handler to `orders.created`. For Protobuf, use `--type proto` and replace the type placeholders with your generated message type.
+The simulator publishes to `simulator.input` every five seconds. Open [the handler list](http://localhost:8081/api/handlers) and watch `messages_processed` increase for `simulator`. The separate `orders.created` handler will stay idle until you send it an order. Press Ctrl+C to stop the service.
 
-> **Template compatibility**
-> `hatch validate` checks configuration only. The current scaffold references an unavailable OpenTelemetry metrics exporter version and older Protoflow validator and outbox interfaces. Resolve these before building the full service.
+Edit `handlers/ordercreated.go` to define your JSON fields. For Protobuf, use `--type proto` and replace `*structpb.Struct` with your generated message type. The service reads `.env` at startup and gives process environment variables priority. Set `MONGO_URL` to enable the optional MongoDB connection and outgoing message store.
 
 ## Commands
 
@@ -117,7 +117,7 @@ The generated project includes these components.
 
 ### Prerequisites
 
-- Go 1.25.4
+- Go 1.26 or newer
 - Protoflow library (for validation)
 
 ### Building

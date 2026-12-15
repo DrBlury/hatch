@@ -1,8 +1,10 @@
 package usecase
 
 import (
+	{{- if .WithDatabase }}
 	"context"
 	"errors"
+	{{- end }}
 	"log/slog"
 	"sync"
 

@@ -3,19 +3,19 @@ package handlers
 import (
 	"context"
 	"github.com/drblury/protoflow"
-	// TODO: Import your proto message types
-	// "github.com/yourproject/models"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
+// Replace *structpb.Struct with your generated message type when the schema is ready.
 // Register{{ .HandlerName }} registers the {{ .HandlerName }} handler
 func Register{{ .HandlerName }}(svc *protoflow.Service) error {
-	return protoflow.RegisterProtoHandler(svc, protoflow.ProtoHandlerRegistration[/* TODO: Replace with your proto type */]{
+	return protoflow.RegisterProtoHandler(svc, protoflow.ProtoHandlerRegistration[*structpb.Struct]{
 		Name:         "{{ .HandlerNameLower }}",
 		ConsumeQueue: "{{ .Consume }}",
 {{- if .Publish }}
 		PublishQueue: "{{ .Publish }}",
 {{- end }}
-		Handler: func(ctx context.Context, evt protoflow.ProtoMessageContext[/* TODO: Replace with your proto type */]) ([]protoflow.ProtoMessageOutput, error) {
+		Handler: func(ctx context.Context, evt protoflow.ProtoMessageContext[*structpb.Struct]) ([]protoflow.ProtoMessageOutput, error) {
 			evt.Logger.Info("Processing {{ .HandlerName }}", protoflow.LogFields{
 				// TODO: Add your logging fields
 			})

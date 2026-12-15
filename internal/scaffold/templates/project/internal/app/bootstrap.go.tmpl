@@ -2,10 +2,13 @@ package app
 
 import (
 	"context"
+	{{- if .WithDatabase }}
 	"errors"
+	{{- end }}
 	"log/slog"
 	"os"
 	"os/signal"
+	"syscall"
 
 	{{- if .WithDatabase }}
 	"{{ .ProjectName }}/internal/database"
@@ -20,7 +23,7 @@ import (
 
 // createAppContext builds a cancellable context reacting to OS interrupts and optional external shutdown signals.
 func createAppContext(shutdownChannel chan os.Signal) (context.Context, context.CancelFunc) {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	if shutdownChannel != nil {
 		go func() {
 			select {
@@ -101,6 +104,9 @@ func connectToDatabase(ctx context.Context, cfg *Config, logger *slog.Logger) (*
 		return nil, errors.New("database configuration is required")
 	}
 
+	if cfg.Database.MongoURL == "" {
+		return nil, nil
+	}
 	db, err := database.NewDatabase(cfg.Database, logger, ctx)
 	if err != nil {
 		logger.Error("failed to connect to database", "error", err)
@@ -115,7 +121,7 @@ func initializeAppLogic({{ if .WithDatabase }}db *database.Database{{ else }}db 
 	{{- if .WithDatabase }}
 	appLogic, err := usecase.NewAppLogic(db, logger)
 	{{- else }}
-	appLogic, err := usecase.NewAppLogic(nil, logger)
+	appLogic, err := usecase.NewAppLogic(logger)
 	{{- end }}
 	if err != nil {
 		logger.Error("failed to initialize app logic", "error", err)

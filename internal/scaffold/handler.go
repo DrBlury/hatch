@@ -75,7 +75,7 @@ func (g *HandlerGenerator) generateHandlerFile() error {
 	}
 
 	handlerPath := filepath.Join(g.projectRoot, "handlers", filename)
-	return os.WriteFile(handlerPath, []byte(content), 0644)
+	return writeGoFile(handlerPath, []byte(content))
 }
 
 func (g *HandlerGenerator) generateProtoHandler() string {
@@ -141,7 +141,7 @@ func (g *HandlerGenerator) updateRegistry() error {
 	contentStr := string(content)
 
 	// Check if handler is already registered
-	if strings.Contains(contentStr, fmt.Sprintf("Register%s", g.handlerName)) {
+	if strings.Contains(contentStr, fmt.Sprintf("Register%s(svc)", g.handlerName)) {
 		return nil // Already registered
 	}
 
@@ -167,7 +167,7 @@ func (g *HandlerGenerator) updateRegistry() error {
 		1,
 	)
 
-	return os.WriteFile(registryPath, []byte(newContent), 0644)
+	return writeGoFile(registryPath, []byte(newContent))
 }
 
 func extractModuleName(projectRoot string) string {

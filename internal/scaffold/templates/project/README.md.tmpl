@@ -247,18 +247,10 @@ Requires AWS credentials configured via:
 
 Edit `.env` to configure your transport settings. The current configuration uses **{{ .Transport }}** transport.
 
-## Web UI
+The service reads `.env` at startup. Process environment variables take precedence. Leave `MONGO_URL` empty to run without MongoDB. Configure it to enable the MongoDB connection and outgoing message store.
 
-Once running, access the Web UI at: **http://localhost:8081**
+## Verify the service
 
-## Metrics
+With `WEBUI_ENABLED=true`, visit [registered handlers](http://localhost:8081/api/handlers). With `METRICS_ENABLED=true`, visit [Prometheus metrics](http://localhost:9090/metrics). Override the ports with `WEBUI_PORT` and `METRICS_PORT`.
 
-Prometheus metrics are available at: **http://localhost:9090/metrics**
-
-## Switching Transports
-
-To switch transports:
-1. Update `.env` with the new transport configuration
-2. Update `main.go` with the new transport-specific settings
-3. If using Docker Compose, update `docker-compose.yml` or create a new one
-4. Restart the service
+To add a handler, run `hatch add OrderCreated --type json --consume orders.created` from this directory. Restart the service and check the handler list.

@@ -7,6 +7,7 @@ import (
 
 	"github.com/drblury/protoflow"
 	"github.com/google/uuid"
+	"github.com/ThreeDotsLabs/watermill/message"
 )
 
 // SimulatorEvent represents a simulated event
@@ -61,15 +62,12 @@ func (s *Simulator) emitEvent(ctx context.Context) {
 
 	eventJSON, err := json.Marshal(event)
 	if err != nil {
-		s.logger.Error("Failed to marshal simulator event", protoflow.LogFields{
-			"error": err.Error(),
-		})
+		s.logger.Error("Failed to marshal simulator event", err, nil)
 		return
 	}
 
-	if err := s.service.PublishJSON(ctx, "simulator.input", eventJSON, nil); err != nil {
-		s.logger.Error("Failed to publish simulator event", protoflow.LogFields{
-			"error": err.Error(),
+	if err := s.service.Publish(ctx, "simulator.input", message.NewMessage(event.ID, eventJSON)); err != nil {
+		s.logger.Error("Failed to publish simulator event", err, protoflow.LogFields{
 			"queue": "simulator.input",
 		})
 		return

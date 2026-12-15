@@ -36,19 +36,25 @@ func BuildEventService(
 		return nil, err
 	}
 
-	svc := protoflow.NewService(
+	deps := protoflow.ServiceDependencies{
+		Validator: validator,
+		DisableDefaultMiddlewares: true,
+		Middlewares: middlewares,
+	}
+	{{- if .WithDatabase }}
+	if db != nil {
+		deps.Outbox = db
+	}
+	{{- end }}
+	svc, err := protoflow.TryNewService(
 		protoflowCfg,
 		protoflow.NewSlogServiceLogger(logger),
 		ctx,
-		protoflow.ServiceDependencies{
-			{{- if .WithDatabase }}
-			Outbox:                    db,
-			{{- end }}
-			Validator:                 validator,
-			DisableDefaultMiddlewares: true,
-			Middlewares:               middlewares,
-		},
+		deps,
 	)
+	if err != nil {
+		return nil, err
+	}
 
 	if err := handlers.RegisterAll(svc); err != nil {
 		logger.Error("failed to register event handlers", "error", err)
@@ -69,6 +75,7 @@ func composeEventMiddlewares(cfg *protoflow.Config) []protoflow.MiddlewareRegist
 	return []protoflow.MiddlewareRegistration{
 		protoflow.CorrelationIDMiddleware(),
 		protoflow.LogMessagesMiddleware(nil),
+		protoflow.MetricsMiddleware(),
 		protoflow.ProtoValidateMiddleware(),
 		{{- if .WithDatabase }}
 		protoflow.OutboxMiddleware(),
@@ -95,34 +102,3 @@ func poisonQueueFilter() func(error) bool {
 		return false
 	}
 }
-
-// StartEventService runs the event consumer loop until the context is cancelled.
-func StartEventService(ctx context.Context, svc *protoflow.Service, logger *slog.Logger) {
-	if svc == nil {
-		return
-	}
-	logEventServiceStartup(logger, svc)
-
-	if err := svc.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		logger.Error("event service stopped", "error", err)
-	}
-}
-
-// logEventServiceStartup records the event service configuration used at runtime.
-func logEventServiceStartup(logger *slog.Logger, svc *protoflow.Service) {
-	if svc == nil || svc.Conf == nil {
-		return
-	}
-
-	logger.With(
-		"config", svc.Conf,
-	).Info("starting event service")
-}
-
-{{- if .WithSimulator }}
-// RunExampleSimulation runs a background simulation that publishes example events.
-func RunExampleSimulation(ctx context.Context, svc *protoflow.Service, cfg *Config) {
-	// Example simulation - can be customized per project
-	// This is a placeholder that can be extended with actual simulation logic
-}
-{{- end }}

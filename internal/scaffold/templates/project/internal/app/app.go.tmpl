@@ -1,8 +1,17 @@
 package app
 
 import (
-	"{{ .ProjectName }}/internal/events"
+	"context"
+	"errors"
+	{{- if .WithAPIWeaver }}
+	"net/http"
+	{{- end }}
 	"os"
+
+	{{- if .WithSimulator }}
+	"{{ .ProjectName }}/internal/simulator"
+	{{- end }}
+	"{{ .ProjectName }}/internal/events"
 )
 
 // Run orchestrates the application lifecycle from startup to graceful shutdown.
@@ -25,6 +34,9 @@ func Run(cfg *Config, shutdownChannel chan os.Signal) error {
 	if err != nil {
 		return err
 	}
+	if db != nil {
+		defer db.DB.Client().Disconnect(context.Background())
+	}
 	{{- end }}
 
 	appLogic, err := initializeAppLogic({{ if .WithDatabase }}db{{ else }}nil{{ end }}, logger)
@@ -38,7 +50,6 @@ func Run(cfg *Config, shutdownChannel chan os.Signal) error {
 	}
 	// add event producer to app logic so we can emit events from use cases
 	appLogic.SetEventProducer(eventService)
-	appLogic.SetExampleTopic(cfg.Events.ExampleConsumeQueue)
 
 	{{- if .WithAPIWeaver }}
 	httpServer, err := buildHTTPServer(cfg, appLogic, logger)
@@ -46,24 +57,31 @@ func Run(cfg *Config, shutdownChannel chan os.Signal) error {
 		return err
 	}
 
-	srvErr := make(chan error, 1)
-	runHTTPServer(httpServer, cfg, logger, srvErr)
-	monitorHTTPServerErrors(ctx, srvErr, logger)
+	serverErr := make(chan error, 1)
+	go func() {
+		serverErr <- httpServer.ListenAndServe()
+		stop()
+	}()
 	{{- end }}
 
-	go events.StartEventService(ctx, eventService, logger)
+	logger.Info("Starting event service", "transport", cfg.Protoflow.PubSubSystem)
 	{{- if .WithSimulator }}
-	go events.RunExampleSimulation(ctx, eventService, cfg.Events)
+	go simulator.NewSimulator(eventService, eventService.Logger).Start(ctx)
 	{{- end }}
 
-	<-ctx.Done()
-
+	err = eventService.Start(ctx)
+	stop()
 	{{- if .WithAPIWeaver }}
-	if err := shutdownHTTPServer(httpServer, logger); err != nil {
-		return err
+	if shutdownErr := shutdownHTTPServer(httpServer, logger); shutdownErr != nil {
+		return shutdownErr
+	}
+	if serveErr := <-serverErr; serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		return serveErr
 	}
 	{{- end }}
+	if err != nil && !errors.Is(err, context.Canceled) {
+		return err
+	}
 
-	stop()
 	return nil
 }
