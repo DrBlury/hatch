@@ -9,11 +9,16 @@ Use Go 1.26 or newer. A working C compiler is also needed for native SQLite buil
 ```sh
 go install github.com/drblury/hatch/cmd/hatch@main
 hatch --version
+hatch profiles
 hatch templates
 hatch integrations
 ```
 
 If the shell cannot find Hatch, check `go env GOBIN`. If empty, add the `bin` directory under `go env GOPATH` to your `PATH`. From a source checkout, use `go install ./cmd/hatch`.
+
+## Start a configured service
+
+For SQLite and bbolt, run `hatch init shop --profile local --dev`. For a containerized service with NATS JetStream, PostgreSQL and Redis, use `hatch init shop --profile backend --up`. From inside `shop`, run `hatch status` and `hatch request POST /orders -d '{"sku":"book","quantity":2,"unit_price_cents":1299}'`. The [setup guide](SETUP.md) shows how to select infrastructure, allocate ports and generate credentials. The examples below use custom starters with default ports and open application routes.
 
 ## Choose a workflow
 
@@ -57,6 +62,10 @@ Run `hatch init` for the [terminal wizard](CHARM_INTEGRATION.md) or use flags fo
 | `--tools` | Include a comma-separated selection from `hatch integrations`. |
 | `--with-otel` | Include OTLP/HTTP exporters for traces, metrics and logs. |
 | `--with-webui`, `--with-metrics` | Enable the dashboard and Prometheus listener by default. |
+| `--profile` | Start with `local`, `backend` or `full`. Override individual components with flags. |
+| `--auth`, `--secret` | Select `bearer` or `none` and generate app keys by name. |
+| `--auto-ports`, `--port`, `--set` | Handle conflicts, assign host ports and set runtime defaults. |
+| `--dev`, `--up`, `--deps` | Choose a startup mode after writing the project. |
 | `--from` | Read a saved recipe. An explicit name, module, transport or feature flag overrides its value. |
 | `--dry-run` | Validate and print the generation plan without writing files or resolving modules. |
 | `--skip-tidy` | Generate offline and run `go mod tidy` yourself before the first build. |
@@ -182,17 +191,19 @@ Run `hatch stack deps` to start the selected dependencies, then `hatch dev` for 
 | `sqlite` | `SQLITE_FILE` | Local SQL queue. Build with CGO and a C compiler. |
 | `http` | `HTTP_SERVER_ADDRESS`, `HTTP_PUBLISHER_URL` | Watermill messages on port 8082. Separate from the application API. |
 | `postgres` | `POSTGRES_URL` | PostgreSQL queue on port 5432. |
-| `nats` | `NATS_URL` | Core NATS on port 4222. |
-| `nats-jetstream` | `NATS_URL` | JetStream using local NATS with streaming enabled. |
-| `kafka` | `KAFKA_BROKERS`, `KAFKA_CONSUMER_GROUP`, `KAFKA_CLIENT_ID` | KRaft broker on port 9092. Fresh groups start at the oldest available offset. |
+| `nats` | `NATS_URL`, `NATS_CONSUMER_GROUP` | Core NATS on port 4222. |
+| `nats-jetstream` | `NATS_URL`, `NATS_CONSUMER_GROUP`, `NATS_STREAM_NAME`, `NATS_ACK_WAIT`, `NATS_MAX_DELIVER` | Persistent stream with a named consumer group. |
+| `kafka` | `KAFKA_BROKERS`, `KAFKA_CONSUMER_GROUP`, `KAFKA_CLIENT_ID`, `KAFKA_INITIAL_OFFSET` | KRaft broker on port 9092. Fresh groups default to the oldest available offset. |
 | `rabbitmq` | `RABBITMQ_URL` | AMQP on port 5672. |
 | `aws` | `AWS_REGION`, `AWS_ACCOUNT_ID`, `AWS_ENDPOINT_URL` | Moto on port 5000 emulates SNS/SQS with dummy credentials. Keep the emulator endpoint set for local use. |
 
-JetStream and SNS/SQS physical names encode `_` as `__` and `.` as `_d`. The registry and dashboard use the original logical topics. Clearing `AWS_ENDPOINT_URL` selects the real AWS adapter, which requires an intentional account, credentials, permissions and infrastructure setup. Cloud usage can incur charges.
+SNS/SQS physical names encode `_` as `__` and `.` as `_d`. The registry and dashboard use the original logical topics. Clearing `AWS_ENDPOINT_URL` selects the real AWS adapter, which requires an intentional account, credentials, permissions and infrastructure setup. Cloud usage can incur charges.
 
-Use `hatch stack down` to stop the stack and retain volumes. The generated Compose files bind published host ports to loopback. Native servers listen on their configured ports. Development endpoints have no built-in authentication. Restrict access before deployment and replace development credentials.
+Use `hatch stack down` to stop the stack and retain volumes. The generated Compose files bind published host ports to loopback. Native servers listen on their configured ports. Native listeners default to loopback. `--auth bearer` protects application routes. Probes, documentation, metrics and the dashboard stay open. Restrict access before deployment and replace development credentials.
 
 ## Configure and diagnose
+
+Run `hatch setup` after cloning. Use `hatch setup -i` to change machine-local values. `hatch doctor --live` also probes running endpoints.
 
 The generated application reads single-line `KEY=value` entries from `.env` when present. It supports comments, single or double quotes and literal dollar signs. The process environment takes precedence, including explicit empty values. Compose also reads `.env` and applies its own interpolation rules. Keep secrets outside the recipe.
 

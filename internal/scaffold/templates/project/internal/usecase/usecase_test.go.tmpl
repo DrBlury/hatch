@@ -24,11 +24,13 @@ func TestReceiptWindow(t *testing.T) {
 func TestReadiness(t *testing.T) {
 	logic := NewAppLogic(nil)
 	logic.Expect("first", "second")
-	logic.Subscribed("second")
+	ready:=make(chan struct{})
+	logic.Running=ready
+	if !logic.Expects("second") || logic.Expects("unknown"){t.Fatal("unexpected subscription list")}
 	if logic.Ready(t.Context()) == nil {
 		t.Fatal("ready too early")
 	}
-	logic.Subscribed("first")
+	close(ready)
 	if err := logic.Ready(t.Context()); err != nil {
 		t.Fatal(err)
 	}

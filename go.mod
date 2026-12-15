@@ -9,7 +9,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/charmbracelet/x/ansi v0.8.0
 	github.com/charmbracelet/x/term v0.2.1
-	github.com/drblury/protoflow v0.5.2-0.20261215143534-204ed3dbd4f7
+	github.com/drblury/protoflow v0.5.2-0.20261215190433-20376a5d3b15
 	github.com/muesli/termenv v0.16.0
 	github.com/spf13/cobra v1.8.0
 	golang.org/x/mod v0.41.0
@@ -117,5 +117,3 @@ require (
 	golang.org/x/text v0.43.0 // indirect
 	google.golang.org/protobuf v1.36.10 // indirect
 )
-
-// replace github.com/drblury/protoflow => ../

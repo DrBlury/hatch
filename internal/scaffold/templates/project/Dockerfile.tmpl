@@ -13,8 +13,8 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /service /usr/local/bin/service
 WORKDIR /data
 USER 65532:65532
-{{if .WithAPIWeaver}}EXPOSE 8080
-{{end}}{{if .WebUIEnabled}}EXPOSE 8081
-{{end}}{{if .MetricsEnabled}}EXPOSE 9090
+{{if .WithAPIWeaver}}EXPOSE {{.Port "api"}}
+{{end}}{{if .WebUIEnabled}}EXPOSE {{.Port "dashboard"}}
+{{end}}{{if .MetricsEnabled}}EXPOSE {{.Port "metrics"}}
 {{end}}{{if eq .Transport "http"}}EXPOSE 8082
 {{end}}ENTRYPOINT ["/usr/local/bin/service"]

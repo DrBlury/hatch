@@ -1,61 +1,44 @@
 package events
 
 import (
-	"context"
-	"strings"
-	"sync"
+ "context"
+ "strings"
 
-	"{{.Module}}/internal/usecase"
-
-	"github.com/ThreeDotsLabs/watermill"
-	"github.com/ThreeDotsLabs/watermill/message"
-	"github.com/drblury/protoflow"
+ "github.com/ThreeDotsLabs/watermill"
+ "github.com/ThreeDotsLabs/watermill/message"
+ "github.com/drblury/protoflow"
 )
 
-// Transport keeps the logical topic names visible in handler statistics while
-// adapting dotted subjects for brokers that forbid dots in durable names.
-type factory struct{ logic *usecase.AppLogic }
+// Protoflow owns the transport and waits for subscriptions before it reports
+// readiness. Only the local AWS emulator and SNS topic naming need adapters.
+type factory struct{}
 
-func (t factory) Build(ctx context.Context, cfg *protoflow.Config, logger watermill.LoggerAdapter) (protoflow.Transport, error) {
-	inner, err := broker(ctx, cfg, logger)
-	if err != nil {
-		return protoflow.Transport{}, err
-	}
-	name := func(topic string) string {
-		if cfg.PubSubSystem == "nats-jetstream" || cfg.PubSubSystem == "aws" {
-			return strings.NewReplacer("_", "__", ".", "_d").Replace(topic)
-		}
-		return topic
-	}
-	return protoflow.Transport{
-		Publisher:  publisher{inner.Publisher, name, sync.OnceValue(inner.Publisher.Close)},
-		Subscriber: subscriber{inner.Subscriber, name, t.logic, sync.OnceValue(inner.Subscriber.Close)},
-	}, nil
+func (factory) Build(ctx context.Context, cfg *protoflow.Config, logger watermill.LoggerAdapter) (protoflow.Transport, error) {
+ if cfg.PubSubSystem != "aws" {
+  t,err:=protoflow.BuildTransport(ctx,cfg,logger)
+  return protoflow.Transport(t),err
+ }
+ var t protoflow.Transport
+ var err error
+ if cfg.AWSEndpoint!=""{
+  local,e:=localAWS(ctx,cfg,logger)
+  t,err=protoflow.Transport(local),e
+ }else{
+  remote,e:=protoflow.BuildTransport(ctx,cfg,logger)
+  t,err=protoflow.Transport(remote),e
+ }
+ if err!=nil{return protoflow.Transport{},err}
+ return protoflow.Transport{Publisher: awsPublisher{t.Publisher},Subscriber:awsSubscriber{t.Subscriber}},nil
 }
 
-type publisher struct {
-	message.Publisher
-	name  func(string) string
-	close func() error
+var awsTopic=strings.NewReplacer("_","__",".","_d")
+
+type awsPublisher struct{ message.Publisher }
+func (p awsPublisher) Publish(topic string,messages ...*message.Message)error{
+ return p.Publisher.Publish(awsTopic.Replace(topic),messages...)
 }
 
-func (p publisher) Close() error { return p.close() }
-func (p publisher) Publish(topic string, messages ...*message.Message) error {
-	return p.Publisher.Publish(p.name(topic), messages...)
-}
-
-type subscriber struct {
-	message.Subscriber
-	name  func(string) string
-	logic *usecase.AppLogic
-	close func() error
-}
-
-func (s subscriber) Close() error { return s.close() }
-func (s subscriber) Subscribe(ctx context.Context, topic string) (<-chan *message.Message, error) {
-	stream, err := s.Subscriber.Subscribe(ctx, s.name(topic))
-	if err == nil {
-		s.logic.Subscribed(topic)
-	}
-	return stream, err
+type awsSubscriber struct{ message.Subscriber }
+func (s awsSubscriber) Subscribe(ctx context.Context,topic string)(<-chan *message.Message,error){
+ return s.Subscriber.Subscribe(ctx,awsTopic.Replace(topic))
 }

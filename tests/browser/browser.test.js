@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
@@ -55,7 +55,7 @@ async function startService(t) {
   // The container runs as a different user from the mounted checkout. This temporary
   // test fixture needs no VCS stamp. Release and normal builds retain theirs.
   execFileSync("go", ["build", "-buildvcs=false", "-o", hatch, "./cmd/hatch"], { cwd: root, env });
-  execFileSync(hatch, ["init", "dispatch", "--template", "orders", "--with-simulator", "--kv", "memory", "--with-kv-api"], { cwd: dir, env });
+  execFileSync(hatch, ["init", "dispatch", "--template", "orders", "--with-simulator", "--kv", "memory", "--with-kv-api", "--auth", "bearer"], { cwd: dir, env });
   execFileSync(
     hatch,
     [
@@ -68,7 +68,10 @@ async function startService(t) {
     { cwd, env },
   );
   execFileSync("go", ["build", "-mod=readonly", "-o", service, "."], { cwd, env });
+  const token = (await readFile(join(cwd, ".env"), "utf8")).match(/^HATCH_API_TOKEN=([a-f0-9]{64})$/m)?.[1];
+  assert.ok(token, "missing local API token");
   const [api, web] = await ports();
+  execFileSync(hatch, ["setup", "--set", `cors=http://127.0.0.1:${web}`], { cwd, env });
   const proc = spawn(service, [], {
     cwd,
     stdio: ["ignore", "ignore", "inherit"],
@@ -100,7 +103,7 @@ async function startService(t) {
     try {
       const res = await fetch(origin + api + "/readyz", { signal: AbortSignal.timeout(1000) });
       await res.text();
-      if (res.ok) return { api: origin + api, web: origin + web };
+      if (res.ok) return { api: origin + api, web: origin + web, token };
     } catch {}
     await delay(100);
   }
@@ -123,7 +126,41 @@ async function dashboard(p, web) {
   await p.locator("#list .empty").filter({hasText:"No matching handlers"}).waitFor();
 }
 
-async function explorer(p, api, width) {
+// The dashboard runs on a separate port, just like a local frontend.
+async function frontend(p, api, token) {
+  const result = await p.evaluate(async ({ api, token }) => {
+    const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
+    const denied = await fetch(api + "/tickets");
+    const placed = await fetch(api + "/orders", {
+      method: "POST", headers,
+      body: JSON.stringify({ sku: "clay", quantity: 3, unit_price_cents: 1299 }),
+    });
+    const created = await fetch(api + "/tickets", {
+      method: "POST", headers, body: JSON.stringify({ title: "Frontend" }),
+    });
+    const id = (await created.json()).id;
+    const record = api + "/tickets/" + encodeURIComponent(id);
+    const read = await fetch(record, { headers });
+    const etag = read.headers.get("ETag");
+    const updated = await fetch(record, {
+      method: "PUT", headers: { ...headers, "If-Match": etag },
+      body: JSON.stringify({ title: "Edited" }),
+    });
+    return { denied: denied.status, receipt: placed.headers.get("Location"), etag, updated: updated.status };
+  }, { api, token });
+  assert.equal(result.denied, 401);
+  assert.match(result.receipt, /^\/orders\/[^/]+$/);
+  assert.equal(result.etag, '"1"');
+  assert.equal(result.updated, 200);
+}
+
+async function explorer(p, api, width, token) {
+  // Keep the copied example inside the isolated page and off the user's clipboard.
+  await p.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (text) => { window.copiedExample = text; } },
+    });
+  });
   await p.goto(api + "/info/openapi.html");
   const wait = async (s) =>
     p.waitForFunction((s) => document.getElementById("status").innerText.startsWith(s), String(s));
@@ -137,6 +174,17 @@ async function explorer(p, api, width) {
   };
   await p.locator("#body").waitFor();
   assert.equal(JSON.parse(await p.locator("#body").inputValue()).quantity, 3);
+  const input = p.locator("#token");
+  assert.equal(await input.getAttribute("type"), "password");
+  await p.locator("#send").click();
+  assert.match(await p.locator("#feedback").innerText(), /HATCH_API_TOKEN/);
+  await input.fill("wrong-token");
+  await send(401);
+  await input.fill(token);
+  await p.locator("#copy").click();
+  await p.waitForFunction(() => window.copiedExample?.includes("$HATCH_API_TOKEN"));
+  const copied = await p.evaluate(() => window.copiedExample);
+  assert.ok(!copied.includes(token), "curl example exposed the secret");
   await send(202);
   await p.locator("#follow").click();
   await wait(200);
@@ -190,7 +238,18 @@ async function explorer(p, api, width) {
 }
 
 test("generated monitoring and API pages", async (t) => {
-  const { api, web } = await startService(t);
+  const { api, web, token } = await startService(t);
+  const unlisted = await fetch(api + "/orders", {
+    method: "OPTIONS",
+    headers: { Origin: "https://other.invalid", "Access-Control-Request-Method": "POST" },
+  });
+  assert.equal(unlisted.status, 403);
+  assert.equal(unlisted.headers.get("Access-Control-Allow-Origin"), null);
+  for (const path of ["/orders/order", "/tickets", "/kv/key"]) {
+    const response = await fetch(api + path);
+    assert.equal(response.status, 401, path);
+    await response.text();
+  }
   for (const name of (process.env.HATCH_TEST_BROWSER || "chromium").split(",")) {
     await t.test(name, async (t) => {
       if (name === "webkit" && !canLaunchWebKit()) {
@@ -226,7 +285,12 @@ test("generated monitoring and API pages", async (t) => {
           });
           await dashboard(p, web);
           assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width);
-          await explorer(p, api, width);
+          if (width > 800) await frontend(p, api, token);
+          await explorer(p, api, width, token);
+          const retained = await p.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
+          assert.ok(!retained.includes(token), "token persisted in browser storage");
+          await p.reload();
+          assert.ok(!(await p.locator("#token").inputValue()), "token persisted after reload");
           assert.deepEqual(errors, []);
         });
       }

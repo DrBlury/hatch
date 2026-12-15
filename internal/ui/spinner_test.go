@@ -8,7 +8,7 @@ import (
 func TestNewSpinner(t *testing.T) {
 	spinner := NewSpinner("Testing...")
 	if spinner == nil {
-		t.Error("NewSpinner() returned nil")
+		t.Fatal("NewSpinner() returned nil")
 	}
 	if spinner.text != "Testing..." {
 		t.Errorf("Expected text 'Testing...', got '%s'", spinner.text)

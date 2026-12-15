@@ -41,9 +41,8 @@ type AppLogic struct {
 	{{end}}
 	Store    Store
 	Producer Producer
-	mu       sync.Mutex
-	pending  map[string]bool
-	ready    chan struct{}
+	topics map[string]bool
+	Running <-chan struct{}
 }
 
 func NewAppLogic(store Store) *AppLogic {
@@ -54,46 +53,33 @@ func NewAppLogic(store Store) *AppLogic {
 		{{if .HasKV}}
 		KV: kv.NewMemory(),
 		{{end}}
-		Store: store, pending: map[string]bool{}, ready: make(chan struct{}),
+		Store: store, topics: map[string]bool{},
 	}
 }
 
-// Expect is called before starting the router. Subscribers notify Subscribed
-// once each topic can accept messages.
+// Expect records the input topics available to the isolated event runner.
+// Protoflow closes Running after the router subscribes all its handlers.
 func (a *AppLogic) Expect(topics ...string) {
 	for _, topic := range topics {
-		a.pending[topic] = true
+		a.topics[topic] = true
 	}
 }
 
 // Expects is used after registration and before the router starts.
-func (a *AppLogic) Expects(topic string) bool { return a.pending[topic] }
-
-func (a *AppLogic) Subscribed(topic string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	delete(a.pending, topic)
-	if len(a.pending) == 0 {
-		select {
-		case <-a.ready:
-		default:
-			close(a.ready)
-		}
-	}
-}
+func (a *AppLogic) Expects(topic string) bool { return a.topics[topic] }
 
 func (a *AppLogic) Await(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-a.ready:
+	case <-a.Running:
 		return nil
 	}
 }
 
 func (a *AppLogic) Ready(ctx context.Context) error {
 	select {
-	case <-a.ready:
+	case <-a.Running:
 		{{if .HasKV}}
 		if err := a.KV.Ping(ctx); err != nil {
 			return err

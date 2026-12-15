@@ -11,7 +11,7 @@ import (
 func complete(cmd *cobra.Command, flag string, choices []string) {
 	err := cmd.RegisterFlagCompletionFunc(flag, func(_ *cobra.Command, _ []string, partial string) ([]string, cobra.ShellCompDirective) {
 		prefix := ""
-		if flag == "tools" {
+		if flag == "tools" || flag == "set" || flag == "port" {
 			prefix = partial[:strings.LastIndex(partial, ",")+1]
 		}
 		prior := strings.Split(prefix, ",")

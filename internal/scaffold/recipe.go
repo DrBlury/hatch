@@ -28,6 +28,7 @@ type Project struct {
 	Database    string   `yaml:"database,omitempty" json:"database,omitempty"`
 	KV          string   `yaml:"kv,omitempty" json:"kv,omitempty"`
 	Tools       []string `yaml:"tools,omitempty" json:"tools,omitempty"`
+	Runtime     Runtime  `yaml:"runtime,omitempty" json:"runtime,omitzero"`
 	Features    `yaml:"features" json:"features"`
 	Handlers    []Handler  `yaml:"handlers,omitempty" json:"handlers,omitempty"`
 	Schemas     []Schema   `yaml:"schemas,omitempty" json:"schemas,omitempty"`
@@ -148,7 +149,10 @@ func (p Project) Validate() error {
 	if p.Template == "pipeline" && !p.WithSimulator {
 		return errors.New("the pipeline template needs the simulator")
 	}
-	return p.validateIntegrations()
+	if err := p.validateIntegrations(); err != nil {
+		return err
+	}
+	return p.validateRuntime()
 }
 
 // DecodeProject starts with the preset so short, hand-written recipes work too.

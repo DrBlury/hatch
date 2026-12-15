@@ -8,6 +8,20 @@ services:
     init: true
     stop_grace_period: 30s
     environment:
+      HATCH_CONTAINER: "1"
+      APP_BIND_HOST: "0.0.0.0"
+      METRICS_BIND_HOST: "0.0.0.0"
+      {{- if .MySQL}}
+      HATCH_DB_ROOT_PASSWORD: ""
+      {{- end}}
+      {{- if .Tool "grafana"}}
+      HATCH_GRAFANA_PASSWORD: ""
+      {{- end}}
+      {{- range .Secrets}}
+      {{- if and (ne .Key "HATCH_GRAFANA_PASSWORD") (ne .Key "HATCH_DB_ROOT_PASSWORD")}}
+      {{.Key}}: "${{"{"}}{{.Key}}:?Run hatch setup to generate local credentials}"
+      {{- end}}
+      {{- end}}
       PUB_SUB_SYSTEM: "{{.Transport}}"
       {{- if .WithAPIWeaver}}
       APP_SERVER_PORT: "${APP_SERVER_PORT:-8080}"
@@ -21,11 +35,11 @@ services:
       {{- if eq .Transport "kafka"}}
       KAFKA_BROKERS: broker:29092
       {{- else if or (eq .Transport "nats") (eq .Transport "nats-jetstream")}}
-      NATS_URL: nats://broker:4222
+      NATS_URL: nats://hatch@broker:4222
       {{- else if eq .Transport "rabbitmq"}}
-      RABBITMQ_URL: amqp://hatch:hatch@broker:5672/
+      RABBITMQ_URL: amqp://hatch@broker:5672/
       {{- else if eq .Transport "postgres"}}
-      POSTGRES_URL: postgres://protoflow:protoflow@broker:5432/protoflow?sslmode=disable
+      POSTGRES_URL: postgres://protoflow@broker:5432/protoflow?sslmode=disable
       {{- else if eq .Transport "aws"}}
       AWS_ENDPOINT_URL: http://moto:5000
       {{- else if eq .Transport "http"}}
@@ -49,7 +63,6 @@ services:
       {{- if .Tool "s3"}}
       S3_ENDPOINT: http://s3:9000
       S3_ACCESS_KEY: hatchdev
-      S3_SECRET_KEY: hatch-local-storage
       S3_REGION: us-east-1
       S3_BUCKET: hatch-dev
       {{- end}}
@@ -102,7 +115,13 @@ services:
   broker:
     {{- if or (eq .Transport "nats") (eq .Transport "nats-jetstream")}}
     image: nats:2.11-alpine
-    command: ["-js", "-m", "8222", "-sd", "/data"]
+    command: ["-c", "/etc/nats/hatch.conf"]
+    environment:
+      # NATS parses environment values as config tokens, including numeric prefixes.
+      HATCH_PASSWORD: "\"${HATCH_BROKER_PASSWORD:?Run hatch setup to generate local credentials}\""
+    volumes:
+      - ./ops/nats.conf:/etc/nats/hatch.conf:ro
+      - messages:/data
     ports:
       - "127.0.0.1:${HATCH_NATS_PORT:-4222}:4222"
     healthcheck:
@@ -111,7 +130,10 @@ services:
     image: rabbitmq:4.1-alpine
     environment:
       RABBITMQ_DEFAULT_USER: hatch
-      RABBITMQ_DEFAULT_PASS: hatch
+      RABBITMQ_DEFAULT_PASS: "${HATCH_BROKER_PASSWORD:?Run hatch setup to generate local credentials}"
+    hostname: broker
+    volumes:
+      - messages:/var/lib/rabbitmq
     ports:
       - "127.0.0.1:${HATCH_AMQP_PORT:-5672}:5672"
     healthcheck:
@@ -120,8 +142,10 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: protoflow
-      POSTGRES_PASSWORD: protoflow
+      POSTGRES_PASSWORD: "${HATCH_BROKER_PASSWORD:?Run hatch setup to generate local credentials}"
       POSTGRES_DB: protoflow
+    volumes:
+      - messages:/var/lib/postgresql/data
     ports:
       - "127.0.0.1:${HATCH_POSTGRES_PORT:-5432}:5432"
     healthcheck:
@@ -163,6 +187,9 @@ services:
 {{if .Mongo}}
   mongo:
     image: mongo:8.0
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: hatch
+      MONGO_INITDB_ROOT_PASSWORD: "${HATCH_DB_PASSWORD:?Run hatch setup to generate local credentials}"
     {{- if eq .DB "optional"}}
     profiles: [mongo]
     {{- end}}
@@ -171,7 +198,7 @@ services:
     volumes:
       - receipts:/data/db
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ping: 1}).ok"]
+      test: ["CMD", "mongosh", "--quiet", "--eval", 'db.getSiblingDB("admin").auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD); if (!db.adminCommand({ping:1}).ok) quit(1)']
       interval: 5s
       timeout: 5s
       retries: 12
@@ -183,7 +210,7 @@ services:
     environment:
       POSTGRES_DB: hatch
       POSTGRES_USER: hatch
-      POSTGRES_PASSWORD: hatch
+      POSTGRES_PASSWORD: "${HATCH_DB_PASSWORD:?Run hatch setup to generate local credentials}"
     ports:
       - "127.0.0.1:${HATCH_DB_PORT:-{{.DatabasePort}}}:5432"
     volumes:
@@ -204,14 +231,14 @@ services:
     environment:
       MYSQL_DATABASE: hatch
       MYSQL_USER: hatch
-      MYSQL_PASSWORD: hatch
-      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_PASSWORD: "${HATCH_DB_PASSWORD:?Run hatch setup to generate local credentials}"
+      MYSQL_ROOT_PASSWORD: "${HATCH_DB_ROOT_PASSWORD:?Run hatch setup to generate local credentials}"
     ports:
       - "127.0.0.1:${HATCH_DB_PORT:-3306}:3306"
     volumes:
       - records:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "{{.DB}}", "--host=127.0.0.1", "--user=hatch", "--password=hatch", "--database=hatch", "-e", "SELECT 1"]
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD {{.DB}} --host=127.0.0.1 --user=hatch --database=hatch -e 'SELECT 1'"]
     {{- end}}
       interval: 3s
       timeout: 5s
@@ -221,13 +248,20 @@ services:
   kv:
     {{- if .Redis}}
     image: {{if eq .KV "valkey"}}valkey/valkey:9.1.0-alpine{{else}}redis:7.4-alpine{{end}}
-    command: ["{{.KV}}-server", "--appendonly", "yes"]
+    user: "{{.KV}}"
+    environment:
+      REDISCLI_AUTH: "${HATCH_KV_PASSWORD:?Run hatch setup to generate local credentials}"
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        printf 'requirepass %s\n' "$$REDISCLI_AUTH" | exec {{.KV}}-server - --appendonly yes
     ports:
       - "127.0.0.1:${HATCH_KV_PORT:-6379}:6379"
     volumes:
       - keys:/data
     healthcheck:
-      test: ["CMD", "{{.KV}}-cli", "ping"]
+      test: ["CMD-SHELL", "{{.KV}}-cli ping | grep -q PONG"]
     {{- else if eq .KV "memcached"}}
     image: memcached:1.6-alpine
     command: ["memcached", "-m", "64", "-U", "0"]
@@ -237,11 +271,15 @@ services:
       test: ["CMD-SHELL", "printf 'version\\r\\nquit\\r\\n' | nc -w 2 127.0.0.1 11211 | grep VERSION"]
     {{- else}}
     image: nats:2.11-alpine
-    command: ["-js", "-m", "8222", "-sd", "/data"]
+    command: ["-c", "/etc/nats/hatch.conf"]
+    environment:
+      # NATS parses environment values as config tokens, including numeric prefixes.
+      HATCH_PASSWORD: "\"${HATCH_KV_PASSWORD:?Run hatch setup to generate local credentials}\""
     ports:
       - "127.0.0.1:${HATCH_KV_PORT:-{{.KVPort}}}:4222"
     volumes:
       - keys:/data
+      - ./ops/nats.conf:/etc/nats/hatch.conf:ro
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8222/healthz"]
     {{- end}}
@@ -266,7 +304,7 @@ services:
     image: rustfs/rustfs:1.0.0
     environment:
       RUSTFS_ACCESS_KEY: hatchdev
-      RUSTFS_SECRET_KEY: hatch-local-storage
+      RUSTFS_SECRET_KEY: "${S3_SECRET_KEY:?Run hatch setup to generate local credentials}"
       RUSTFS_CONSOLE_ENABLE: "true"
       RUSTFS_VOLUMES: /data
     volumes:
@@ -295,7 +333,7 @@ services:
   redis-commander:
     image: ghcr.io/joeferner/redis-commander@sha256:5c66e8f8bd640169f1adf9138d3ec5b6449a1553fcb25e0eeea6c6934b07e1bc
     environment:
-      REDIS_HOSTS: hatch:kv:6379
+      REDIS_HOSTS: "hatch:kv:6379:0:${HATCH_KV_PASSWORD:?Run hatch setup}"
     depends_on:
       kv:
         condition: service_healthy
@@ -345,7 +383,7 @@ services:
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
-      GF_SECURITY_ADMIN_PASSWORD: hatch-local-only
+      GF_SECURITY_ADMIN_PASSWORD: "${HATCH_GRAFANA_PASSWORD:?Run hatch setup to generate local credentials}"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/hatch/overview.json
     depends_on:
       prometheus:
@@ -361,8 +399,12 @@ services:
       timeout: 5s
       retries: 20
 {{end}}
-{{- if or .Mongo .DBServer .DataVolume .Redis (eq .KV "nats") (.Tool "s3")}}
+{{- $durable := or (eq .Transport "postgres") (eq .Transport "rabbitmq") (eq .Transport "nats") (eq .Transport "nats-jetstream")}}
+{{- if or .Mongo .DBServer .DataVolume .Redis (eq .KV "nats") (.Tool "s3") $durable}}
 volumes:
+  {{- if $durable}}
+  messages:
+  {{- end}}
   {{- if .Mongo}}
   receipts:
   {{- else if .DBServer}}

@@ -2,20 +2,35 @@
 
 {{.Description}}. This Go service uses [Protoflow](https://github.com/DrBlury/protoflow) with the **{{.Transport}}** transport. [hatch.yaml](hatch.yaml) records the starter and any subsequent additions made with [Hatch](https://github.com/DrBlury/hatch).
 
-## Run locally
+## Start {{.ProjectName}}
 
-Use Go 1.26 or newer. {{if .HasServices}}Start dependencies with Docker Compose v2 before running the service. {{end}}{{if .CGO}}Native SQLite builds require a C compiler and `CGO_ENABLED=1`. {{end}}Hatch creates a private `.env` when generating the project. After a fresh clone, copy [.env.example](.env.example) to `.env` and set your own values. Process variables take precedence.
+Use Go 1.26 or newer and [Hatch](https://github.com/DrBlury/hatch#quick-start). {{if .HasServices}}Docker Compose v2 runs {{.DependencyNames}}. {{end}}{{if .CGO}}Install a C compiler and enable `CGO_ENABLED=1` for native SQLite builds.{{end}}
 
 ```sh
-go test ./...
-{{if .HasServices}}{{if .Tool "prometheus"}}HATCH_SCRAPE_MODE=native {{end}}docker compose up -d --wait {{.DependencyNames}}
-{{end}}go run .
+hatch setup
+hatch dev{{if .HasServices}} --deps{{end}}
 ```
 
-Press Ctrl+C to shut down. {{if .HasServices}}Use `docker compose down` to stop the dependencies.{{end}}
+`hatch setup` prepares a fresh clone. It keeps existing credentials on repeat runs. The dev console rebuilds on edits and keeps the previous process during a failed build. Press `Tab` for addresses, `/` to filter logs, `r` to rebuild or `q` to stop. {{if .HasServices}}Run `hatch down` afterwards to stop the dependencies.{{end}}
 
-With [Hatch](https://github.com/DrBlury/hatch) installed, {{if .HasServices}}`hatch stack deps` starts the same dependencies and {{end}}`hatch dev` rebuilds the service when files change. Press `Tab` for local addresses, `/` to filter logs, `r` to rebuild or `q` to stop. A failed build leaves the last working process running.
-{{if .SampleRequest}}
+Prefer containers for the whole stack? Run `hatch up` in place of `hatch dev{{if .HasServices}} --deps{{end}}`. Use `hatch status --wait 30s` to check listeners{{if .WithInfraEndpoints}} and readiness{{end}}.
+
+### Your local environment
+
+`hatch config` prints the current ports and addresses. Use `hatch setup -i` to change this machine’s settings or `hatch setup --set level=debug{{if .WithAPIWeaver}} --port api=8210{{end}}` for a script. Restart containers with `hatch up` after a change. Process variables override [.env.example](.env.example) defaults and local `.env` values when running with Go.
+
+Keep `.env` private and back it up with the volumes. It contains the Compose project ID{{if .Secrets}} and randomly generated credentials{{end}}. Copying it to a second project can point both services at the same containers. Share `hatch.yaml` and `.env.example` instead.
+{{if .Secrets}}
+`hatch secrets` checks these names without printing values.
+
+| Name in `.env` | Used by | Change with |
+| --- | --- | --- |
+{{range .Secrets}}| `{{.Key}}` | {{.Purpose}} | {{if .Rotatable}}`hatch secrets rotate {{.Key}}`{{else}}The corresponding server and its client together{{end}} |
+{{end}}{{end}}{{if .Bearer}}
+Application routes require `Authorization: Bearer <token>`. `hatch request` reads `HATCH_API_TOKEN` locally.{{if .WithInfraEndpoints}} In the API explorer, paste this token into the masked field. Probes and documentation stay public.{{end}} Protect any external deployment separately.
+{{end}}{{if .Runtime.Secrets}}
+In application code, use `cfg.Value("{{index .Runtime.Secrets 0}}", "")` on the configuration returned by `app.LoadConfig()`. Keep these values out of logs and responses.
+{{end}}{{if .SampleRequest}}
 ### Make a request
 
 In a second terminal, run the following command.
@@ -24,7 +39,7 @@ In a second terminal, run the following command.
 {{.SampleRequest}}
 ```
 {{if .Submissions}}
-Follow the `Location` header with a GET request. The receipt is written asynchronously, so the first read can return 404. {{if .Orders}}The sample order costs **3,897 cents**. A handler prices the order from `orders.created` and a second handler saves the receipt from `orders.priced`.{{else}}The handler reads `example.input` and emits `example.output` for storage.{{end}}
+Run `hatch request` with the returned `location` path to fetch the receipt. The receipt is written asynchronously, so the first read can return 404. {{if .Orders}}The sample order costs **3,897 cents**. A handler prices the order from `orders.created` and a second handler saves the receipt from `orders.priced`.{{else}}The handler reads `example.input` and emits `example.output` for storage.{{end}}
 {{else if and .Resources (not .WithKVAPI)}}
 Collection routes accept POST and GET. Append `/{id}` for GET, PUT or DELETE. Send the quoted `ETag` from a read as `If-Match` to protect a subsequent change. A stale revision returns 412. List pages support `?limit=25&after=<cursor>`.
 {{end}}
@@ -53,29 +68,33 @@ The simulator publishes to `simulator.input` immediately and every `SIMULATOR_IN
 {{if or .WithAPIWeaver .MetricsEnabled .WebUIEnabled}}
 ## Local endpoints
 
+The table shows recipe ports. Check `hatch config` for ports allocated on this machine.
+
 | Address | Purpose |
 | --- | --- |
-{{if .WithAPIWeaver}}| `http://localhost:8080` | Application API on `APP_SERVER_PORT` |
-{{end}}{{if .WithInfraEndpoints}}| [OpenAPI](http://localhost:8080/info/openapi.html) · [JSON](http://localhost:8080/info/openapi.json) | Embedded API contract |
-| [Health](http://localhost:8080/healthz) · [Readiness](http://localhost:8080/readyz) | Liveness and dependency checks |
-{{end}}{{if .WebUIEnabled}}| [Dashboard](http://localhost:8081/) · [Handler data](http://localhost:8081/api/handlers) | Processing counts and latency on `WEBUI_PORT` |
-{{end}}{{if .MetricsEnabled}}| [Prometheus](http://localhost:9090/metrics) | Scrape endpoint on `METRICS_PORT` |
+{{if .WithAPIWeaver}}| `http://localhost:{{.Port "api"}}` | Application API on `APP_SERVER_PORT` |
+{{end}}{{if .WithInfraEndpoints}}| [OpenAPI](http://localhost:{{.Port "api"}}/info/openapi.html) · [JSON](http://localhost:{{.Port "api"}}/info/openapi.json) | Embedded API contract |
+| [Health](http://localhost:{{.Port "api"}}/healthz) · [Readiness](http://localhost:{{.Port "api"}}/readyz) | Liveness and dependency checks |
+{{end}}{{if .WebUIEnabled}}| [Dashboard](http://localhost:{{.Port "dashboard"}}/) · [Handler data](http://localhost:{{.Port "dashboard"}}/api/handlers) | Processing counts and latency on `WEBUI_PORT` |
+{{end}}{{if .MetricsEnabled}}| [Prometheus](http://localhost:{{.Port "metrics"}}/metrics) | Scrape endpoint on `METRICS_PORT` |
 {{end}}
-These development endpoints have no built-in access control. Restrict access before exposing them outside your machine.
+{{if .Bearer}}Bearer authentication covers the application API only. {{end}}Keep development endpoints on loopback. Restrict access before exposing any listener outside your machine.
 {{end}}
 ## Configuration and storage
 
-- Change transport settings, logging, retries and the poison queue in `.env`. Keep credentials out of Git.
+- Change transport settings, logging and retries in `.env`. Use `hatch setup --set poison-queue=events.failed` for a separate failure topic. Keep credentials out of Git.
+{{if .WithAPIWeaver}}- For a local web frontend, run `hatch setup --set cors=http://localhost:5173` with the exact origin. Use `cors=off` to return to same-origin access.
+{{end -}}
 {{if eq .Transport "channel"}}- The in-process bus delivers to running subscribers. Queued work does not survive a restart.
 {{else if eq .Transport "aws"}}- The development broker is Moto. `AWS_ENDPOINT_URL` selects local emulation with dummy credentials. Keep this value set for local development.
 {{else if eq .Transport "io"}}- The local transport appends messages to `IO_FILE`. Manage file growth when running it continuously.
-{{else if eq .Transport "http"}}- `HTTP_SERVER_ADDRESS` and `HTTP_PUBLISHER_URL` control the Watermill HTTP transport on port 8082. It carries event payloads and metadata separately from any application API.
+{{else if eq .Transport "http"}}- `HTTP_SERVER_ADDRESS` and `HTTP_PUBLISHER_URL` control the Protoflow HTTP transport on port {{.Port "broker"}}. Set a payload limit with `hatch setup --set message-limit=1048576`. It carries event payloads and metadata separately from any application API.
 {{else if eq .Transport "sqlite"}}- `SQLITE_FILE` selects the local queue database. The container stores it on the `data` volume.
 {{end}}{{if or (eq .DB "memory") (eq .DB "optional")}}- The in-memory backend keeps the latest 1,000 receipt IDs per process. Each collection accepts up to 1,000 records or 16 MiB of JSON. Restarting clears in-memory data.
 {{else if .SQL}}- **{{.DB}}** stores records, receipts and outgoing messages. `DATABASE_URL` selects {{if eq .DB "sqlite"}}the SQLite file. The default is `records.db`. Keep this file separate from queue and key-value files.{{else}}the native database connection. The Compose service connects to `database` through the project network.{{end}}
 - [The SQL adapter](internal/database/sql.go) creates `hatch_records`, `hatch_receipts` and `hatch_outbox` on first use. Supply schema creation privileges and manage later changes with migrations.
 {{else if eq .DB "mongodb"}}- **MongoDB** is required. `MONGO_URL` and `MONGO_DB` configure document storage for receipts, outgoing messages and collections.
-{{end}}{{if eq .DB "optional"}}- Set `MONGO_URL` to enable persistent storage and the outgoing message log. For native development, start `docker compose --profile mongo up -d --wait mongo` and use `mongodb://localhost:27017`.
+{{end}}{{if eq .DB "optional"}}- Set `MONGO_URL` to enable persistent storage and the outgoing message log. For native development, start `docker compose --profile mongo up -d --wait mongo` and set `MONGO_URL=mongodb://localhost:{{.Port "db"}}` using the local `db` port from `hatch config`. The client reads `HATCH_DB_PASSWORD` separately.
 {{end}}{{if .WithOTEL}}- Point `OTEL_EXPORTER_OTLP_ENDPOINT` at an OTLP/HTTP collector. Enable `TRACING_ENABLED=true`, `OTEL_METRICS_ENABLED=true` or `LOGGER=otel-and-console` as needed.
 {{end}}{{if .HasKV}}
 ### Key-value storage
@@ -87,10 +106,9 @@ The [{{.KVName}} adapter](internal/kv) is available as `AppLogic.KV`. Use `Set(c
 Use the development API to write a value, read it and delete it. Missing and expired keys return 404.
 
 ```sh
-curl -i -X PUT http://localhost:8080/kv/greeting \
-  -H 'Content-Type: application/json' -d '{"value":"hello","ttl_seconds":60}'
-curl -i http://localhost:8080/kv/greeting
-curl -i -X DELETE http://localhost:8080/kv/greeting
+hatch request PUT /kv/greeting -i -d '{"value":"hello","ttl_seconds":60}'
+hatch request /kv/greeting
+hatch request DELETE /kv/greeting -i
 ```
 {{else}}
 This project keeps keys private to service code. No key-value HTTP routes are mounted.
@@ -99,28 +117,29 @@ This project keeps keys private to service code. No key-value HTTP routes are mo
 {{end}}{{end}}{{if .Tools}}
 ## Local development tools
 
-Use `hatch stack deps` for native development or `hatch stack up` to start the full stack. `hatch stack status` shows the actual host ports.
+Use `hatch dev --deps` for native development or `hatch up` to start the full stack. `hatch config` shows the actual host ports.
 
 | Tool | What to try |
 | --- | --- |
-{{if .Tool "mailpit"}}| [Mailpit](http://localhost:8025/) | Run `go run ./cmd/demo mail` to deliver a local preview using `SMTP_ADDRESS`. |
-{{end}}{{if .Tool "s3"}}| [RustFS](http://localhost:9001/) | Run `go run ./cmd/demo s3` to upload, read and delete a test object. Find the local console credentials in `.env.example`. |
-{{end}}{{if .Tool "adminer"}}| [Adminer](http://localhost:8083/) | Choose {{if .MySQL}}MySQL{{else}}PostgreSQL{{end}} and use `database` as server. The local user, password and database are all `hatch`. |
-{{end}}{{if .Tool "redis-commander"}}| [Redis Commander](http://localhost:8084/) | Inspect {{.KVName}} keys prefixed by the application name. |
-{{end}}{{if .Tool "jaeger"}}| [Jaeger](http://localhost:16686/) | Send a message or HTTP request and look for traces under `{{.ProjectName}}`. |
-{{end}}{{if .Tool "prometheus"}}| [Prometheus](http://localhost:9091/) | Open Targets to check the service metrics scrape. |
-{{end}}{{if .Tool "grafana"}}| [Grafana](http://localhost:3000/) | Send events and open the preconfigured overview dashboard. |
+{{if .Tool "mailpit"}}| [Mailpit](http://localhost:{{.Port "mailpit"}}/) | Run `go run ./cmd/demo mail` to deliver a local preview using `SMTP_ADDRESS`. |
+{{end}}{{if .Tool "s3"}}| [RustFS](http://localhost:{{.Port "s3"}}/) | Run `go run ./cmd/demo s3` to upload, read and delete a test object. Sign in with `S3_ACCESS_KEY` and `S3_SECRET_KEY` from `.env`. |
+{{end}}{{if .Tool "adminer"}}| [Adminer](http://localhost:{{.Port "adminer"}}/) | Choose {{if .MySQL}}MySQL{{else}}PostgreSQL{{end}} and use `database` as server. Use `hatch` for both user and database, with `HATCH_DB_PASSWORD` from `.env`. |
+{{end}}{{if .Tool "redis-commander"}}| [Redis Commander](http://localhost:{{.Port "redis-commander"}}/) | Inspect {{.KVName}} keys prefixed by the application name. |
+{{end}}{{if .Tool "jaeger"}}| [Jaeger](http://localhost:{{.Port "jaeger"}}/) | Send a message or HTTP request and look for traces under `{{.ProjectName}}`. |
+{{end}}{{if .Tool "prometheus"}}| [Prometheus](http://localhost:{{.Port "prometheus"}}/) | Open Targets to check the service metrics scrape. |
+{{end}}{{if .Tool "grafana"}}| [Grafana](http://localhost:{{.Port "grafana"}}/) | View the preconfigured dashboard. For administration, use `admin` with `HATCH_GRAFANA_PASSWORD` from `.env`. |
 {{end}}
-Use the bundled credentials only for local development. Restrict network access to the tools and application listeners.
+Use these credentials only for local development. Restrict network access to the tools and application listeners.
 {{end}}
 ## Run the whole stack
 
-Stop any native copy before starting the containerized service. Host ports bind to loopback in Compose. {{if .DataVolume}}Local files inside the container use a named volume separate from the files on your host.{{end}}
+Stop any native copy before starting the containerized service. Compose publishes to loopback. `hatch down` keeps named volumes. {{if .DataVolume}}Local files inside the container use a named volume separate from the files on your host.{{end}}
 
 ```sh
-docker compose up --build -d --wait
-docker compose logs -f service
-docker compose {{if eq .DB "optional"}}--profile mongo {{end}}down
+hatch up
+hatch status
+hatch stack logs
+hatch down
 ```
 {{if eq .DB "optional"}}
 To use MongoDB in Compose, run `task stack-mongo` or start `mongo` first and then run `HATCH_COMPOSE_MONGO_URL=mongodb://mongo:27017 docker compose --profile mongo up --build -d --wait`. The stack keeps volumes on shutdown.
@@ -137,6 +156,7 @@ To use MongoDB in Compose, run `task stack-mongo` or start `mongo` first and the
 hatch inspect
 hatch validate --verbose
 hatch doctor
+go test ./...
 go build -o bin/{{.ProjectName}} .
 ```
 

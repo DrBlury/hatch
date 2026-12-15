@@ -146,6 +146,10 @@ func (m *wizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.help = true
 			return m, nil
 		}
+		if m.current() == environment && m.input.Focused() && (k == "esc" || k == "shift+tab" || k == "ctrl+b") {
+			m.endEdit()
+			return m, nil
+		}
 		if k == "esc" {
 			if m.fromHome && m.current() != home {
 				m.begin("", []step{home})
@@ -177,11 +181,14 @@ func (m *wizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if k == "ctrl+r" && m.current() == review {
 				return m, nil
 			}
+			if k == "ctrl+r" && m.current() == environment && !m.input.Focused() {
+				m.filter, m.searching, m.cursor = "", false, 0
+			}
 			m.problem = m.next()
 			if m.confirmed {
 				return m, tea.Quit
 			}
-			if k == "ctrl+r" && m.problem == nil && m.action == "init" && m.project.ProjectName != "" {
+			if k == "ctrl+r" && m.problem == nil && (m.action == "init" || m.action == "configure") && m.project.ProjectName != "" {
 				if m.project.Module == "" {
 					m.project.Module = m.project.ProjectName
 				}
@@ -219,6 +226,20 @@ func (m *wizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if k == "q" && m.current() == home {
 				m.confirmed = true
 				return m, tea.Quit
+			}
+			if (k == " " || k == "left" || k == "right") && m.current() == environment && !m.searching {
+				rows := m.filtered()
+				if len(rows) > 0 && rows[m.cursor].id != "continue" {
+					dir := 1
+					if k == "left" {
+						dir = -1
+					}
+					m.problem = m.setting(rows[m.cursor], dir)
+					if !m.options.NoMotion {
+						m.motion.flash = 6
+					}
+				}
+				return m, m.blink()
 			}
 			if k == " " && (m.current() == features || m.current() == tools) {
 				m.problem = m.toggle()

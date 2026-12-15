@@ -41,17 +41,18 @@ func Build(ctx context.Context, cfg *protoflow.Config, logger *slog.Logger, logi
 		chain = append(chain, protoflow.OutboxMiddleware())
 	}
 	chain = append(chain, protoflow.RecovererMiddleware())
-	svc, err := protoflow.TryNewService(cfg, safeLogger{protoflow.NewSlogServiceLogger(logger)}, ctx, protoflow.ServiceDependencies{
-		DisableDefaultMiddlewares: true, Middlewares: chain, Validator: Validator{}, Outbox: outbox, TransportFactory: factory{logic},
+	svc, err := protoflow.TryNewService(cfg, protoflow.NewSlogServiceLogger(logger), ctx, protoflow.ServiceDependencies{
+		DisableDefaultMiddlewares: true, Middlewares: chain, Validator: Validator{}, Outbox: outbox, TransportFactory: factory{},
 	})
 	if err != nil {
 		return nil, err
 	}
 	if err = handlers.RegisterAll(svc, logic); err != nil {
+		svc.Stop()
 		return nil, err
 	}
 	logic.Producer = svc
-	logic.Subscribed("") // opens the readiness gate for an empty registry
+	logic.Running = svc.Running()
 	if cfg.WebUIEnabled {
 		svc.RegisterHTTPHandler(cfg.WebUIPort, "GET /{$}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -60,13 +61,4 @@ func Build(ctx context.Context, cfg *protoflow.Config, logger *slog.Logger, logi
 		}))
 	}
 	return svc, nil
-}
-
-// Protoflow passes its configuration as a structured field at startup.
-// Drop the object before it reaches any sink, including the OTLP bridge.
-type safeLogger struct{ protoflow.ServiceLogger }
-
-func (l safeLogger) Info(msg string, fields protoflow.LogFields) {
-	delete(fields, "config")
-	l.ServiceLogger.Info(msg, fields)
 }

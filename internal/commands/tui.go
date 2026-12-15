@@ -18,7 +18,7 @@ import (
 
 func terminalOptions(cmd *cobra.Command, dry bool) ui.Options {
 	still, _ := cmd.Flags().GetBool("no-motion")
-	return ui.Options{Context: cmd.Context(), Version: cmd.Root().Version, NoMotion: still, DryRun: dry, Preview: preview}
+	return ui.Options{Context: cmd.Context(), Version: cmd.Root().Version, NoMotion: still || os.Getenv("HATCH_NO_MOTION") != "", DryRun: dry, Preview: preview}
 }
 
 // Preview uses the same generation functions and collision checks as a write.
@@ -68,18 +68,27 @@ func launch(cmd *cobra.Command, _ []string) error {
 	case "":
 		return nil
 	case "init":
-		return createProject(cmd, r.Project, false, false)
+		return createProject(cmd, r.Project, false, false, r.Operation)
 	case "add":
 		return editProject(cmd, []string{"handlers"}, false, r.Handler.Add)
 	case "resource":
 		return editProject(cmd, []string{"api", "internal"}, false, r.Resource.Add)
-	case "dev":
+	case "dev", "dev-deps":
 		sub = devCmd()
-		sub.Flags().Bool("no-motion", options.NoMotion, "Disable animations")
+		if r.Action == "dev-deps" {
+			args = []string{"--deps"}
+		}
 	case "inspect":
 		sub = inspectCmd()
+	case "setup":
+		sub = setupCmd()
+		args = []string{"--interactive"}
+	case "config":
+		sub = configCmd()
 	case "doctor":
 		sub = doctorCmd()
+	case "live":
+		sub = statusCmd()
 	case "stack":
 		sub = stackCmd()
 		args = []string{r.Operation}
@@ -94,6 +103,7 @@ func launch(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("unknown action %q", r.Action)
 	}
 	// An explicitly empty slice keeps Cobra from parsing os.Args a second time.
+	sub.Flags().Bool("no-motion", options.NoMotion, "Disable animations")
 	sub.SetArgs(append([]string{}, args...))
 	sub.SetOut(cmd.OutOrStdout())
 	sub.SetErr(cmd.ErrOrStderr())
@@ -155,54 +165,108 @@ func stackCmd() *cobra.Command {
 			if len(args) != 0 {
 				op = args[0]
 			}
-			compose := []string{"compose", "-f", "docker-compose.yml"}
-			env := os.Environ()
-			switch op {
-			case "deps":
-				if !p.HasServices() {
-					cmd.Println("No external dependencies. Start the service with hatch dev.")
-					return nil
-				}
-				env = append(env, "HATCH_SCRAPE_MODE=native")
-				compose = append(compose, "up", "-d", "--wait")
-				compose = append(compose, p.Dependencies()...)
-			case "up":
-				compose = append(compose, "up", "--build", "-d", "--wait")
-			case "status":
-				compose = append(compose, "ps", "-a")
-			case "logs":
-				compose = append(compose, "logs", "--tail", "80")
-			case "down":
-				if p.DB() == "optional" {
-					compose = append(compose, "--profile", "mongo")
-				}
-				compose = append(compose, "down")
-			}
-			if dry {
-				prefix := ""
-				if op == "deps" && p.Tool("prometheus") {
-					prefix = "HATCH_SCRAPE_MODE=native "
-				}
-				cmd.Println(prefix + "docker " + strings.Join(compose, " "))
-				return nil
-			}
-			proc := exec.CommandContext(cmd.Context(), "docker", compose...)
-			proc.Dir, proc.Env = root, env
-			proc.Stdout, proc.Stderr = cmd.OutOrStdout(), cmd.ErrOrStderr()
-			if err := proc.Run(); err != nil {
-				return fmt.Errorf("docker compose %s: %w", op, err)
-			}
-			if op == "deps" {
-				cmd.Println("Dependencies ready. Start the service with hatch dev.")
-			}
-			if op == "up" || op == "deps" {
-				printTools(cmd, p, root, true)
-			}
-			return nil
+			return runStack(cmd, root, p, op, dry)
 		},
 	}
 	cmd.Flags().BoolVar(&dry, "dry-run", false, "Preview the Docker command")
 	return cmd
+}
+
+func stackShortcut(op string) *cobra.Command {
+	var dry bool
+	short := "Start the complete service and its infrastructure"
+	if op == "down" {
+		short = "Stop containers and preserve local volumes"
+	}
+	cmd := &cobra.Command{Use: op, Short: short, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		dir, p, err := currentProject()
+		if err != nil {
+			return err
+		}
+		return runStack(cmd, dir, p, op, dry)
+	}}
+	cmd.Flags().BoolVar(&dry, "dry-run", false, "Preview the Docker command")
+	return cmd
+}
+
+func runStack(cmd *cobra.Command, root string, p scaffold.Project, op string, dry bool) error {
+	compose := []string{"compose", "-f", "docker-compose.yml"}
+	env := os.Environ()
+	switch op {
+	case "deps":
+		if !p.HasServices() {
+			if !dry {
+				if err := prepare(cmd, root, p, scaffold.SetupOptions{}, false); err != nil {
+					return err
+				}
+			}
+			cmd.Println("No external dependencies. Start the service with hatch dev.")
+			return nil
+		}
+		env = append(env, "HATCH_SCRAPE_MODE=native")
+		compose = append(compose, "up", "-d", "--wait")
+		compose = append(compose, p.Dependencies()...)
+	case "up":
+		compose = append(compose, "up", "--build", "-d", "--wait", "--wait-timeout", "180")
+	case "status":
+		compose = append(compose, "ps", "-a")
+	case "logs":
+		compose = append(compose, "logs", "--no-color", "--tail", "80")
+	case "down":
+		if p.DB() == "optional" {
+			compose = append(compose, "--profile", "mongo")
+		}
+		compose = append(compose, "down")
+	}
+	if dry {
+		prefix := ""
+		if op == "deps" && p.Tool("prometheus") {
+			prefix = "HATCH_SCRAPE_MODE=native "
+		}
+		cmd.Println(prefix + "docker " + strings.Join(compose, " "))
+		return nil
+	}
+	if op == "deps" || op == "up" {
+		if err := prepare(cmd, root, p, scaffold.SetupOptions{}, false); err != nil {
+			return err
+		}
+	}
+	proc := exec.CommandContext(cmd.Context(), "docker", compose...)
+	proc.Dir, proc.Env = root, env
+	if err := executeStack(cmd, proc, p, op); err != nil {
+		return err
+	}
+	if op == "down" {
+		cmd.Println("✓ Stack stopped   ·   local data preserved")
+	}
+	if op == "up" {
+		cmd.Println("✓ Stack ready   ·   hatch status to check   ·   hatch down to stop")
+	}
+	if op == "deps" {
+		cmd.Println("✓ Dependencies ready   ·   hatch down to stop")
+	}
+	if op == "up" || op == "deps" {
+		return printAddresses(cmd, p, root, true)
+	}
+	return nil
+}
+
+func printAddresses(cmd *cobra.Command, p scaffold.Project, dir string, live bool) error {
+	path := filepath.Join(dir, ".env")
+	cfg, err := effectiveConfig(path, false)
+	if err != nil {
+		return err
+	}
+	if p.WebUIEnabled || p.MetricsEnabled || p.WithAPIWeaver || len(p.Tools) > 0 {
+		cmd.Println("\n" + ui.Heading("Local addresses"))
+	}
+	local := p
+	local.Tools = nil
+	for _, link := range devLinks(local, cfg, nil) {
+		cmd.Printf("  %-18s %s\n", link.Name, link.URL)
+	}
+	printTools(cmd, p, dir, live)
+	return nil
 }
 
 func printTools(cmd *cobra.Command, p scaffold.Project, dir string, live bool) {

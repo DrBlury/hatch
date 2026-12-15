@@ -22,7 +22,7 @@ func TestIntegrationFlags(t *testing.T) {
 	}
 	t.Setenv("HATCH_MAILPIT_PORT", "8205")
 	out := runCLI(t, "init", "bench", "--template", "orders", "--database", "postgres", "--kv", "redis", "--with-kv-api", "--tools", "adminer,mailpit", "--tools", "grafana,redis-commander", "--skip-tidy")
-	for _, want := range []string{"hatch stack deps", "hatch dev", "http://localhost:8205", "http://localhost:9091"} {
+	for _, want := range []string{"hatch dev --deps", "http://localhost:8205", "http://localhost:9091"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("want %q in %s", want, out)
 		}

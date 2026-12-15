@@ -87,7 +87,7 @@ func (m *wizard) sideWidth() int {
 func (m *wizard) inputWidth() int { return max(3, m.canvasWidth()-m.sideWidth()-9) }
 
 func (m *wizard) mode() string {
-	return map[string]string{"init": "New service", "add": "Add handler", "resource": "New collection", "try": "Try an event", "stack": "Docker Compose", "browse": "Templates", "discover": "Integrations"}[m.action]
+	return map[string]string{"configure": "Local setup", "quick": "Quick start", "init": "New service", "add": "Add handler", "resource": "New collection", "try": "Try an event", "stack": "Docker Compose", "browse": "Templates", "discover": "Integrations"}[m.action]
 }
 
 func (m *wizard) header(w int) string {
@@ -110,7 +110,7 @@ func (m *wizard) header(w int) string {
 }
 
 func (m *wizard) sidebar(w, h int) []string {
-	if m.current() == review && m.action == "init" {
+	if m.action == "configure" || m.current() == review && m.action == "init" {
 		return m.planSidebar(w, h)
 	}
 	lines := []string{muted.Render("WORKFLOW"), ""}
@@ -139,6 +139,9 @@ func (m *wizard) sidebar(w, h int) []string {
 }
 
 func (m *wizard) heading() string {
+	if m.current() == environment && m.input.Focused() {
+		return m.field.label
+	}
 	switch m.current() {
 	case home:
 		if m.options.Current != nil {
@@ -150,6 +153,8 @@ func (m *wizard) heading() string {
 			return "Review changes"
 		}
 		switch m.action {
+		case "configure":
+			return "Review .env changes"
 		case "init":
 			return "Review your service"
 		case "add":
@@ -166,6 +171,15 @@ func (m *wizard) heading() string {
 }
 
 func (m *wizard) subtitle() string {
+	if m.current() == environment && m.input.Focused() {
+		if m.field.id == "secrets" {
+			return "Variable names only. Hatch generates the values."
+		}
+		return "Enter a value or leave it empty for the default."
+	}
+	if m.current() == name && m.quick {
+		return m.project.Template + "   ·   " + m.project.Transport + "   ·   " + m.project.DB() + "   ·   " + m.project.KVName() + "   ·   " + m.startup()
+	}
 	if m.current() == home {
 		if p := m.options.Current; p != nil {
 			return p.Template + "   ·   " + p.Transport + "   ·   " + p.DB() + "   ·   " + p.KVName()
@@ -173,6 +187,12 @@ func (m *wizard) subtitle() string {
 		return "Build an event-driven Go service."
 	}
 	if m.current() == review {
+		if m.action == "configure" {
+			if len(m.rotate) > 0 {
+				return quantity(len(m.rotate), "key") + " selected for rotation. Keep a backup of .env."
+			}
+			return "Only .env changes. Your project recipe stays the same."
+		}
 		if m.action == "try" {
 			return "Run your Go code with in-memory storage and messaging."
 		}
@@ -182,9 +202,20 @@ func (m *wizard) subtitle() string {
 		if m.options.DryRun {
 			return "Preview file changes without writing anything."
 		}
+		if m.action == "init" && m.operation != "" {
+			if m.operation == "dev" {
+				return "Start dependencies and run Go with live reload. Press q to stop."
+			}
+			if m.operation == "deps" {
+				return "Create files and start dependencies in Docker. Choose a row to edit."
+			}
+			return "Create files and start the service in Docker. Choose a row to edit."
+		}
 		return "Choose any row to edit it before confirming."
 	}
 	return map[step]string{
+		profiles:     "Start with an orders API. Customize any part before creating it.",
+		environment:  "Enter edits a setting. Use ← → to switch options.",
 		name:         "Choose a name for the new project directory.",
 		starter:      "Start with a working example or an empty registry.",
 		module:       "Use the repository path or press Enter to use the service name.",
@@ -210,6 +241,15 @@ func (m *wizard) subtitle() string {
 }
 
 func (m *wizard) contextNote() string {
+	if m.current() == environment {
+		if m.field.id == "secrets" {
+			return "Separate names with commas. Use suffixes like _KEY, _SECRET or _TOKEN. Values stay in the ignored .env file."
+		}
+		return m.field.detail
+	}
+	if m.current() == name && m.quick {
+		return "Enter opens the full plan. Choose Setup there to change credentials, ports and startup."
+	}
 	switch m.current() {
 	case name:
 		return "Use letters, numbers, hyphens or underscores. Hatch never replaces an existing directory."
@@ -307,7 +347,13 @@ func (m *wizard) row(row item, index, width int) string {
 	if m.current() == tools {
 		labelWidth = 18
 	}
-	showNote := width >= 55 || m.current() == review || m.current() == discover
+	if m.current() == environment || m.action == "configure" && m.current() == review {
+		labelWidth = min(22, max(12, width/2-2))
+	}
+	if m.current() == profiles {
+		labelWidth = 14
+	}
+	showNote := width >= 55 || m.current() == review || m.current() == discover || m.current() == environment || m.current() == profiles
 	if m.current() == home {
 		showNote = false
 	}
@@ -318,8 +364,11 @@ func (m *wizard) row(row item, index, width int) string {
 			if m.current() == review && index == 0 {
 				labelWidth = max(labelWidth, len(row.label)+2)
 			}
-			if width < 45 {
+			if width < 45 && m.current() != environment {
 				labelWidth = min(12, width/2)
+			}
+			if m.current() == review && index == 0 && width < labelWidth+22 {
+				labelWidth = len(row.label) + 1
 			}
 			right := plain(row.note)
 			if m.current() == tools {
@@ -340,7 +389,7 @@ func (m *wizard) row(row item, index, width int) string {
 	}
 	if active {
 		line := pad(prefix+text, width-2) + "  "
-		if index == 0 && m.current() == review && m.planError == nil {
+		if (index == 0 && m.current() == review && m.planError == nil) || row.id == "continue" {
 			return button.Render(line)
 		}
 		return selectedStyle.Render(line)
@@ -397,8 +446,20 @@ func (m *wizard) list(w, h int) []string {
 		detail = selected.lock
 	}
 	if m.current() == review && m.cursor == 0 {
+		if m.action == "configure" {
+			detail = "Your project recipe stays the same. Apply changes to the private .env and run hatch up to refresh containers."
+			if m.options.DryRun {
+				detail = "Dry run. Preview changes without writing .env."
+			}
+		}
 		if m.action == "init" {
-			detail = "./" + m.project.ProjectName + "   ·   " + m.project.Template + "   ·   " + m.project.Transport
+			detail = "./" + m.project.ProjectName + "   ·   " + m.project.Description()
+			for _, s := range scaffold.Starters {
+				if s.Name == m.project.Template && s.Flow != "" {
+					detail = s.Flow
+					break
+				}
+			}
 		}
 		if m.steps[0] == handlerName {
 			detail = m.handler.Consume + " → " + m.handler.Name
@@ -424,7 +485,7 @@ func (m *wizard) list(w, h int) []string {
 	}
 	capacity := max(1, h-len(lines)-tailRows)
 	start, end := window(n, m.cursor, capacity)
-	roomy := capacity >= n*2-1 && (m.current() == home || m.current() == starter || m.current() == browse || m.current() == tools)
+	roomy := capacity >= n*2-1 && (m.current() == home || m.current() == starter || m.current() == browse || m.current() == tools || m.current() == profiles)
 	for i := start; i < end; i++ {
 		lines = append(lines, m.row(rows[i], i, w))
 		if roomy && i < end-1 {
@@ -440,6 +501,10 @@ func (m *wizard) list(w, h int) []string {
 			switch m.current() {
 			case starter, browse:
 				label = "EVENT FLOW"
+			case profiles:
+				label = "INCLUDED"
+			case environment:
+				label = "LOCAL SETUP"
 			case review:
 				label = "SUMMARY"
 			case discover:
@@ -466,7 +531,11 @@ func (m *wizard) body(w, h int) []string {
 		return section(lines, w, h)
 	}
 	if m.showFiles {
-		lines := []string{pair(strong.Render("Planned files"), muted.Render(fmt.Sprintf("%d / %d", m.fileCursor+1, len(m.files))), w), ""}
+		title := "Planned files"
+		if m.action == "configure" {
+			title = "Changed .env keys"
+		}
+		lines := []string{pair(strong.Render(title), muted.Render(fmt.Sprintf("%d / %d", m.fileCursor+1, len(m.files))), w), ""}
 		start, end := window(len(m.files), m.fileCursor, h-2)
 		for i := start; i < end; i++ {
 			if i == m.fileCursor {
@@ -514,6 +583,12 @@ func (m *wizard) footer(w int) string {
 	if m.searching {
 		return muted.Render("↑↓ move   enter choose   esc clear")
 	}
+	if m.current() == environment {
+		if m.input.Focused() {
+			return muted.Render("enter save   esc discard   ctrl+u clear   ctrl+r save & review")
+		}
+		return muted.Render("↑↓ move   enter edit   ctrl+r review   / search   ←→ change   ? help")
+	}
 	hints := []string{}
 	if !m.input.Focused() {
 		hints = append(hints, "↑↓ move")
@@ -539,7 +614,11 @@ func (m *wizard) footer(w int) string {
 		hints = append(hints, "⇧tab back")
 	}
 	if m.current() == review && len(m.files) > 0 {
-		hints = append(hints, "f files")
+		if m.action == "configure" {
+			hints = append(hints, "f keys")
+		} else {
+			hints = append(hints, "f files")
+		}
 	}
 	if !m.input.Focused() && m.current() != review {
 		hints = append(hints, "/ search")
@@ -609,12 +688,33 @@ func wordmark() []string {
 func (m *wizard) planSidebar(w, h int) []string {
 	p := m.project
 	parts := []string{muted.Render("PROJECT"), "", strong.Render(trim(p.ProjectName+"/", w-6))}
+	if m.action == "configure" {
+		parts = append(parts, faint.Render("├─ ")+"hatch.yaml", faint.Render("└─ ")+".env "+mint.Render("· private"), "", muted.Render("LOCAL SETUP"), "", strong.Render(m.environmentSummary()))
+		if len(p.Secrets()) > 0 {
+			parts = append(parts, "", muted.Render("MANAGED KEYS"), "")
+			for i, key := range p.Secrets() {
+				if len(parts) >= h-1 && i < len(p.Secrets())-1 {
+					parts = append(parts, muted.Render(fmt.Sprintf("+ %d more", len(p.Secrets())-i)))
+					break
+				}
+				symbol := mint.Render("●  ")
+				for _, k := range m.rotate {
+					if k == key.Key {
+						symbol = accent.Render("↻  ")
+					}
+				}
+				parts = append(parts, symbol+trim(key.Key, w-9))
+			}
+		}
+		return section(parts, w-5, h)
+	}
 	for _, name := range []string{"go.mod", "hatch.yaml", "handlers/", "internal/"} {
 		parts = append(parts, faint.Render("├─ ")+name)
 	}
 	if p.WithAPIWeaver {
 		parts = append(parts, faint.Render("├─ ")+"api/")
 	}
+	parts = append(parts, faint.Render("├─ ")+".env "+mint.Render("· private"))
 	parts = append(parts, faint.Render("└─ ")+"docker-compose.yml", "", muted.Render("LOCAL STACK"), "")
 	deps := p.Dependencies()
 	if len(deps) == 0 {

@@ -27,6 +27,8 @@ func buildHTTPServer(cfg *serviceconfig.Config, logic *usecase.AppLogic, info In
 		handler = otelhttp.NewHandler(handler, "HTTP")
 	}
 	{{end}}
-	r := router.New(handler, router.WithLogger(logger), router.WithConfig(server.RouterConfig(cfg)), router.WithSwagger(spec))
-	return server.New(cfg, http.MaxBytesHandler(r, 1<<20)), nil
+	r := router.New(handler, router.WithLogger(logger), router.WithConfig(server.RouterConfig(cfg)), router.WithSwagger(spec), router.WithoutCORSMiddleware())
+	secured := http.MaxBytesHandler(r, int64(cfg.BodyLimit))
+ {{if .Bearer}}secured = server.Bearer(secured, cfg.APIToken){{end}}
+ return server.New(cfg, server.BrowserOrigins(secured, cfg)), nil
 }

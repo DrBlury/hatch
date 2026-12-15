@@ -3,6 +3,7 @@ package scaffold
 import (
 	"bytes"
 	"encoding/json"
+	"net/url"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -107,7 +108,24 @@ func checkIntegrations(t *testing.T, p Project) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.KV != p.KVName() || c.DB != p.DB() || c.DatabaseURL != p.SQLURL(false) || c.KVURL != p.KVURL(false) {
+	withPassword := func(raw, key string, managed bool) string {
+		if !managed {
+			return raw
+		}
+		u, e := url.Parse(raw)
+		pass := c.Value(key, "")
+		if e != nil || len(pass) != 64 {
+			t.Fatal("missing local password or invalid address")
+		}
+		if _, ok := u.User.Password(); ok {
+			t.Fatal("credentials in example URL")
+		}
+		u.User = url.UserPassword(u.User.Username(), pass)
+		return u.String()
+	}
+	wantDB := withPassword(p.SQLURL(false), "HATCH_DB_PASSWORD", p.MySQL() || p.DB() == "postgres")
+	wantKV := withPassword(p.KVURL(false), "HATCH_KV_PASSWORD", p.Redis() || p.KV == "nats")
+	if c.KV != p.KVName() || c.DB != p.DB() || c.DatabaseURL != wantDB || c.KVURL != wantKV {
 		t.Error("wrong generated defaults")
 	}
 	if c.DB == "postgres" && c.Protoflow.PubSubSystem == "postgres" && !strings.Contains(c.DatabaseURL, ":5433/") {

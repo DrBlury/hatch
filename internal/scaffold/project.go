@@ -13,7 +13,7 @@ import (
 var templates embed.FS
 
 func (p Project) Defaults() serviceconfig.Defaults {
-	return serviceconfig.Defaults{Name: p.ProjectName, Transport: p.Transport, API: p.WithAPIWeaver, Database: p.Mongo(), DB: p.DB(), KV: p.KVName(), Mail: p.Tool("mailpit"), S3: p.Tool("s3"),
+	return serviceconfig.Defaults{Auth: p.Bearer(), Secrets: p.Runtime.Secrets, Name: p.ProjectName, Transport: p.Transport, API: p.WithAPIWeaver, Database: p.Mongo(), DB: p.DB(), KV: p.KVName(), Mail: p.Tool("mailpit"), S3: p.Tool("s3"),
 		Metrics: p.MetricsEnabled, Dashboard: p.WebUIEnabled, Telemetry: p.WithOTEL, Simulator: p.WithSimulator}
 }
 
@@ -108,6 +108,10 @@ func (p Project) include(name string) bool {
 		return p.Tool("s3") || p.Tool("mailpit")
 	case strings.HasPrefix(name, "ops/grafana/"):
 		return p.Tool("grafana")
+	case name == "ops/nats.conf":
+		return p.KV == "nats" || p.Transport == "nats" || p.Transport == "nats-jetstream"
+	case name == "internal/server/auth.go" || name == "internal/server/auth_test.go":
+		return p.Bearer()
 	case name == "ops/prometheus.yml":
 		return p.Tool("prometheus")
 	case strings.HasPrefix(name, "pkg/logging/"):

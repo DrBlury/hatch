@@ -428,6 +428,11 @@
             <h2>Request</h2>
             <span class="meta" id="operation"></span>
           </div>
+          {{if .Bearer}}<label id="auth" hidden>
+            Bearer token
+            <input id="token" type="password" placeholder="HATCH_API_TOKEN from .env" autocomplete="off" spellcheck="false" />
+            <span class="note">Used for this tab only. Copied commands refer to $HATCH_API_TOKEN.</span>
+          </label>{{end}}
           <div id="params"></div>
           <label id="bodyLabel">
             JSON body
@@ -556,6 +561,7 @@
         });
         $("empty").hidden = !!op.body || params.length !== 0;
         $("bodyLabel").hidden = !op.body;
+        {{if .Bearer}}$("auth").hidden = !op.protected;{{end}}
         $("body").value = op.body ? JSON.stringify(example(op.body), null, 2) : "";
         $("body").rows = Math.min(14, Math.max(4, $("body").value.split("\n").length));
         $("schema").textContent = JSON.stringify(
@@ -610,6 +616,7 @@
           let line = "curl -i -X " + init.method + " " + quote(url.href);
           for (const [name, value] of Object.entries(init.headers))
             line += " -H " + quote(name + ": " + value);
+          {{if .Bearer}}if (selected.protected) line += ' -H "Authorization: Bearer $HATCH_API_TOKEN"';{{end}}
           if (init.body) line += " --data " + quote(init.body);
           try {
             await navigator.clipboard.writeText(line);
@@ -630,6 +637,14 @@
         let pending;
         try {
           const { url, init } = request();
+          {{if .Bearer}}if (selected.protected) {
+            const token = $("token").value.trim();
+            if (!token) {
+              $("token").focus();
+              throw Error("Enter HATCH_API_TOKEN from your local .env file.");
+            }
+            init.headers.Authorization = "Bearer " + token;
+          }{{end}}
           if (init.method === "DELETE" && !confirm("Delete this record?")) return;
           pending = new AbortController();
           controller = pending;
@@ -711,6 +726,7 @@
                 path,
                 method: verb.toUpperCase(),
                 id: op.operationId,
+                {{if .Bearer}}protected: (op.security ?? spec.security ?? []).length > 0,{{end}}
                 tag,
                 summary: op.summary || op.description || op.operationId,
                 parameters: [...(item.parameters || []), ...(op.parameters || [])].map(resolve),

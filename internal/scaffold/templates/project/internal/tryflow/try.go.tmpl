@@ -41,7 +41,6 @@ func (t *trace) Subscribe(ctx context.Context, topic string) (<-chan *message.Me
 		t.mu.Lock()
 		t.consumers[topic] = true
 		t.mu.Unlock()
-		t.logic.Subscribed(topic)
 	}
 	return stream, err
 }
@@ -94,7 +93,6 @@ func Run(parent context.Context, topic string, payload []byte, cloudEvent bool, 
 		GoChannel: gochannel.NewGoChannel(gochannel.Config{BlockPublishUntilSubscriberAck: true}, watermill.NopLogger{}),
 		logic:     usecase.NewAppLogic(nil), consumers: map[string]bool{}, out: out,
 	}
-	defer func() { result = errors.Join(result, bus.Close()) }()
 	logger := slog.New(slog.NewTextHandler(bus, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	svc, err := protoflow.TryNewService(&protoflow.Config{PubSubSystem: "channel"}, protoflow.NewSlogServiceLogger(logger), ctx, protoflow.ServiceDependencies{
 		TransportFactory: bus, DisableDefaultMiddlewares: true, Validator: events.Validator{},
@@ -106,12 +104,13 @@ func Run(parent context.Context, topic string, payload []byte, cloudEvent bool, 
 	if err != nil {
 		return err
 	}
+	defer svc.Stop()
 	bus.logic.Producer = svc
+	bus.logic.Running=svc.Running()
 	if err = handlers.RegisterAll(svc, bus.logic); err != nil {
 		return err
 	}
-	// An empty Watermill router waits for its first handler indefinitely.
-	// Resolve missing input before starting any router goroutines.
+	// Reject missing input before starting any router goroutines.
 	if !bus.logic.Expects(topic) {
 		return fmt.Errorf("no consumer for %s", topic)
 	}

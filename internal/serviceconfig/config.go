@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/url"
@@ -22,7 +23,39 @@ import (
 
 var Transports = []string{"channel", "io", "sqlite", "postgres", "nats", "nats-jetstream", "rabbitmq", "kafka", "http", "aws"}
 
+// ValidOrigins accepts exact browser origins only. A path, userinfo, wildcard,
+// query, fragment or interpolation would not identify one trusted origin.
+func ValidOrigins(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	origins := strings.Split(raw, " ")
+	if len(origins) > 32 {
+		return false
+	}
+	for _, origin := range origins {
+		u, err := url.Parse(origin)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Hostname() == "" || u.Scheme+"://"+u.Host != origin || strings.HasSuffix(u.Host, ":") {
+			return false
+		}
+		if ip := net.ParseIP(u.Hostname()); ip == nil && !originHost.MatchString(u.Hostname()) {
+			return false
+		}
+		if port := u.Port(); port != "" {
+			n, err := strconv.Atoi(port)
+			if err != nil || n < 1 || n > 65535 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+var originHost = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]*$`)
+
 type Defaults struct {
+	Auth                                                    bool
+	Secrets                                                 []string
 	DB, KV                                                  string
 	Mail, S3                                                bool
 	Name, Transport                                         string
@@ -30,6 +63,8 @@ type Defaults struct {
 }
 
 type Config struct {
+	APIToken                                                        string
+	BodyLimit                                                       int
 	DB, DatabaseURL, KV, KVURL                                      string
 	SMTPAddress, S3Endpoint, S3Bucket, S3Access, S3Secret, S3Region string
 	Protoflow                                                       protoflow.Config
@@ -41,12 +76,13 @@ type Config struct {
 	Tracing, OTelMetrics, OTelLogs                                  bool
 	Endpoint, ServiceName                                           string
 	values                                                          map[string]string
+	fileOnly                                                        bool
 }
 
 // Value gives an explicitly set environment variable (including an empty
 // value) priority over .env, followed by the supplied default.
 func (c *Config) Value(key, fallback string) string {
-	if s, ok := os.LookupEnv(key); ok {
+	if s, ok := os.LookupEnv(key); ok && !c.fileOnly {
 		return s
 	}
 	if s, ok := c.values[key]; ok {
@@ -74,8 +110,13 @@ func ReadEnv(path string) (map[string]string, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	return ParseEnv(path, f)
+}
+
+// ParseEnv uses the same grammar when validating pending edits and loading a file.
+func ParseEnv(path string, r io.Reader) (map[string]string, error) {
 	values := map[string]string{}
-	scan := bufio.NewScanner(f)
+	scan := bufio.NewScanner(r)
 	for line := 1; scan.Scan(); line++ {
 		s := strings.TrimSpace(strings.TrimPrefix(scan.Text(), "\ufeff"))
 		if s == "" || strings.HasPrefix(s, "#") {
@@ -89,20 +130,42 @@ func ReadEnv(path string) (map[string]string, error) {
 		if _, ok := values[key]; ok {
 			return nil, fmt.Errorf("%s:%d: duplicate %s", path, line, key)
 		}
-		value = strings.TrimSpace(value)
-		if len(value) > 0 && (value[0] == '"' || value[0] == '\'') {
-			end := strings.LastIndexByte(value, value[0])
-			rest := strings.TrimSpace(value[end+1:])
-			if end == 0 || (rest != "" && !strings.HasPrefix(rest, "#")) {
-				return nil, fmt.Errorf("%s:%d: invalid quoted %s", path, line, key)
-			}
-			value = value[1:end]
-		} else if before, _, ok := strings.Cut(value, " #"); ok {
-			value = strings.TrimSpace(before)
+		value, _, ok = EnvValue(value)
+		if !ok {
+			return nil, fmt.Errorf("%s:%d: invalid quoted %s", path, line, key)
 		}
 		values[key] = value
 	}
 	return values, scan.Err()
+}
+
+// EnvValue splits an assignment after the equals sign. Use the same grammar
+// when updating a key so a '#' inside an old secret is never kept as a comment.
+func EnvValue(raw string) (value, suffix string, ok bool) {
+	s := strings.TrimLeft(raw, " \t")
+	if len(s) > 0 && (s[0] == '"' || s[0] == '\'') {
+		for i := 1; i < len(s); i++ {
+			if s[i] == '\\' {
+				i++
+				continue
+			}
+			if s[i] != s[0] {
+				continue
+			}
+			rest := s[i+1:]
+			trimmed := strings.TrimSpace(rest)
+			return s[1:i], rest, trimmed == "" || strings.HasPrefix(trimmed, "#")
+		}
+		return "", "", false
+	}
+	for i := 1; i < len(raw); i++ {
+		if raw[i] == '#' && (raw[i-1] == ' ' || raw[i-1] == '\t') {
+			left := strings.TrimRight(raw[:i], " \t")
+			return strings.TrimSpace(left), raw[len(left):], true
+		}
+	}
+	left := strings.TrimRight(raw, " \t\r")
+	return strings.TrimSpace(left), raw[len(left):], true
 }
 
 func Load(path string, d Defaults, optional bool) (*Config, error) {
@@ -110,7 +173,23 @@ func Load(path string, d Defaults, optional bool) (*Config, error) {
 	if err != nil && (!optional || !errors.Is(err, os.ErrNotExist)) {
 		return nil, err
 	}
-	c := &Config{values: values}
+	return FromValues(values, d)
+}
+
+// FromValues validates the effective environment without touching the filesystem.
+func FromValues(values map[string]string, d Defaults) (*Config, error) {
+	return parseValues(values, d, false)
+}
+
+// ValidateFile ignores process overrides while checking a proposed local file.
+// A service being generated must not inherit an unrelated parent project.
+func ValidateFile(values map[string]string, d Defaults) error {
+	_, err := parseValues(values, d, true)
+	return err
+}
+
+func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, error) {
+	c := &Config{values: values, fileOnly: fileOnly}
 	get := c.Value
 	var errs []error
 	problem := func(key, reason string) { errs = append(errs, fmt.Errorf("%s: %s", key, reason)) }
@@ -173,6 +252,15 @@ func Load(path string, d Defaults, optional bool) (*Config, error) {
 	if d.Transport == "" {
 		d.Transport = "channel"
 	}
+	for _, key := range d.Secrets {
+		required(key)
+	}
+	if d.Auth {
+		c.APIToken = get("HATCH_API_TOKEN", "")
+		if ok, _ := regexp.MatchString(`^[A-Za-z0-9._~-]{32,512}$`, c.APIToken); !ok {
+			problem("HATCH_API_TOKEN", "use a 32–512 character URL-safe token or run hatch setup")
+		}
+	}
 	c.Name = get("APP_NAME", d.Name)
 	if strings.TrimSpace(c.Name) == "" {
 		problem("APP_NAME", "must not be empty")
@@ -193,6 +281,8 @@ func Load(path string, d Defaults, optional bool) (*Config, error) {
 	if p.RetryInitialInterval > p.RetryMaxInterval {
 		problem("PROTOFLOW_RETRY_INITIAL_INTERVAL", "must not exceed PROTOFLOW_RETRY_MAX_INTERVAL")
 	}
+	p.HTTPBindHost = get("APP_BIND_HOST", "127.0.0.1")
+	p.MetricsBindHost = get("METRICS_BIND_HOST", "127.0.0.1")
 	p.MetricsEnabled = toggle("METRICS_ENABLED", d.Metrics)
 	p.MetricsPort = integer("METRICS_PORT", 9090, 1, 65535)
 	p.WebUIEnabled = toggle("WEBUI_ENABLED", d.Dashboard)
@@ -211,6 +301,10 @@ func Load(path string, d Defaults, optional bool) (*Config, error) {
 		listen("WEBUI_PORT", p.WebUIPort)
 	}
 	if d.API {
+		c.BodyLimit = integer("APP_SERVER_BODY_LIMIT", 1<<20, 1, 64<<20)
+		if !ValidOrigins(get("APP_SERVER_CORS_ORIGINS", "")) {
+			problem("APP_SERVER_CORS_ORIGINS", "use space-separated origins such as http://localhost:5173 without paths")
+		}
 		c.ServerPort = integer("APP_SERVER_PORT", 8080, 0, 65535)
 		c.ServerTimeout = duration("APP_SERVER_TIMEOUT", 30*time.Second)
 		listen("APP_SERVER_PORT", c.ServerPort)
@@ -226,6 +320,12 @@ func Load(path string, d Defaults, optional bool) (*Config, error) {
 		p.SQLiteFile = required("SQLITE_FILE")
 	case "nats", "nats-jetstream":
 		p.NATSURL = get("NATS_URL", "")
+		p.NATSConsumerGroup = get("NATS_CONSUMER_GROUP", "")
+		if p.PubSubSystem == "nats-jetstream" {
+			p.NATSStreamName = get("NATS_STREAM_NAME", "PROTOFLOW")
+			p.NATSMaxDeliver = integer("NATS_MAX_DELIVER", 5, 1, 1000)
+			p.NATSAckWait = duration("NATS_ACK_WAIT", time.Minute)
+		}
 		checkURL("NATS_URL", p.NATSURL, "nats", "tls", "ws", "wss")
 	case "rabbitmq":
 		p.RabbitMQURL = get("RABBITMQ_URL", "")
@@ -241,6 +341,7 @@ func Load(path string, d Defaults, optional bool) (*Config, error) {
 		if len(p.KafkaBrokers) == 0 {
 			problem("KAFKA_BROKERS", "expected at least one broker")
 		}
+		p.KafkaInitialOffset = get("KAFKA_INITIAL_OFFSET", "oldest")
 		p.KafkaClientID = get("KAFKA_CLIENT_ID", c.Name)
 		p.KafkaConsumerGroup = get("KAFKA_CONSUMER_GROUP", c.Name)
 		if strings.TrimSpace(p.KafkaClientID) == "" {
@@ -250,7 +351,8 @@ func Load(path string, d Defaults, optional bool) (*Config, error) {
 			problem("KAFKA_CONSUMER_GROUP", "must not be empty")
 		}
 	case "http":
-		p.HTTPServerAddress = get("HTTP_SERVER_ADDRESS", ":8082")
+		p.HTTPMaxMessageBytes = int64(integer("HTTP_MAX_MESSAGE_BYTES", 1<<20, 1, 64<<20))
+		p.HTTPServerAddress = get("HTTP_SERVER_ADDRESS", "127.0.0.1:8082")
 		listen("HTTP_SERVER_ADDRESS", address("HTTP_SERVER_ADDRESS", p.HTTPServerAddress, true))
 		p.HTTPPublisherURL = strings.TrimRight(get("HTTP_PUBLISHER_URL", "http://localhost:8082"), "/") + "/"
 		checkURL("HTTP_PUBLISHER_URL", p.HTTPPublisherURL, "http", "https")
@@ -399,6 +501,42 @@ func Load(path string, d Defaults, optional bool) (*Config, error) {
 		if get("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf") != "http/protobuf" {
 			problem("OTEL_EXPORTER_OTLP_PROTOCOL", "use http/protobuf")
 		}
+	}
+	// Keep passwords out of shareable URLs. Never forward a local credential
+	// to an external server or override a password provided explicitly in a URL.
+	local := func(u *url.URL, service string) bool {
+		return slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname()) ||
+			(get("HATCH_CONTAINER", "") == "1" && u.Hostname() == service)
+	}
+	attach := func(raw, key, service, user string) string {
+		password := get(key, "")
+		if password == "" || raw == "" {
+			return raw
+		}
+		u, e := url.Parse(raw)
+		if e != nil || !local(u, service) || u.User.Username() != user {
+			return raw
+		}
+		if _, ok := u.User.Password(); ok {
+			return raw
+		}
+		u.User = url.UserPassword(user, password)
+		return u.String()
+	}
+	p.NATSURL = attach(p.NATSURL, "HATCH_BROKER_PASSWORD", "broker", "hatch")
+	p.RabbitMQURL = attach(p.RabbitMQURL, "HATCH_BROKER_PASSWORD", "broker", "hatch")
+	p.PostgresURL = attach(p.PostgresURL, "HATCH_BROKER_PASSWORD", "broker", "protoflow")
+	if slices.Contains([]string{"postgres", "mysql", "mariadb"}, c.DB) {
+		c.DatabaseURL = attach(c.DatabaseURL, "HATCH_DB_PASSWORD", "database", "hatch")
+	}
+	if c.KV == "redis" || c.KV == "valkey" {
+		c.KVURL = attach(c.KVURL, "HATCH_KV_PASSWORD", "kv", "")
+	}
+	if c.KV == "nats" {
+		c.KVURL = attach(c.KVURL, "HATCH_KV_PASSWORD", "kv", "hatch")
+	}
+	if u, e := url.Parse(c.MongoURL); e == nil && u.User == nil && local(u, "mongo") && c.MongoUser == "" && c.MongoPassword == "" && get("HATCH_DB_PASSWORD", "") != "" {
+		c.MongoUser, c.MongoPassword = "hatch", get("HATCH_DB_PASSWORD", "")
 	}
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)

@@ -4,15 +4,20 @@ Run `hatch` in an empty directory to create a Go service. Inside a generated mod
 
 ![Hatch launcher with an animated capsule and a choice of creating a service or exploring templates and integrations](../assets/terminal.png)
 
+## Quick start
+
+Select **Quick start**, choose [local, backend or full](SETUP.md) and enter a project name. Review the service, then press `Enter` to confirm. Local defaults to creating files. Backend and full offer to start the stack with Docker Compose. Change **After creation** under **Setup** for live Go development, dependencies only, or files only.
+
 ## From a template to a project
 
 1. Choose **Create a service** and enter a directory name. You can also start with **Explore templates** or **Browse integrations**. Selecting a tool in the browser preselects compatible storage.
 2. Select a starter. Check the event flow under the list. Leave the Go module field blank to use the service name.
 3. Choose the [event transport, application database and key-value store](INTEGRATIONS.md) separately. For a service with no external servers, use `channel`, `memory` and `none`.
 4. Toggle tools and service features. Hatch explains unavailable selections. For example, Grafana adds Prometheus and enables the service metrics endpoint.
-5. Review the project. Open any numbered row to change it, then return to review. Press `f` to see the file list. Hatch checks for conflicts before it writes anything.
+5. In **Local setup**, use `←` or `→` to cycle choices. Press `Enter` to edit ports, intervals and app secret names. Use `Ctrl+U` to clear a field or `Esc` to discard the edit.
+6. Review the project. Open any numbered row to change it, then return to review. Press `f` to see the file list. Hatch checks for conflicts before it writes anything.
 
-![Review of a storefront project showing its directory tree, local dependencies and eight editable options](../assets/review.png)
+![Review of a storefront project showing its directory tree, local dependencies and nine editable options](../assets/review.png)
 
 Changing a starter resets its sample handlers, routes and feature defaults. Use `hatch init -i --from existing/hatch.yaml` to start with a saved recipe. Supply another directory name before confirming. Custom Go edits stay in the original directory.
 
@@ -29,7 +34,7 @@ Changing a starter resets its sample handlers, routes and feature defaults. Use 
 | `Shift+Tab` or `Ctrl+B` | Go back one step |
 | `Ctrl+U` | Clear the input before the cursor or clear a search |
 | `Ctrl+R` | Review a new service using remaining defaults |
-| `f` | Open or close the planned files at review |
+| `f` | Inspect planned files or environment keys at review |
 | `?` or `F1` | Show help. Use `F1` in a text field. |
 | `Esc` | Dismiss a filter or overlay, return home or cancel a direct wizard |
 | `Ctrl+C` | Quit setup without writing |
@@ -43,9 +48,15 @@ hatch add -i Dispatch --type json
 hatch api add-resource -i Ticket
 ```
 
+## Edit an existing service
+
+Select **Configure environment** inside a project or run `hatch setup -i`. Use `/` to find a setting, choose ports or mark application keys for rotation. Press `Ctrl+R` to review and `f` to see the affected names. Confirm to update just `.env`. Use `Ctrl+C` to leave the file untouched. Run `hatch setup -i --dry-run` to rehearse.
+
+![Review of a session key rotation, a local port change and a log level change](../assets/environment.png)
+
 ## Develop with live logs
 
-Run `hatch stack deps` when the project needs external services. Then start `hatch dev`. It compiles the service, runs it in the module root, and watches Go source, API contracts, browser assets, module files and `.env`. It ignores build output, database files and Go test files.
+Run `hatch dev --deps` to start dependencies and the service together. If dependencies are running already, use `hatch dev`. It compiles the service, runs it in the module root, and watches Go source, API contracts, browser assets, module files and `.env`. It ignores build output, database files and Go test files.
 
 ![Development console with live prices and simulator events from a running service](../assets/dev.png)
 
@@ -61,7 +72,7 @@ Run `hatch stack deps` when the project needs external services. Then start `hat
 | `r` | Request another build |
 | `q` or `Ctrl+C` | Stop the child process and leave the console |
 
-The small activity graph counts incoming log lines. The dashboard at `http://localhost:8081/` measures actual handler throughput. The address list reflects the latest build's configuration. Use `/readyz` on services with probes to check dependencies.
+The small activity graph counts incoming log lines. The dashboard linked in `hatch config` measures actual handler throughput. The address list reflects the latest build's configuration. Use `/readyz` on services with probes to check dependencies.
 
 Hatch builds a replacement binary before stopping the previous one. Failed compilation or configuration checks leave the last good process running. A startup failure after replacement appears in the log. Correct the problem and save, or press `r` to retry. In-memory data resets on a successful restart. On Windows the development runner terminates the child directly. Compose dependencies stay up until `hatch stack down`.
 

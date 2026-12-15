@@ -1,0 +1,36 @@
+package server
+
+import (
+ "crypto/sha256"
+ "crypto/subtle"
+ "net/http"
+ "strings"
+)
+
+// Bearer protects application routes, including routes added after generation.
+// The independent metrics, event transport and dashboard listeners are local tools.
+func Bearer(next http.Handler, token string) http.Handler {
+ expected:=sha256.Sum256([]byte(token))
+ return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  {{if .WithInfraEndpoints}}
+  if r.Method==http.MethodGet||r.Method==http.MethodHead {
+   switch r.URL.EscapedPath(){
+   case "/healthz","/readyz","/info/openapi.html","/info/openapi.json","/info/status","/info/version":
+    r.Header.Del("Authorization")
+    next.ServeHTTP(w,r)
+    return
+   }
+  }
+  {{end}}
+  scheme,value,_:=strings.Cut(r.Header.Get("Authorization")," ")
+  supplied:=sha256.Sum256([]byte(value))
+  if token==""||len(r.Header.Values("Authorization"))!=1||!strings.EqualFold(scheme,"Bearer")||subtle.ConstantTimeCompare(supplied[:],expected[:])!=1 {
+   w.Header().Set("WWW-Authenticate",`Bearer realm="{{.ProjectName}}"`)
+   w.Header().Set("Cache-Control","no-store")
+   http.Error(w,"a valid bearer token is required",http.StatusUnauthorized)
+   return
+  }
+  r.Header.Del("Authorization")
+  next.ServeHTTP(w,r)
+ })
+}

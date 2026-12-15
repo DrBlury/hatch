@@ -46,11 +46,11 @@ task stores STORES=sqlite,postgres
 task stores
 ```
 
-The equivalent Go command for the full matrix is `HATCH_TEST_COMPOSE=all go test -count=1 -timeout=30m -run '^TestComposeStacks$' -v ./internal/commands`. The SQLite transport case starts MongoDB, tests concurrent updates and verifies persistence through a service restart.
+The equivalent Go command for the full matrix is `HATCH_TEST_COMPOSE=all go test -count=1 -timeout=30m -run '^Test(ComposeStacks|BackendProfile)$' -v ./internal/commands`. The SQLite transport case starts MongoDB, tests concurrent updates and verifies persistence through a service restart.
 
 `HATCH_TEST_STORES=all go test -count=1 -timeout=40m -run '^TestStorageStacks$' -v ./internal/commands` runs the [storage and tools](docs/INTEGRATIONS.md) tests. Choose a subset with a comma-separated list of `sqlite`, `postgres`, `mysql`, `mariadb`, `cockroachdb`, `mongodb` and `tools`. Each database is paired with a key-value adapter. The tools case exercises local mail, object storage, traces, metrics and web interfaces.
 
-CI runs the full storage suite on branch pushes and manual runs. Pull requests exercise SQLite with bbolt and PostgreSQL with Redis. Regular transport checks cover SQLite and NATS JetStream. A manual CI run covers all ten transports.
+CI runs the full storage suite on branch pushes and manual runs. Pull requests exercise SQLite with bbolt and PostgreSQL with Redis. Regular transport checks cover SQLite, Core NATS, JetStream and HTTP. The backend profile test launches a complete protected service, rotates credentials, verifies the old token is rejected and reads a saved receipt after restart. A manual CI run covers all ten transports.
 
 ### Browser tests
 

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/drblury/apiweaver/router"
@@ -9,13 +11,38 @@ import (
 
 func RouterConfig(c *serviceconfig.Config) router.Config {
 	return router.Config{
-		Timeout: c.ServerTimeout,
-		CORS: router.CORSConfig{
-			Origins: strings.Fields(c.Value("APP_SERVER_CORS_ORIGINS", "")),
-			Methods: []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
-			Headers: []string{"Content-Type", "Authorization"},
-		},
+		Timeout:         c.ServerTimeout,
 		HideHeaders:     []string{"Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "X-Api-Key"},
 		QuietdownRoutes: []string{"/healthz", "/readyz", "/info/status"},
 	}
+}
+
+// Browser preflights must run before bearer auth and OpenAPI method validation.
+// The origin allowlist also applies to error responses so a frontend can react
+// to authentication failures and stale writes.
+func BrowserOrigins(next http.Handler, c *serviceconfig.Config) http.Handler {
+	origins := strings.Fields(c.Value("APP_SERVER_CORS_ORIGINS", ""))
+	if len(origins) == 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		w.Header().Add("Vary", "Origin")
+		allowed := len(r.Header.Values("Origin")) == 1 && slices.Contains(origins, origin)
+		if allowed {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Expose-Headers", "Location, ETag, Hatch-Event")
+		}
+		if r.Method == http.MethodOptions && origin != "" && r.Header.Get("Access-Control-Request-Method") != "" {
+			if !allowed {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, DELETE, PATCH")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-Match, If-None-Match")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

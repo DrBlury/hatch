@@ -1,7 +1,8 @@
 package server
 
 import (
-	"fmt"
+	"net"
+	"strconv"
 	"net/http"
 	"time"
 
@@ -10,7 +11,7 @@ import (
 
 func New(c *serviceconfig.Config, handler http.Handler) *http.Server {
 	return &http.Server{
-		Addr: fmt.Sprintf(":%d", c.ServerPort), Handler: handler,
+		Addr: net.JoinHostPort(c.Protoflow.HTTPBindHost,strconv.Itoa(c.ServerPort)), Handler: handler,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: c.ServerTimeout,
 		WriteTimeout: c.ServerTimeout + time.Second, IdleTimeout: time.Minute,
 	}

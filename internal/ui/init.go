@@ -29,6 +29,8 @@ type step string
 
 const (
 	home         step = "Home"
+	profiles     step = "Quick start"
+	environment  step = "Local setup"
 	browse       step = "Explore templates"
 	discover     step = "Integrations"
 	name         step = "Service name"
@@ -53,12 +55,13 @@ const (
 	review       step = "Review"
 )
 
-var projectSteps = []step{name, starter, module, transport, database, keys, tools, features, review}
+var projectSteps = []step{name, starter, module, transport, database, keys, tools, features, environment, review}
 var handlerSteps = []step{handlerName, kind, consume, publish, review}
 var resourceSteps = []step{resourceName, route, fields, change, review}
 
 type Request struct {
 	Action                 string
+	Setup                  scaffold.SetupOptions
 	Project                scaffold.Project
 	Handler                scaffold.Handler
 	Resource               scaffold.Resource
@@ -66,16 +69,21 @@ type Request struct {
 	Cloud                  bool
 }
 type Options struct {
-	Context          context.Context
-	Version          string
-	Current          *scaffold.Project
-	Preview          func(Request) ([]string, error)
-	NoMotion, DryRun bool
+	Context                 context.Context
+	Version                 string
+	Operation               string
+	Current                 *scaffold.Project
+	Preview                 func(Request) ([]string, error)
+	NoMotion, DryRun, Quick bool
 }
 
 type wizard struct {
 	options                             Options
 	fromHome                            bool
+	quick                               bool
+	field                               item
+	fresh                               bool
+	rotate                              []string
 	action                              string
 	project                             scaffold.Project
 	handler                             scaffold.Handler
@@ -97,7 +105,7 @@ type wizard struct {
 }
 
 func (m *wizard) request() Request {
-	return Request{Action: m.action, Project: m.project, Handler: m.handler, Resource: m.resource, Topic: m.topic, Data: m.data, Cloud: m.cloud, Operation: m.operation}
+	return Request{Action: m.action, Setup: m.setupChanges(), Project: m.project, Handler: m.handler, Resource: m.resource, Topic: m.topic, Data: m.data, Cloud: m.cloud, Operation: m.operation}
 }
 
 func Launch(options Options) (Request, error) {
@@ -105,10 +113,10 @@ func Launch(options Options) (Request, error) {
 	err := m.run()
 	return m.request(), err
 }
-func Init(p scaffold.Project, options Options) (scaffold.Project, error) {
-	m := &wizard{options: options, action: "init", project: p, steps: projectSteps}
+func Init(p scaffold.Project, options Options) (Request, error) {
+	m := &wizard{options: options, action: "init", project: p, operation: options.Operation, quick: options.Quick, steps: projectSteps}
 	err := m.run()
-	return m.project, err
+	return m.request(), err
 }
 func Add(h scaffold.Handler, options Options) (scaffold.Handler, error) {
 	m := &wizard{options: options, action: "add", handler: h, steps: handlerSteps}
@@ -158,6 +166,7 @@ func (m *wizard) open() {
 	m.problem, m.planError = nil, nil
 	m.cursor, m.fileCursor = 0, 0
 	m.searching, m.showFiles, m.help, m.filter = false, false, false, ""
+	m.field = item{}
 	m.input = textinput.New()
 	m.input.CharLimit = 200
 	m.input.Width = m.inputWidth()
@@ -244,7 +253,10 @@ func (m *wizard) begin(action string, steps []step) {
 	m.goTo(0)
 }
 func (m *wizard) chooseHome(id string) error {
+	m.operation, m.quick = "", false
 	switch id {
+	case "quick":
+		m.begin(id, []step{profiles})
 	case "init", "browse", "discover":
 		m.project, _ = scaffold.Preset("worker")
 		switch id {
@@ -266,7 +278,7 @@ func (m *wizard) chooseHome(id string) error {
 		m.begin(id, []step{event, payload, review})
 	case "stack":
 		m.begin(id, []step{stack, review})
-	case "doctor", "inspect", "dev":
+	case "doctor", "inspect", "dev", "dev-deps", "setup", "config", "live":
 		m.action = id
 		m.confirmed = true
 	case "quit":
@@ -288,9 +300,13 @@ func (m *wizard) chooseStarter(id string) {
 	if old.HasKV() && (old.Template != "cache" || old.KV != "memory") {
 		p.KV = old.KV
 	}
-	p.Tools = old.Tools
-	p.Resolve()
+	p.Tools = slices.Clone(old.Tools)
+	p.Runtime = old.Runtime
+	if old.Bearer() {
+		p.WithAPIWeaver, p.WithInfraEndpoints = true, true
+	}
 	m.project = p
+	m.syncSettings()
 }
 func (m *wizard) selectIntegration(id string) {
 	category, id, _ := strings.Cut(id, "/")
@@ -328,6 +344,18 @@ func (m *wizard) next() error {
 	switch m.current() {
 	case home:
 		return m.chooseHome(selected.id)
+	case profiles:
+		return m.startProfile(selected.id)
+	case environment:
+		if m.input.Focused() {
+			return m.saveSetting(value)
+		}
+		if selected.id != "continue" {
+			return m.setting(selected, 1)
+		}
+		if err := m.project.Validate(); err != nil {
+			return err
+		}
 	case browse:
 		m.chooseStarter(selected.id)
 		m.begin("init", projectSteps)
@@ -346,6 +374,13 @@ func (m *wizard) next() error {
 			}
 		}
 		m.project.ProjectName = value
+		if m.quick && !m.editing {
+			if m.project.Module == "" {
+				m.project.Module = value
+			}
+			m.goTo(len(m.steps) - 1)
+			return nil
+		}
 	case starter:
 		m.chooseStarter(selected.id)
 	case module:
@@ -371,7 +406,7 @@ func (m *wizard) next() error {
 			m.project.WithKVAPI = false
 		}
 	case features, tools:
-		m.project.Resolve()
+		m.syncSettings()
 		if err := m.project.Validate(); err != nil {
 			return err
 		}
@@ -436,6 +471,16 @@ func (m *wizard) next() error {
 	case review:
 		if m.cursor > 0 {
 			m.editing = true
+			if m.action == "configure" {
+				m.goTo(0)
+				for i, row := range m.items() {
+					if row.id == selected.id {
+						m.cursor = i
+						break
+					}
+				}
+				return nil
+			}
 			m.goTo(m.cursor - 1)
 			return nil
 		}
@@ -444,6 +489,9 @@ func (m *wizard) next() error {
 		}
 		m.confirmed = true
 		return nil
+	}
+	if m.action == "init" {
+		m.syncSettings()
 	}
 	if m.editing {
 		m.editing = false
@@ -468,6 +516,8 @@ func (m *wizard) back() {
 			m.drafts[m.current()] = m.input.Value()
 		}
 		m.goTo(m.index - 1)
+	} else if m.fromHome && m.quick && m.current() == name {
+		m.begin("quick", []step{profiles})
 	} else if m.fromHome {
 		m.begin("", []step{home})
 	}
@@ -511,6 +561,6 @@ func (m *wizard) toggle() error {
 	default:
 		return fmt.Errorf("no toggle on %s", m.current())
 	}
-	p.Resolve()
+	m.syncSettings()
 	return nil
 }

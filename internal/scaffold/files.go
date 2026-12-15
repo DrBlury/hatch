@@ -64,6 +64,20 @@ func (f Files) WriteNew(dir string) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
+	// Only materialize credentials at the write boundary. A preview or
+	// reusable generation plan contains the blank example, never local values.
+	if sample, ok := f[".env.example"]; ok && f[Manifest] != nil {
+		p, err := DecodeProject(f[Manifest])
+		if err != nil {
+			return err
+		}
+		local, _, err := p.localEnvironment(sample, nil, SetupOptions{})
+		if err != nil {
+			return err
+		}
+		f = maps.Clone(f)
+		f[".env"] = local
+	}
 	for _, name := range f.Names() {
 		if err = root.MkdirAll(path.Dir(name), 0755); err != nil {
 			return err

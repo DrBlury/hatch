@@ -1,0 +1,35 @@
+package server
+
+import (
+ "net/http"
+ "net/http/httptest"
+ "strings"
+ "testing"
+)
+
+func TestBearer(t *testing.T) {
+ token:=strings.Repeat("a",64)
+ handler:=Bearer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  if len(r.Header.Values("Authorization"))>0{t.Error("credential reached application handler")}
+  w.WriteHeader(http.StatusNoContent)
+ }),token)
+ for _,tc:=range []struct{method,path,header string;want int}{
+  {"GET","/resource","",401},
+  {"GET","/resource","Bearer incorrect",401},
+  {"POST","/resource","Basic "+token,401},
+  {"POST","/resource","Bearer "+token,204},
+  {"GET","/readyz/tickets","",401},
+  {"PUT","/healthz","",401},
+  {"GET","/info/admin","",401},
+  {{if .WithInfraEndpoints}}
+  {"GET","/readyz","",204},
+  {"GET","/info/openapi.html","",204},
+  {{end}}
+ }{
+  r:=httptest.NewRequest(tc.method,tc.path,nil)
+  if tc.header!=""{r.Header.Set("Authorization",tc.header)}
+  w:=httptest.NewRecorder()
+  handler.ServeHTTP(w,r)
+  if w.Code!=tc.want{t.Errorf("%s %s got %d",tc.method,tc.path,w.Code)}
+ }
+}

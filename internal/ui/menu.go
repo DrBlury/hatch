@@ -75,8 +75,15 @@ func homeItems(p *scaffold.Project) []item {
 		}
 		add("doctor", "Check service", "Validate wiring and configuration, then run Go tests.")
 		add("stack", "Local stack", "Manage this service's Docker Compose stack.")
+		if p.HasServices() {
+			add("dev-deps", "Develop with dependencies", "Start the backing services in Docker and rebuild Go on save.")
+		}
+		add("config", "View configuration", "Check ports, settings and credential names. Values stay private.")
+		add("setup", "Configure environment", "Edit .env ports and settings, generate missing credentials or rotate app secrets.")
+		add("live", "Check running stack", "Probe the running API and local dependencies.")
 	}
 	add("init", "Create a service", "Build a standalone Go module in this directory.")
+	add("quick", "Quick start", "Choose a complete local, backend or full stack, then review and start.")
 	add("browse", "Explore templates", "Pick a working service and customize it.")
 	add("discover", "Browse integrations", "Choose a broker, database, key-value store or tool.")
 	add("quit", "Exit", "Return to the terminal.")
@@ -141,6 +148,17 @@ func (m *wizard) items() []item {
 	switch current {
 	case home:
 		return homeItems(m.options.Current)
+	case profiles:
+		options("profiles", scaffold.Profiles)
+		for i := range rows {
+			rows[i].detail = map[string]string{
+				"local":   "Create files first. Start with hatch dev or select Run with Go. SQLite needs a C compiler.",
+				"backend": "Start four containers in Docker. Hatch sets up a private .env, bearer token and persistent volumes.",
+				"full":    "Run the complete stack in Docker. Includes mail, S3 storage, Jaeger, Prometheus and Grafana.",
+			}[rows[i].id]
+		}
+	case environment:
+		return m.environmentItems()
 	case starter, browse:
 		for _, s := range scaffold.Starters {
 			rows = append(rows, item{id: s.Name, label: s.Name, note: s.Description, detail: s.Flow})
@@ -185,7 +203,17 @@ func (m *wizard) items() []item {
 			item{id: "logs", label: "Recent logs", note: "Show the last 80 lines for each container."},
 			item{id: "down", label: "Stop stack", note: "Remove project containers. Keep all data volumes."})
 	case review:
-		cta := map[string]string{"init": "Create service", "add": "Add handler", "resource": "Create collection", "try": "Run locally", "stack": "Run stack command"}[m.action]
+		cta := map[string]string{"configure": "Apply to .env", "init": "Create service", "add": "Add handler", "resource": "Create collection", "try": "Run locally", "stack": "Run stack command"}[m.action]
+		if m.action == "init" {
+			switch m.operation {
+			case "dev":
+				cta = "Create & run with Go"
+			case "up":
+				cta = "Create & start stack"
+			case "deps":
+				cta = "Create & start dependencies"
+			}
+		}
 		if cta == "" {
 			cta = "Confirm"
 		}
@@ -198,6 +226,16 @@ func (m *wizard) items() []item {
 		row := item{id: "confirm", label: cta}
 		if len(m.files) > 0 {
 			row.note = fmt.Sprintf("%d files   ·   f to inspect", len(m.files))
+		}
+		if m.action == "configure" {
+			row.note = quantity(len(m.files), "key") + "   ·   f to inspect"
+			if len(m.files) == 0 {
+				row.note = "No key changes"
+			}
+			rows = append(rows, row)
+			rows = append(rows, m.changeRows()...)
+			rows = append(rows, item{id: "continue", label: "Edit settings", note: "Return to local setup", detail: "Use / to find settings, credentials and ports."})
+			return rows
 		}
 		rows = append(rows, row)
 		for _, s := range m.steps[:len(m.steps)-1] {
@@ -224,7 +262,7 @@ func (m *wizard) filtered() []item {
 	})
 }
 func short(s step) string {
-	if v := map[step]string{name: "Name", starter: "Template", module: "Module", transport: "Transport", database: "Database", keys: "Key-value", tools: "Tools", features: "Features", handlerName: "Handler", kind: "Format", consume: "Listen", publish: "Forward", resourceName: "Collection", route: "Path", fields: "Fields", change: "Publish", event: "Topic", payload: "Payload", stack: "Action"}[s]; v != "" {
+	if v := map[step]string{name: "Name", starter: "Template", module: "Module", transport: "Transport", database: "Database", keys: "Key-value", tools: "Tools", features: "Features", environment: "Setup", handlerName: "Handler", kind: "Format", consume: "Listen", publish: "Forward", resourceName: "Collection", route: "Path", fields: "Fields", change: "Publish", event: "Topic", payload: "Payload", stack: "Action"}[s]; v != "" {
 		return v
 	}
 	return string(s)
@@ -256,13 +294,21 @@ func (m *wizard) value(s step) string {
 		var active []string
 		for _, x := range m.toggles() {
 			if *x.value {
-				active = append(active, x.label)
+				label := x.label
+				if m.current() == review {
+					if short, ok := map[string]string{"HTTP API": "API", "Probes & API docs": "Probes", "Prometheus endpoint": "Metrics", "OpenTelemetry": "OTel", "Key-value API": "KV API"}[label]; ok {
+						label = short
+					}
+				}
+				active = append(active, label)
 			}
 		}
 		if len(active) == 0 {
 			return "none"
 		}
 		return strings.Join(active, ", ")
+	case environment:
+		return m.environmentSummary()
 	case handlerName:
 		return m.handler.Name
 	case kind:

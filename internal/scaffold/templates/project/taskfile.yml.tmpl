@@ -22,6 +22,18 @@ tasks:
         fi
       - go vet ./...
       - go test -race -mod=readonly -timeout=2m ./...
+  setup:
+    desc: Prepare this clone's private environment
+    cmds:
+      - hatch setup
+  config:
+    desc: Show local ports and settings without credentials
+    cmds:
+      - hatch config
+  status:
+    desc: Check the service and its dependencies
+    cmds:
+      - hatch status
   run:
     desc: Run the service
     cmds:
@@ -29,7 +41,7 @@ tasks:
   dev:
     desc: Rebuild on changes and follow logs with Hatch
     cmds:
-      - hatch dev
+      - hatch dev{{if .HasServices}} --deps{{end}}
   {{- if .Tool "mailpit"}}
   demo-mail:
     desc: Send a preview to the local Mailpit inbox

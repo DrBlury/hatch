@@ -32,7 +32,7 @@ hatch dev
 | `hatch stack logs` | Prints the latest 80 lines per container. |
 | `hatch stack down` | Stops and removes project containers while retaining named volumes. |
 
-Append `--dry-run` to preview the Compose command. Hatch does not start Docker during project generation. The Compose stack uses development credentials and loopback host bindings. Native listeners can be reachable from other machines. Restrict access and configure authentication, secrets, TLS and backups before any shared deployment.
+Append `--dry-run` to preview the Compose command. `hatch init` creates files by default. Choose `--up` for containers, `--dev` for Go with live reload or `--deps` for dependencies alone. [Profiles and private settings](SETUP.md) work with every starter. The generated stack publishes host ports on loopback. Keep local tools private, restrict access and configure authentication, TLS and backups before sharing a deployment.
 
 ## Application data
 
@@ -43,15 +43,15 @@ Append `--dry-run` to preview the Compose command. Hatch does not start Docker d
 | `memory` | None | Process-local records. Receipt history holds 1,000 IDs. Each collection admits 1,000 records or 16 MiB. |
 | `optional` | `MONGO_URL` | Start in memory. Connect to MongoDB if the URL is present. Equivalent to the existing `--with-database` flag. |
 | `sqlite` | `DATABASE_URL=records.db` | Local SQLite file with WAL. Choose a different path for the event queue and bbolt. |
-| `postgres` | `DATABASE_URL=postgres://hatch:hatch@127.0.0.1:5432/hatch?sslmode=disable` | Uses host port 5433 when the event broker also uses PostgreSQL. |
-| `mysql` | `DATABASE_URL=mysql://hatch:hatch@127.0.0.1:3306/hatch` | MySQL 8.4 with InnoDB. The URL accepts a `tls` option. |
+| `postgres` | `DATABASE_URL=postgres://hatch@127.0.0.1:5432/hatch?sslmode=disable` | Uses host port 5433 when the event broker also uses PostgreSQL. |
+| `mysql` | `DATABASE_URL=mysql://hatch@127.0.0.1:3306/hatch` | MySQL 8.4 with InnoDB. The URL accepts a `tls` option. |
 | `mariadb` | Same URL format as MySQL | MariaDB 11.4 with MySQL-compatible client support. |
 | `cockroachdb` | `DATABASE_URL=postgres://root@127.0.0.1:26257/defaultdb?sslmode=disable` | One insecure local development node over the PostgreSQL protocol. |
 | `mongodb` | `MONGO_URL=mongodb://127.0.0.1:27017` | MongoDB is required at startup. `MONGO_DB` defaults to the project name. |
 
 The SQL adapter creates `hatch_receipts`, `hatch_outbox` and `hatch_records` on first use. Supply a database with table creation privileges. Track later schema changes with migrations. The outgoing message log records messages by ID. It has no replay worker, and an HTTP change notification can fail after a record commits. See the [delivery model](ARCHITECTURE.md).
 
-Generated `.env.example` files document native settings. Compose supplies its own container addresses. Native SQLite and bbolt files live in the service directory. The corresponding container files live on the `data` volume, so switching between native and container runs changes the files in use.
+Generated `.env.example` files document native settings. Hatch generates passwords separately in `.env`. The native adapters add them to matching local connections in memory. Compose supplies its own container addresses. Native SQLite and bbolt files live in the service directory. The corresponding container files live on the `data` volume, so switching between native and container runs changes the files in use.
 
 ## Expiring keys
 
@@ -64,7 +64,7 @@ Generated `.env.example` files document native settings. Compose supplies its ow
 | `redis` | `redis://127.0.0.1:6379/0` | Service-prefixed keys with server-side expiry. |
 | `valkey` | Same URL format as Redis | Valkey server with the Redis-compatible client. |
 | `memcached` | `127.0.0.1:11211` | Volatile cache. Memory pressure may evict keys early. |
-| `nats` | `nats://127.0.0.1:4222` | Dedicated file-backed JetStream KV bucket. Uses port 4223 when a NATS transport occupies 4222. |
+| `nats` | `nats://hatch@127.0.0.1:4222` | Dedicated file-backed JetStream KV bucket. Uses port 4223 when a NATS transport occupies 4222. |
 
 Use 1–120 ASCII letters, digits, hyphens or underscores for the key. Go code can store up to 256 KiB per value. The HTTP example accepts strings up to 65,536 characters. Set `ttl_seconds` to a whole number between 0 and 2,592,000. Zero disables expiration. A missing or expired key returns 404. Removing a missing key succeeds.
 
@@ -91,13 +91,13 @@ Supply multiple IDs with `--tools mailpit,s3,jaeger,grafana` or toggle them indi
 | ID | Default address | How to use it |
 | --- | --- | --- |
 | `mailpit` | [Inbox](http://localhost:8025/) | `go run ./cmd/demo mail` sends a preview to the local capture server at `SMTP_ADDRESS` on port 1025. |
-| `s3` | [RustFS console](http://localhost:9001/) | `go run ./cmd/demo s3` creates the bucket if needed and uploads, reads and deletes a test object via `S3_ENDPOINT` on port 9000. Use the local access and secret values in `.env.example`. |
-| `adminer` | [Adminer](http://localhost:8083/) | Choose PostgreSQL or MySQL for MariaDB and MySQL. Use server `database` and `hatch` for the local username, password and database. |
+| `s3` | [RustFS console](http://localhost:9001/) | `go run ./cmd/demo s3` creates the bucket if needed and uploads, reads and deletes a test object via `S3_ENDPOINT` on port 9000. Sign in with `S3_ACCESS_KEY` and `S3_SECRET_KEY` from `.env`. |
+| `adminer` | [Adminer](http://localhost:8083/) | Choose PostgreSQL or MySQL for MariaDB and MySQL. Use server `database`, username and database `hatch`, and `HATCH_DB_PASSWORD` from `.env`. |
 | `redis-commander` | [Redis Commander](http://localhost:8084/) | Browse the selected Redis or Valkey instance. |
 | `jaeger` | [Jaeger](http://localhost:16686/) | Enables OTLP traces to port 4318. Send a request, then search for the project name. |
 | `prometheus` | [Prometheus](http://localhost:9091/) | Scrapes the service metrics endpoint, normally on port 9090. Check the **Targets** page. |
-| `grafana` | [Grafana](http://localhost:3000/) | Includes Prometheus, a provisioned data source and an anonymous read-only dashboard. Start the simulator or submit orders to generate activity. |
+| `grafana` | [Grafana](http://localhost:3000/) | Includes Prometheus, a provisioned data source and an anonymous read-only dashboard. Start the simulator or submit orders. For administration, use `admin` with `HATCH_GRAFANA_PASSWORD` from `.env`. |
 
-For a port conflict, change the relevant `HATCH_*_PORT` mapping in `.env` and, for native clients, update the matching connection setting. For example, set `HATCH_DB_PORT=5544` and point `DATABASE_URL` at port 5544. A mapping of `0` lets Docker allocate an available port. Use `hatch stack status` to find it. Kafka needs a concrete port for its advertised address. `APP_SERVER_PORT`, `WEBUI_PORT` and `METRICS_PORT` set both the listeners and Compose mappings for the service.
+For port conflicts, stop the stack and run `hatch setup --auto-ports`. To choose a port, use `hatch setup --port db=5544`. Hatch updates matching generated addresses and leaves custom remote URLs alone. `hatch config` shows the selected ports. `hatch stack status` shows the running containers.
 
-After cloning a generated module, copy `.env.example` to `.env`. Never commit your local credentials. The [example recipes](../examples) contain only generation choices.
+After cloning a generated module, run `hatch setup`. Keep `.env` private and back it up with the volumes. The [example recipes](../examples) contain only generation choices.

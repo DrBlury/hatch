@@ -17,21 +17,33 @@ import (
 
 func NewInitCmd() *cobra.Command {
 	var starter, transport, module, from, database, kv string
-	var tools []string
+	var tools, secrets []string
+	var auth, profile string
+	var opts scaffold.SetupOptions
+	var up, deps, dev bool
 	var interactive, dry, skip bool
 	var features scaffold.Features
 	cmd := &cobra.Command{
 		Use: "init [name]", Short: "Generate a standalone Go service",
-		Example: "  hatch init\n  hatch init billing --template pipeline --transport nats\n  hatch init orders --template orders --module example.com/shop/orders\n  hatch init staging --from ../shop/hatch.yaml --dry-run",
+		Example: "  hatch init\n  hatch init shop --profile backend --secret SESSION_KEY --up\n  hatch init billing --template pipeline --transport nats\n  hatch init orders --template orders --module example.com/shop/orders\n  hatch init staging --from ../shop/hatch.yaml --dry-run",
 		Args:    cobra.MaximumNArgs(1),
 	}
 	f := cmd.Flags()
+	f.StringVar(&profile, "profile", "", "Infrastructure preset (local, backend, full). Defaults to the orders starter")
+	f.StringVar(&auth, "auth", "", "Application API access (bearer, none)")
+	f.StringArrayVar(&secrets, "secret", nil, "Generate private application keys by name, e.g. SESSION_KEY,WEBHOOK_SECRET")
+	f.BoolVar(&dev, "dev", false, "Start dependencies and run the Go service with live rebuilds")
+	f.BoolVar(&up, "up", false, "Build and start the full Docker Compose stack after creation")
+	f.BoolVar(&deps, "deps", false, "Start only the local dependencies for native development")
+	runtimeFlags(cmd, &opts)
+	complete(cmd, "profile", scaffold.IDs(scaffold.Profiles))
+	complete(cmd, "auth", []string{"none", "bearer"})
 	f.StringVar(&starter, "template", "worker", "Starter ("+strings.Join(scaffold.StarterNames(), ", ")+")")
 	f.StringVar(&from, "from", "", "Replay a saved hatch.yaml")
 	f.StringVarP(&transport, "transport", "t", "", "Event transport ("+strings.Join(serviceconfig.Transports, ", ")+")")
 	f.StringVar(&database, "database", "", "Application storage ("+strings.Join(scaffold.IDs(scaffold.Databases), ", ")+")")
 	f.StringVar(&kv, "kv", "", "Key-value store ("+strings.Join(scaffold.IDs(scaffold.KeyValues), ", ")+")")
-	f.StringSliceVar(&tools, "tools", nil, "Local tools ("+strings.Join(scaffold.IDs(scaffold.DeveloperTools), ", ")+")")
+	f.StringArrayVar(&tools, "tools", nil, "Local tools ("+strings.Join(scaffold.IDs(scaffold.DeveloperTools), ", ")+")")
 	f.StringVar(&module, "module", "", "Go module path (defaults to the project name)")
 	f.BoolVarP(&interactive, "interactive", "i", false, "Open the wizard, also used when no name is supplied")
 	f.BoolVar(&dry, "dry-run", false, "Render and list files without writing or downloading")
@@ -59,14 +71,45 @@ func NewInitCmd() *cobra.Command {
 	complete(cmd, "database", scaffold.IDs(scaffold.Databases))
 	complete(cmd, "kv", scaffold.IDs(scaffold.KeyValues))
 	complete(cmd, "tools", scaffold.IDs(scaffold.DeveloperTools))
+	cmd.MarkFlagsMutuallyExclusive("profile", "from")
+	cmd.MarkFlagsMutuallyExclusive("up", "deps", "dev")
+	cmd.MarkFlagsMutuallyExclusive("dev", "skip-tidy")
+	cmd.MarkFlagsMutuallyExclusive("up", "skip-tidy")
+
 	cmd.MarkFlagsMutuallyExclusive("from", "template")
 	cmd.MarkFlagsMutuallyExclusive("database", "with-database")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if err := expandOptions(&tools, &secrets, &opts.Ports, &opts.Settings); err != nil {
+			return err
+		}
+		if profile != "" && !f.Changed("template") {
+			starter = "orders"
+		}
 		p, err := scaffold.Preset(starter)
 		if from != "" {
 			p, err = scaffold.LoadProject(from)
 		}
 		if err != nil {
+			return err
+		}
+		if profile != "" {
+			if err = p.ApplyProfile(profile); err != nil {
+				return err
+			}
+		}
+		if f.Changed("auth") {
+			p.Runtime.Auth = auth
+		}
+		if f.Changed("auto-ports") {
+			p.Runtime.AutoPorts = opts.AutoPorts
+		}
+		if f.Changed("secret") {
+			p.Runtime.Secrets = secrets
+		}
+		if err = p.Runtime.SetPorts(opts.Ports); err != nil {
+			return err
+		}
+		if err = p.Runtime.SetOptions(opts.Settings); err != nil {
 			return err
 		}
 		if len(args) > 0 {
@@ -114,6 +157,17 @@ func NewInitCmd() *cobra.Command {
 			return errors.New("--tools jaeger requires --with-otel")
 		}
 		p.Resolve()
+		if p.Bearer() && !f.Changed("with-api") {
+			p.WithAPIWeaver = true
+		}
+		launch := ""
+		if dev {
+			launch = "dev"
+		} else if up {
+			launch = "up"
+		} else if deps {
+			launch = "deps"
+		}
 		if p.WithInfraEndpoints && !f.Changed("with-api") {
 			p.WithAPIWeaver = true
 		}
@@ -121,7 +175,10 @@ func NewInitCmd() *cobra.Command {
 			if !ui.Interactive() {
 				return errors.New("interactive setup needs a terminal, or provide a name such as hatch init shop --template orders")
 			}
-			p, err = ui.Init(p, terminalOptions(cmd, dry))
+			options := terminalOptions(cmd, dry)
+			options.Operation, options.Quick = launch, profile != ""
+			result, e := ui.Init(p, options)
+			p, launch, err = result.Project, result.Operation, e
 			if err != nil {
 				return err
 			}
@@ -129,12 +186,16 @@ func NewInitCmd() *cobra.Command {
 		if p.Module == "" {
 			p.Module = p.ProjectName
 		}
-		return createProject(cmd, p, dry, skip)
+		return createProject(cmd, p, dry, skip, launch)
 	}
 	return cmd
 }
 
-func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool) error {
+func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool, launch string) error {
+	if skip && (launch == "up" || launch == "dev") {
+		return errors.New("starting a full stack requires go mod tidy, omit --skip-tidy")
+	}
+
 	files, err := p.Render()
 	if err != nil {
 		return err
@@ -149,6 +210,14 @@ func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool) error
 		if !skip {
 			cmd.Println("  go.sum (go mod tidy)")
 		}
+		if len(p.Secrets()) > 0 {
+			cmd.Printf("  %d private .env keys will be generated at creation\n", len(p.Secrets()))
+		}
+		if launch == "dev" {
+			cmd.Println("  hatch dev --deps")
+		} else if launch != "" {
+			cmd.Println("  hatch stack " + launch)
+		}
 		cmd.Println("Dry run complete. No files written.")
 		return nil
 	}
@@ -160,6 +229,9 @@ func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool) error
 		fileCount++
 	}
 	cmd.Println(ui.Created(p, fileCount))
+	if n := len(p.Secrets()); n > 0 {
+		cmd.Printf("  %d random credentials saved in .env   ·   hatch secrets lists names only\n", n)
+	}
 	cmd.Println("  cd " + p.ProjectName)
 	if skip {
 		cmd.Println("  go mod tidy")
@@ -168,34 +240,45 @@ func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool) error
 		cmd.Println("  # Optional first handler")
 		cmd.Println("  hatch add First --type json --consume events.in")
 	}
-	if p.HasServices() {
-		cmd.Println("  hatch stack deps")
+	if launch == "" {
+		if p.HasServices() {
+			cmd.Println("  hatch dev --deps")
+		} else {
+			cmd.Println("  hatch dev")
+		}
+	} else if launch != "dev" {
+		if err = runStack(cmd, p.ProjectName, p, launch, false); err != nil {
+			return fmt.Errorf("created %s, but startup failed: %w\nRetry inside %s with hatch stack %s", p.ProjectName, err, p.ProjectName, launch)
+		}
 	}
-	cmd.Println("  hatch dev")
+	if launch == "deps" && p.HasServices() {
+		cmd.Println("  hatch dev")
+	}
 	if sample := p.SampleMessage(); sample != "" {
 		cmd.Println("\n" + ui.Heading("Try an isolated event"))
 		cmd.Println("  " + sample)
 	}
 	if request := p.SampleRequest(); request != "" {
-		cmd.Println("\n" + ui.Heading("Send a request in another terminal"))
+		heading := "Send a request in another terminal"
+		if launch == "up" {
+			heading = "Send a request"
+		}
+		cmd.Println("\n" + ui.Heading(heading))
 		cmd.Println("  " + request)
 	}
 	if !p.Submissions() && !p.WithKVAPI && len(p.Resources) == 0 && len(p.Endpoints) == 0 && p.WithAPIWeaver {
 		cmd.Println("\n  Add a resource with hatch api add-resource Ticket --path /tickets --properties title:string:required")
 	}
-	if p.WebUIEnabled || p.MetricsEnabled || p.WithInfraEndpoints || len(p.Tools) > 0 {
-		cmd.Println("\n" + ui.Heading("Local addresses"))
+	if launch == "dev" {
+		dir, err := filepath.Abs(p.ProjectName)
+		if err != nil {
+			return err
+		}
+		return developProject(cmd, dir, true, true, false)
 	}
-	if p.WebUIEnabled {
-		cmd.Println("  Dashboard          http://localhost:8081/")
+	if launch == "" {
+		return printAddresses(cmd, p, p.ProjectName, false)
 	}
-	if p.MetricsEnabled {
-		cmd.Println("  Metrics            http://localhost:9090/metrics")
-	}
-	if p.WithInfraEndpoints {
-		cmd.Println("  OpenAPI            http://localhost:8080/info/openapi.html")
-	}
-	printTools(cmd, p, p.ProjectName, false)
 	return nil
 }
 

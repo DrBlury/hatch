@@ -1,0 +1,31 @@
+version: 1
+name: storefront
+module: storefront
+template: orders
+transport: nats-jetstream
+database: postgres
+kv: redis
+runtime:
+  auth: bearer
+  auto_ports: true
+  ports:
+    api: 8210
+  settings:
+    level: debug
+    nats-ack-wait: 45s
+    nats-group: workers
+    nats-stream: SALES
+    timeout: 15s
+  secrets:
+    - SESSION_KEY
+    - WEBHOOK_SECRET
+features:
+  kv_api: true
+  examples: false
+  simulator: false
+  api: true
+  probes: true
+  database: true
+  otel: true
+  metrics: true
+  dashboard: true

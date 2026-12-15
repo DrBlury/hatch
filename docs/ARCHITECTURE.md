@@ -15,6 +15,12 @@ Hatch writes a standalone Go module. The generator and the service share a confi
 
 `hatch.yaml` contains a version, project name, Go module, starter, event transport, application database, key-value store, developer tools, feature flags and optional handler, schema, resource and endpoint lists. The CLI records additions so they can be replayed into another directory. Your own source changes, credentials, running data and external dependencies remain outside the recipe.
 
+## Local installation
+
+[Profiles](../internal/scaffold/runtime.go) expand to individual choices before validation. A recipe stores the `runtime` defaults and application secret names. Its file plan contains no generated credentials. During installation, [the environment writer](../internal/scaffold/environment.go) assigns a unique Compose name, probes ports if requested and generates independent values with `crypto/rand`. The sample and recipe stay portable.
+
+`hatch setup` applies a local patch to `.env`. It uses the same [service configuration parser](../internal/serviceconfig/config.go) as the generated module. Validation reads the candidate file in isolation. Runtime loads allow the process environment to override it. The editor sees an allowlist of public options and secret names. Rotation requires explicit key selection. The writer stages a private file, checks for concurrent edits and refuses non-regular files.
+
 ## Terminal and development runner
 
 The [terminal models](../internal/ui) produce typed requests. A preview calls the same renderer or edit planner as the corresponding command. The UI can inspect the resulting file names before confirmation. [The integration catalog](../internal/scaffold/integrations.go) supplies the direct flags, guided choices and JSON output. Implied settings are resolved before validation.
@@ -25,7 +31,7 @@ The [terminal models](../internal/ui) produce typed requests. A preview calls th
 
 [The application](../internal/scaffold/templates/project/internal/app) loads configuration, sets up structured logging and optional telemetry, opens the selected receipt and key-value stores, and prepares the application listener. [The events package](../internal/scaffold/templates/project/internal/events) constructs a Protoflow service, binds the generated registry and starts the Watermill router.
 
-The registry declares expected subscriptions before startup. The transport adapter marks a subject subscribed only after the underlying subscriber accepts it. The simulator and application publisher wait for that gate. The optional readiness endpoint checks both application stores when configured. These checks cover initialization and database reachability. Continuous broker availability still depends on the transport.
+Protoflow opens the configured listeners and starts subscriptions. The service exposes `Running()` to the simulator and application publisher. The NATS adapter flushes the subscription before marking it ready. The optional readiness endpoint checks both application stores when configured. These checks cover initialization and database reachability. Continuous broker availability still depends on the transport.
 
 The main process handles SIGINT and SIGTERM. Shutdown cancels the simulator and event service, stops HTTP listeners, disconnects the database and flushes telemetry.
 
@@ -60,6 +66,8 @@ The HTTP adapter validates the request. The pricing function validates again bec
 - The [local runner](../internal/scaffold/templates/project/internal/tryflow) replaces external transport and storage with an in-process channel, an in-memory receipt store and an isolated key-value store when selected. It prints each publication and surfaces handler errors directly. Use real transport tests to verify broker behavior.
 
 ## API and storage
+
+For `--auth bearer`, the [HTTP middleware](../internal/scaffold/templates/project/internal/server/auth.go.tmpl) verifies a single Authorization header, compares fixed-length digests and removes credentials before forwarding requests. Probes and documentation remain available. Dashboard, metrics and event transport listeners are separate from the application API. The browser explorer keeps the entered token in a password field and the CLI sends it directly to the local listener. Both clients reject redirects.
 
 [API generation](../internal/scaffold/api.go) writes OpenAPI operations, indexes and matching Go routes. The generated module embeds YAML, resolves references from its own filesystem image and validates the contract in tests. APIWeaver checks requests against that contract. The embedded explorer renders the document locally and sends requests to the same origin.
 

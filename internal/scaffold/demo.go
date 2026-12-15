@@ -35,18 +35,18 @@ func (p Project) SampleRequest() string {
 	case !p.WithAPIWeaver:
 		return ""
 	case p.Orders():
-		return `curl -i http://localhost:8080/orders -H 'Content-Type: application/json' -d '{"sku":"clay","quantity":3,"unit_price_cents":1299}'`
+		return `hatch request POST /orders --data '{"sku":"clay","quantity":3,"unit_price_cents":1299}'`
 	case p.Examples():
-		return `curl -i http://localhost:8080/examples -H 'Content-Type: application/json' -d '{"name":"hello"}'`
+		return `hatch request POST /examples --data '{"name":"hello"}'`
 	case p.WithKVAPI:
-		return `curl -i -X PUT http://localhost:8080/kv/greeting -H 'Content-Type: application/json' -d '{"value":"hello","ttl_seconds":60}'`
+		return `hatch request PUT /kv/greeting --include --data '{"value":"hello","ttl_seconds":60}'`
 	case len(p.Resources) > 0:
 		if p.Template == "catalog" && p.Resources[0].Name == "Product" {
-			return `curl -i http://localhost:8080/products -H 'Content-Type: application/json' -d '{"sku":"clay","title":"Sculpting clay","price_cents":1299}'`
+			return `hatch request POST /products --data '{"sku":"clay","title":"Sculpting clay","price_cents":1299}'`
 		}
-		return "curl -i http://localhost:8080" + p.Resources[0].Route()
+		return "hatch request " + p.Resources[0].Route()
 	case p.WithInfraEndpoints:
-		return "curl -i http://localhost:8080/readyz"
+		return "hatch request /readyz"
 	default:
 		return ""
 	}

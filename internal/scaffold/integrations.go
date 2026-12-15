@@ -103,7 +103,7 @@ func (p Project) DatabasePort() int {
 }
 
 func (p Project) SQLURL(compose bool) string {
-	host := fmt.Sprintf("127.0.0.1:%d", p.DatabasePort())
+	host := fmt.Sprintf("127.0.0.1:%d", p.Port("db"))
 	if compose {
 		host = "database:5432"
 		if p.MySQL() {
@@ -117,11 +117,11 @@ func (p Project) SQLURL(compose bool) string {
 	case "sqlite":
 		return "records.db"
 	case "postgres":
-		return "postgres://hatch:hatch@" + host + "/hatch?sslmode=disable"
+		return "postgres://hatch@" + host + "/hatch?sslmode=disable"
 	case "cockroachdb":
 		return "postgres://root@" + host + "/defaultdb?sslmode=disable"
 	case "mysql", "mariadb":
-		return "mysql://hatch:hatch@" + host + "/hatch"
+		return "mysql://hatch@" + host + "/hatch"
 	}
 	return ""
 }
@@ -150,7 +150,7 @@ func (p Project) KVPort() int {
 	return 0
 }
 func (p Project) KVURL(compose bool) string {
-	host := fmt.Sprintf("127.0.0.1:%d", p.KVPort())
+	host := fmt.Sprintf("127.0.0.1:%d", p.Port("kv"))
 	if compose {
 		if p.KV == "nats" {
 			host = "kv:4222"
@@ -166,7 +166,7 @@ func (p Project) KVURL(compose bool) string {
 	case "memcached":
 		return host
 	case "nats":
-		return "nats://" + host
+		return "nats://hatch@" + host
 	}
 	return ""
 }

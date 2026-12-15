@@ -151,7 +151,7 @@ func checkStack(t *testing.T, transport, db, kv string, tools bool) {
 		t.Fatalf("prometheus: %d %v", metrics.StatusCode, err)
 	}
 	if legacyMongo {
-		count := run("exec", "-T", "mongo", "mongosh", "shop", "--quiet", "--eval", "db.outbox.countDocuments({})")
+		count := run("exec", "-T", "mongo", "mongosh", "shop", "--quiet", "--eval", `db.getSiblingDB("admin").auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD); db.outbox.countDocuments({})`)
 		if n, err := strconv.Atoi(strings.TrimSpace(count)); err != nil || n < 1 {
 			t.Fatalf("expected outgoing messages, got %q", count)
 		}

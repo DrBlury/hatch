@@ -60,8 +60,8 @@ jobs:
           go-version: "1.26.x"
       - name: Test real transports and MongoDB recovery
         env:
-          HATCH_TEST_COMPOSE: ${{ github.event_name == 'workflow_dispatch' && 'all' || 'sqlite,nats-jetstream' }}
-        run: go test -count=1 -timeout=30m -run '^TestComposeStacks$' -v ./internal/commands
+          HATCH_TEST_COMPOSE: ${{ github.event_name == 'workflow_dispatch' && 'all' || 'sqlite,nats,nats-jetstream,http' }}
+        run: go test -count=1 -timeout=30m -run '^Test(ComposeStacks|BackendProfile)$' -v ./internal/commands
 
   storage:
     name: Databases, key-value stores and tools

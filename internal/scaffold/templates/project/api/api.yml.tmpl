@@ -5,5 +5,15 @@ info:
   version: 1.0.0
 servers:
   - url: "/"
+{{- if .Bearer}}
+components:
+  securitySchemes:
+    serviceToken:
+      type: http
+      scheme: bearer
+      description: Use HATCH_API_TOKEN from the private environment.
+security:
+  - serviceToken: []
+{{- end}}
 paths:
   $ref: "./resources/_index.yml"

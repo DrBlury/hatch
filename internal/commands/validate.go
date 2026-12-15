@@ -74,7 +74,7 @@ func effectiveConfig(path string, optional bool) (*serviceconfig.Config, error) 
 }
 
 func doctorCmd() *cobra.Command {
-	var skip bool
+	var skip, live bool
 	cmd := &cobra.Command{
 		Use: "doctor", Short: "Check the project, configuration, OpenAPI indexes and Go tests", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -116,6 +116,11 @@ func doctorCmd() *cobra.Command {
 				}
 				cmd.Println("✓ OpenAPI indexes")
 			}
+			if live {
+				if err := showLive(cmd, dir, p, c, 0, false); err != nil {
+					return err
+				}
+			}
 			if skip {
 				return nil
 			}
@@ -145,6 +150,7 @@ func doctorCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&skip, "skip-tests", false, "Check project files only")
+	cmd.Flags().BoolVar(&skip, "skip-tests", false, "Skip Go tests and compilation")
+	cmd.Flags().BoolVar(&live, "live", false, "Also verify running local HTTP endpoints and dependency ports")
 	return cmd
 }
