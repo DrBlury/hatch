@@ -182,7 +182,13 @@ test("generated monitoring and API pages", async (t) => {
         return;
       }
       assert.ok(engines[name], "unsupported browser");
-      const browser = await engines[name].launch({ headless: true });
+      // In an Actions job container the mounted HOME belongs to the host runner.
+      // Firefox needs its own account's home. Keep every other launch unchanged.
+      const options = { headless: true };
+      if (name === "firefox" && process.platform === "linux" && process.env.GITHUB_ACTIONS) {
+        options.env = { ...process.env, HOME: userInfo().homedir };
+      }
+      const browser = await engines[name].launch(options);
       t.after(() => browser.close());
       for (const [width, height, colorScheme] of screens) {
         await t.test(width + "px " + colorScheme, async (t) => {
