@@ -86,8 +86,8 @@ github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/dnwe/otelsarama v0.0.0-20240308230250-9388d9d40bc0 h1:R2zQhFwSCyyd7L43igYjDrH0wkC/i+QBPELuY0HOu84=
 github.com/dnwe/otelsarama v0.0.0-20240308230250-9388d9d40bc0/go.mod h1:2MqLKYJfjs3UriXXF9Fd0Qmh/lhxi/6tHXkqtXxyIHc=
-github.com/drblury/protoflow v0.5.2-0.20261215202353-fb19fc69b452 h1:CN6t9z9ToVmqBwczCFFRRgmctGK2YMNhb5e4NktK5sc=
-github.com/drblury/protoflow v0.5.2-0.20261215202353-fb19fc69b452/go.mod h1:zrzzA3bQeMhP+mVdV4bwn9kLS+3xKQ0+3a8EemYKpK8=
+github.com/drblury/protoflow v0.5.2-0.20261215210250-d1b56ed2cdcc h1:blZ9Kiy64iS/lvaf1Q5EHx3RJV8UbHpdWNtvtxZOumE=
+github.com/drblury/protoflow v0.5.2-0.20261215210250-d1b56ed2cdcc/go.mod h1:zrzzA3bQeMhP+mVdV4bwn9kLS+3xKQ0+3a8EemYKpK8=
 github.com/eapache/go-resiliency v1.7.0 h1:n3NRTnBn5N0Cbi/IeOHuQn9s2UwVUH7Ga0ZWcP+9JTA=
 github.com/eapache/go-resiliency v1.7.0/go.mod h1:5yPzW0MIvSe0JDsv0v+DvcjEv2FyD6iZYSs1ZI+iQho=
 github.com/eapache/go-xerial-snappy v0.0.0-20230731223053-c322873962e3 h1:Oy0F4ALJ04o5Qqpdz8XLIpNA3WM/iSIXqxtqo7UGVws=

@@ -150,7 +150,9 @@ hatch status
 hatch stack logs
 hatch down
 ```
-{{if eq .DB "optional"}}
+{{if and .WithInfraEndpoints (or (eq .Transport "nats") (eq .Transport "nats-jetstream"))}}
+If the NATS client disconnects, `/healthz` stays available and `/readyz` returns HTTP 503. Allow the clients to reconnect and use `hatch status --wait 1m` to check readiness.{{if .Submissions}} Check an existing receipt before retrying a submission. Each accepted POST creates a new ID.{{end}}
+{{end}}{{if eq .DB "optional"}}
 To use MongoDB in Compose, run `task stack-mongo` or start `mongo` first and then run `HATCH_COMPOSE_MONGO_URL=mongodb://mongo:27017 docker compose --profile mongo up --build -d --wait`. The stack keeps volumes on shutdown.
 {{end}}
 ## Make changes

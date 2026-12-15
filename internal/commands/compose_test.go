@@ -149,6 +149,22 @@ func checkStack(t *testing.T, transport, db, kv string, tools bool) {
 		t.Fatal("priced receipt not available")
 	}
 	awaitReceipt()
+	if transport == "nats" {
+		api := &localAPI{address: strings.TrimPrefix(base, "http://"), client: http.Client{Timeout: 5 * time.Second}}
+		run("stop", "broker")
+		assertBrokerOffline(t, api)
+		run("start", "broker")
+		awaitReadiness(t, api, http.StatusOK)
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+		defer cancel()
+		report := smokeReport{Flow: "/orders"}
+		if err := report.submit(ctx, api); err != nil {
+			t.Fatalf("Core NATS did not resume processing: %v", err)
+		}
+		if report.RequestID == submission || report.Receipt == location {
+			t.Fatal("expected a fresh receipt after reconnect")
+		}
+	}
 	metrics, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/metrics", selected[2]))
 	if err != nil {
 		t.Fatal(err)
@@ -185,5 +201,41 @@ func checkStack(t *testing.T, transport, db, kv string, tools bool) {
 			keyRequest(t, client, base, "GET", "", 404)
 		}
 		finish()
+	}
+}
+
+func awaitReadiness(t *testing.T, api *localAPI, want int) {
+	t.Helper()
+	public := *api
+	public.token = ""
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for {
+		_, err := public.expect(ctx, "GET", "/readyz", "", "", want)
+		if err == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("expected /readyz HTTP %d: %v", want, err)
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+}
+
+func assertBrokerOffline(t *testing.T, api *localAPI) {
+	t.Helper()
+	awaitReadiness(t, api, http.StatusServiceUnavailable)
+	public := *api
+	public.token = ""
+	if _, err := public.expect(t.Context(), "GET", "/healthz", "", "", http.StatusOK); err != nil {
+		t.Fatalf("liveness failed during broker reconnect: %v", err)
+	}
+	result, err := api.expect(t.Context(), "POST", "/orders", `{"sku":"clay","quantity":3,"unit_price_cents":1299}`, "", http.StatusServiceUnavailable)
+	if err != nil {
+		t.Fatalf("submission while disconnected: %v", err)
+	}
+	if result.header.Get("Hatch-Event") != "" || result.header.Get("Location") != "" {
+		t.Fatal("failed publication returned a receipt or publication confirmation")
 	}
 }

@@ -9,7 +9,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/charmbracelet/x/ansi v0.8.0
 	github.com/charmbracelet/x/term v0.2.1
-	github.com/drblury/protoflow v0.5.2-0.20261215202353-fb19fc69b452
+	github.com/drblury/protoflow v0.5.2-0.20261215210250-d1b56ed2cdcc
 	github.com/muesli/termenv v0.16.0
 	github.com/spf13/cobra v1.8.0
 	golang.org/x/mod v0.41.0

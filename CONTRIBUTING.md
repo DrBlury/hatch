@@ -86,7 +86,7 @@ The equivalent Go command for the full matrix is `HATCH_TEST_COMPOSE=all go test
 
 `HATCH_TEST_STORES=all go test -count=1 -timeout=40m -run '^TestStorageStacks$' -v ./internal/commands` runs the [storage and tools](docs/INTEGRATIONS.md) tests. Choose a subset with a comma-separated list of `sqlite`, `postgres`, `mysql`, `mariadb`, `cockroachdb`, `mongodb` and `tools`. Each database is paired with a key-value adapter. The tools case exercises local mail, object storage, traces, metrics and web interfaces.
 
-CI runs the full storage suite on branch pushes and manual runs. Pull requests exercise SQLite with bbolt and PostgreSQL with Redis. Regular transport checks cover SQLite, Core NATS, JetStream and HTTP. The backend profile test launches a complete protected service, rotates credentials, verifies the old token is rejected and reads a saved receipt after restart. A manual CI run covers all ten transports.
+CI runs the full storage suite on branch pushes and manual runs. Pull requests exercise SQLite with bbolt and PostgreSQL with Redis. Regular transport checks cover SQLite, Core NATS, JetStream and HTTP. Both NATS checks stop and restart a real broker. They check liveness, unavailable readiness, rejected submissions and delivery after reconnect. The backend profile test also verifies CLI diagnostics, rotates credentials, verifies the old token is rejected and reads a saved receipt after restart. See [the recovery walkthrough](docs/WORKFLOW.md#test-a-broker-outage) to repeat this locally. A manual CI run covers all ten transports.
 
 ### Browser tests
 

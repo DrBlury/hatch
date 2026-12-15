@@ -103,6 +103,28 @@ hatch api routes --from examples/fulfillment.yaml
 hatch events --from examples/fulfillment.yaml
 ```
 
+## Test a broker outage
+
+Use the disposable `storefront` stack from this guide. These commands interrupt its event traffic. Run them in the project directory with no external Compose project override.
+
+```sh
+docker compose stop broker
+hatch status
+hatch request GET /healthz
+hatch request GET /readyz
+```
+
+The status and readiness commands should exit with an error after the clients detect the disconnect. Liveness stays at HTTP 200. Readiness returns 503. During a known Core NATS or JetStream disconnect, the orders API refuses a submission without handing out a receipt. A smoke check also stops before writing.
+
+```sh
+docker compose start broker
+hatch status --wait 1m
+hatch contracts --live
+hatch smoke
+```
+
+The clients normally reconnect on their own after a short outage. The final command creates a new order and verifies its receipt. If you already have a receipt URL, read it directly with `hatch request GET /orders/<id>` using the real ID. Retrying a POST creates another order.
+
 ## Stop and investigate
 
 Use `hatch down` inside the generated service to stop containers while keeping named volumes. For a native dev session, press `q` first. If the running document differs, rebuild with `hatch up` or restart the dev session after fixing the local checks. If an older service lacks event routes, follow the [upgrade guide](UPGRADING.md). See [delivery and recovery](ARCHITECTURE.md#delivery-and-recovery) for retry, outbox and persistence boundaries.

@@ -119,6 +119,57 @@ func TestBackendProfile(t *testing.T) {
 	if err := json.Unmarshal([]byte(report), &smoke); err != nil || !smoke.OK || smoke.TotalCents != 3897 || smoke.RequestID == "" || smoke.Receipt == "" {
 		t.Fatal("backend smoke test failed")
 	}
+	// Keep the API process running throughout a temporary broker outage.
+	// The local client should decline before submitting, and direct callers
+	// should never be given an accepted order ID for a failed publication.
+	local, err := projectAPI(t.Context(), service, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broker := func(action string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+		defer cancel()
+		if err := exec.CommandContext(ctx, "docker", "compose", "-p", before["COMPOSE_PROJECT_NAME"], action, "broker").Run(); err != nil {
+			t.Fatalf("%s broker: %v", action, err)
+		}
+	}
+	broker("stop")
+	assertBrokerOffline(t, local)
+	output, failure := execute(t, "status", "--json")
+	assertHidden(before, output)
+	var checks []liveCheck
+	if failure == nil || json.Unmarshal([]byte(output), &checks) != nil {
+		t.Fatal("expected failed JSON status for offline broker")
+	}
+	var apiDown, brokerDown bool
+	for _, c := range checks {
+		switch c.Name {
+		case "api":
+			apiDown = !c.OK && c.Result == "HTTP 503"
+		case "broker":
+			brokerDown = !c.OK
+		}
+	}
+	if !apiDown || !brokerDown {
+		t.Fatal("status must flag the broker and API readiness")
+	}
+	output, failure = execute(t, "smoke", "--json", "--timeout", "10s")
+	assertHidden(before, output)
+	var refused smokeReport
+	if failure == nil || json.Unmarshal([]byte(output), &refused) != nil || refused.OK || refused.RequestID != "" || refused.Receipt != "" || !strings.Contains(refused.Error, "/readyz returned HTTP 503") {
+		t.Fatal("smoke should stop at the failed readiness check")
+	}
+	broker("start")
+	runCLI(t, "status", "--wait", "1m")
+	runCLI(t, "contracts", "--live")
+	var resumed smokeReport
+	output = runCLI(t, "smoke", "--json")
+	assertHidden(before, output)
+	if json.Unmarshal([]byte(output), &resumed) != nil || !resumed.OK || resumed.TotalCents != 3897 || resumed.RequestID == smoke.RequestID || resumed.Receipt == smoke.Receipt {
+		t.Fatal("expected a fresh, correlated receipt after JetStream reconnect")
+	}
+	status(smoke.Receipt, before["HATCH_API_TOKEN"], 200)
 	var accepted struct{ Location string }
 	out := runCLI(t, "request", "POST", "/orders", "-d", `{"sku":"clay","quantity":3,"unit_price_cents":1299}`)
 	if json.Unmarshal([]byte(out), &accepted) != nil || !strings.HasPrefix(accepted.Location, "/orders/") {

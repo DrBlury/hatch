@@ -31,7 +31,16 @@ The [terminal models](../internal/ui) produce typed requests. A preview calls th
 
 [The application](../internal/scaffold/templates/project/internal/app) loads configuration, sets up structured logging and optional telemetry, opens the selected receipt and key-value stores, and prepares the application listener. [The events package](../internal/scaffold/templates/project/internal/events) constructs a Protoflow service, binds the generated registry and starts the Watermill router.
 
-The main process owns SIGINT and SIGTERM. It uses [Protoflow’s context-controlled lifecycle](https://github.com/DrBlury/protoflow/blob/main/docs/configuration/README.md#service-lifecycle). Publishers can wait for subscriptions with `WaitReady`. The NATS adapter flushes the subscription before marking it ready. The HTTP probe checks `Ready` and the configured application stores. Losing a worker subscription invalidates local readiness. Continuous remote broker availability still depends on the transport.
+The main process owns SIGINT and SIGTERM. It uses [Protoflow’s context-controlled lifecycle](https://github.com/DrBlury/protoflow/blob/main/docs/configuration/README.md#service-lifecycle). Publishers can wait for subscriptions with `WaitReady`. The NATS adapter flushes the subscription before marking it ready. The HTTP probe checks `Ready` and the configured application stores. Losing a worker subscription invalidates local readiness. For Core NATS and JetStream, Protoflow also checks the client's connection state. A disconnect on either the publish or subscribe side temporarily returns `protoflow.ErrTransportDisconnected`.
+
+| Local observation | What it tells you |
+| --- | --- |
+| `GET /healthz` returns `200` | The HTTP process can answer. A temporary NATS outage does not require a process restart. |
+| `GET /readyz` returns `503` | Startup is incomplete, a configured store check failed, or the worker cannot accept traffic. |
+| `hatch status` flags both `api` and `broker` | The readiness probe failed and Hatch could not reach the broker's published port. |
+| `hatch smoke` returns a matching receipt | One new request reached the worker, which stored a correlated result. |
+
+A connection check reads local state. It cannot confirm delivery or detect every network failure immediately. Other transports report worker lifecycle unless their adapter implements [connection status](https://github.com/DrBlury/protoflow/blob/main/docs/configuration/README.md#service-lifecycle). Use [the recovery exercise](WORKFLOW.md#test-a-broker-outage) on a disposable project.
 
 During normal shutdown the [HTTP host](../internal/scaffold/templates/project/internal/app/http_server.go.tmpl) marks the service as draining and refuses new work. It allows active requests to finish publishing before stopping workers. Startup cancellation and worker failures close the remaining listeners. The app joins the simulator, closes stores and flushes telemetry. Cancellation alone does not send an event to the poison queue.
 
