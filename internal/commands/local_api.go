@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -108,11 +107,9 @@ func (a *localAPI) call(ctx context.Context, method, path string, body io.Reader
 
 // Receipt URLs are constructed from the expected collection and an opaque ID.
 // Never follow an arbitrary Location, even on loopback.
-var safeLocalID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
-
 func (r localResponse) recordPath(base string) (string, error) {
 	var record struct{ ID, Location string }
-	if err := json.Unmarshal(r.body, &record); err != nil || !safeLocalID.MatchString(record.ID) {
+	if err := json.Unmarshal(r.body, &record); err != nil || !scaffold.ValidRecordID(record.ID) {
 		return "", errors.New("expected a record ID in the response")
 	}
 	path := base + "/" + record.ID

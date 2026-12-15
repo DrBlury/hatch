@@ -83,6 +83,10 @@ func homeItems(p *scaffold.Project) []item {
 		add("config", "View configuration", "Check ports, settings and credential names. Values stay private.")
 		add("setup", "Configure environment", "Edit .env ports and settings, generate missing credentials or rotate app secrets.")
 		add("live", "Check running stack", "Probe the running API and local dependencies.")
+		add("diff", "Compare templates", "Review changed files and library versions without updating this project.")
+		if p.Submissions() {
+			add("receipt", "Check a receipt", "Look up an existing submission by ID or path. Only sends GET requests.")
+		}
 		if target := smokeTarget(p); target.route != "" {
 			add("smoke", "Live smoke test", target.detail)
 		}
@@ -193,7 +197,7 @@ func (m *wizard) items() []item {
 				{id: "cancel", label: "Back to project", note: "Skip the write", detail: "Use Check running stack for a read-only health check."},
 			}
 		}
-		cta := map[string]string{"configure": "Apply to .env", "init": "Create service", "add": "Add handler", "resource": "Create collection", "try": "Run locally", "stack": "Run stack command"}[m.action]
+		cta := map[string]string{"receipt": "Read receipt", "configure": "Apply to .env", "init": "Create service", "add": "Add handler", "resource": "Create collection", "try": "Run locally", "stack": "Run stack command"}[m.action]
 		if m.action == "init" {
 			switch m.operation {
 			case "dev":
@@ -261,7 +265,7 @@ func (m *wizard) filtered() []item {
 	return matches
 }
 func short(s step) string {
-	if v := map[step]string{name: "Name", starter: "Template", module: "Module", transport: "Transport", database: "Database", keys: "Key-value", tools: "Tools", features: "Features", environment: "Setup", handlerName: "Handler", kind: "Format", consume: "Listen", publish: "Forward", resourceName: "Collection", route: "Path", fields: "Fields", change: "Publish", event: "Topic", payload: "Payload", stack: "Action"}[s]; v != "" {
+	if v := map[step]string{name: "Name", starter: "Template", module: "Module", transport: "Transport", database: "Database", keys: "Key-value", tools: "Tools", features: "Features", environment: "Setup", handlerName: "Handler", kind: "Format", consume: "Listen", publish: "Forward", resourceName: "Collection", route: "Path", fields: "Fields", change: "Publish", event: "Topic", payload: "Payload", receiptID: "Record ID", submissionID: "Request ID", stack: "Action"}[s]; v != "" {
 		return v
 	}
 	return string(s)
@@ -336,6 +340,13 @@ func (m *wizard) value(s step) string {
 		return m.resource.Publish
 	case event:
 		return m.topic
+	case receiptID:
+		return strings.TrimPrefix(m.receiptPath, m.options.Current.SubmissionPath()+"/")
+	case submissionID:
+		if m.requestID == "" {
+			return "record ID only"
+		}
+		return m.requestID
 	case payload:
 		return m.data
 	case stack:

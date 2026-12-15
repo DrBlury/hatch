@@ -57,6 +57,8 @@ hatch receipt /orders/abc --request-id req-123 --timeout 1m
 
 This sends only GET requests. It keeps polling while the service returns 404. Any other error stops the check. The CLI verifies the record ID before printing a receipt. With `--request-id` it also requires an exact match to the receipt's `correlation_id`. The GET has its own request ID, which is unrelated to the original submission.
 
+In the [terminal menu](CHARM_INTEGRATION.md#check-an-existing-receipt), search for `/receipt` and review the GET before running it.
+
 You can also pass a bare record ID. Hatch uses `/orders` or `/examples` according to the recipe. A [smoke check](#choose-a-check) prints a ready-to-run command. In `hatch smoke --json` use the `receipt` and `request_id` fields.
 
 ## Explore in the browser

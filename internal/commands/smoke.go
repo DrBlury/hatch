@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/drblury/hatch/internal/scaffold"
 	"github.com/spf13/cobra"
 )
 
@@ -81,13 +80,6 @@ func (r *smokeReport) show(cmd *cobra.Command) {
 	}
 }
 
-func submissionPath(p scaffold.Project) string {
-	if p.Orders() {
-		return "/orders"
-	}
-	return "/examples"
-}
-
 func (r *smokeReport) run(ctx context.Context) error {
 	dir, p, err := currentProject()
 	if err != nil {
@@ -96,7 +88,7 @@ func (r *smokeReport) run(ctx context.Context) error {
 	r.Project = p.ProjectName
 	switch {
 	case p.Submissions():
-		r.Flow = submissionPath(p)
+		r.Flow = p.SubmissionPath()
 	case p.Template == "catalog" && p.WithAPIWeaver:
 		r.Flow = "/products"
 	case p.WithKVAPI:

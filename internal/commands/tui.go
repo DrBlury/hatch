@@ -100,6 +100,15 @@ func launch(cmd *cobra.Command, _ []string) error {
 		sub = statusCmd()
 	case "smoke":
 		sub = smokeCmd()
+	case "diff":
+		sub = diffCmd()
+	case "receipt":
+		sub = receiptCmd()
+		args = []string{"--include"}
+		if r.RequestID != "" {
+			args = append(args, "--request-id", r.RequestID)
+		}
+		args = append(args, "--", r.ReceiptPath)
 	case "routes":
 		switch r.Operation {
 		case "export":

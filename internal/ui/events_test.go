@@ -154,3 +154,97 @@ func TestLiveSmokeRequiresExplicitReview(t *testing.T) {
 		})
 	}
 }
+
+func TestReceiptLookupAndTemplateComparison(t *testing.T) {
+	for _, tc := range []struct{ starter, path string }{{"orders", "/orders/"}, {"api", "/examples/"}, {"minimal", ""}, {"worker", ""}, {"catalog", ""}, {"cache", ""}} {
+		t.Run(tc.starter, func(t *testing.T) {
+			p, err := scaffold.Preset(tc.starter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.ProjectName, p.Module = "studio", "studio"
+			m := launcher(t, &p)
+			typeText(m, "/diff")
+			key(m, tea.KeyEnter)
+			if !m.confirmed || m.request().Action != "diff" {
+				t.Fatal(m.View())
+			}
+			m = launcher(t, &p)
+			if tc.path == "" {
+				if slices.ContainsFunc(m.items(), func(row item) bool { return row.id == "receipt" }) {
+					t.Fatal("unavailable lookup in menu")
+				}
+				return
+			}
+			typeText(m, "/receipt")
+			key(m, tea.KeyEnter)
+			if m.current() != receiptID || m.confirmed {
+				t.Fatal(m.View())
+			}
+			typeText(m, "//other.example")
+			key(m, tea.KeyEnter)
+			if m.problem == nil || m.current() != receiptID {
+				t.Fatal("cross-origin lookup allowed")
+			}
+			key(m, tea.KeyCtrlU)
+			typeText(m, "record-1")
+			key(m, tea.KeyEnter)
+			if m.current() != submissionID {
+				t.Fatal(m.View())
+			}
+			typeText(m, "bad/id")
+			key(m, tea.KeyEnter)
+			if m.problem == nil || m.current() != submissionID {
+				t.Fatal("bad request ID allowed")
+			}
+			key(m, tea.KeyCtrlU)
+			typeText(m, "a:trace.42")
+			key(m, tea.KeyEnter)
+			if m.current() != review || m.confirmed || !strings.Contains(m.View(), "GET") || !strings.Contains(m.View(), "a:trace.42") {
+				t.Fatal(m.View())
+			}
+			key(m, tea.KeyDown)
+			key(m, tea.KeyEnter)
+			key(m, tea.KeyCtrlU)
+			typeText(m, tc.path+"record-2")
+			key(m, tea.KeyEnter)
+			if m.current() != submissionID || m.input.Value() != "" || m.requestID != "" {
+				t.Fatal("previous request ID carried to a different submission")
+			}
+			key(m, tea.KeyEnter)
+			if m.current() != review || !strings.Contains(m.View(), "record ID only") {
+				t.Fatal(m.View())
+			}
+			key(m, tea.KeyCtrlR)
+			if m.confirmed {
+				t.Fatal("skipped review")
+			}
+			key(m, tea.KeyEnter)
+			r := m.request()
+			if !m.confirmed || r.Action != "receipt" || r.ReceiptPath != tc.path+"record-2" || r.RequestID != "" {
+				t.Fatal("incorrect receipt lookup")
+			}
+		})
+	}
+}
+
+func TestCompactReceiptReviewShowsBothIDs(t *testing.T) {
+	p, _ := scaffold.Preset("orders")
+	m := launcher(t, &p)
+	m.width, m.height = 58, 17
+	typeText(m, "/receipt")
+	key(m, tea.KeyEnter)
+	record, request := strings.Repeat("A", 26), strings.Repeat("B", 26)
+	typeText(m, "/orders/"+record)
+	key(m, tea.KeyEnter)
+	typeText(m, request)
+	key(m, tea.KeyEnter)
+	screen := m.View()
+	if !strings.Contains(screen, record) || !strings.Contains(screen, request) || !strings.Contains(screen, "GET  /orders/{id}") {
+		t.Fatal(screen)
+	}
+	key(m, tea.KeyEnter)
+	if !m.confirmed || m.request().RequestID != request || m.request().ReceiptPath != "/orders/"+record {
+		t.Fatal("mismatched receipt")
+	}
+}

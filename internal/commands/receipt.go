@@ -6,16 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
+	"github.com/drblury/hatch/internal/scaffold"
 	"github.com/spf13/cobra"
 )
-
-// APIWeaver allows periods and colons in trusted trace identifiers. A record
-// ID, by contrast, must be one safe path segment.
-var safeRequestID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
 
 type receiptRef struct {
 	path, requestID string
@@ -33,7 +29,7 @@ func (ref receiptRef) command() string {
 // an echoed credential even when it happens to be a syntactically valid ID.
 func (a *localAPI) writeID(reply localResponse) (string, error) {
 	values := reply.header.Values("X-Request-ID")
-	if len(values) != 1 || !safeRequestID.MatchString(values[0]) || a.display(values[0]) != values[0] {
+	if len(values) != 1 || !scaffold.ValidRequestID(values[0]) || a.display(values[0]) != values[0] {
 		return "", errors.New("missing or invalid X-Request-ID on the write")
 	}
 	return values[0], nil
@@ -77,7 +73,7 @@ func (a *localAPI) readReceipt(ctx context.Context, ref receiptRef) (localRespon
 		ID          string `json:"id"`
 		Correlation string `json:"correlation_id"`
 	}
-	if json.Unmarshal(reply.body, &record) != nil || !safeLocalID.MatchString(record.ID) || !strings.HasSuffix(ref.path, "/"+record.ID) {
+	if json.Unmarshal(reply.body, &record) != nil || !scaffold.ValidRecordID(record.ID) || !strings.HasSuffix(ref.path, "/"+record.ID) {
 		return localResponse{}, errors.New("the receipt does not match the record ID")
 	}
 	if ref.requestID != "" && ref.requestID != record.Correlation {
@@ -99,20 +95,16 @@ func receiptCmd() *cobra.Command {
 			if timeout <= 0 {
 				return errors.New("--timeout must be positive")
 			}
-			if cmd.Flags().Changed("request-id") && !safeRequestID.MatchString(id) {
+			if cmd.Flags().Changed("request-id") && !scaffold.ValidRequestID(id) {
 				return errors.New("use the X-Request-ID of the original submission")
 			}
 			dir, p, err := currentProject()
 			if err != nil {
 				return err
 			}
-			if !p.Submissions() {
-				return errors.New("this service has no order or job receipts")
-			}
-			prefix := submissionPath(p) + "/"
-			key := strings.TrimPrefix(args[0], prefix)
-			if !safeLocalID.MatchString(key) {
-				return fmt.Errorf("use a record ID or a %s<id> path", prefix)
+			target, err := p.ReceiptPath(args[0])
+			if err != nil {
+				return err
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
@@ -120,7 +112,7 @@ func receiptCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			reply, err := a.readReceipt(ctx, receiptRef{path: prefix + key, requestID: id})
+			reply, err := a.readReceipt(ctx, receiptRef{path: target, requestID: id})
 			if err != nil {
 				return err
 			}

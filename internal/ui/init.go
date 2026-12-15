@@ -55,6 +55,8 @@ const (
 	routeActions step = "Route actions"
 	topicActions step = "Topic actions"
 	payload      step = "Event data"
+	receiptID    step = "Receipt ID or path"
+	submissionID step = "Original request ID"
 	stack        step = "Local stack"
 	review       step = "Review"
 )
@@ -70,6 +72,7 @@ type Request struct {
 	Handler                scaffold.Handler
 	Resource               scaffold.Resource
 	Topic, Data, Operation string
+	ReceiptPath, RequestID string
 	Cloud                  bool
 }
 type Options struct {
@@ -94,6 +97,7 @@ type wizard struct {
 	handler                             scaffold.Handler
 	resource                            scaffold.Resource
 	topic, data, operation              string
+	receiptPath, requestID              string
 	report                              scaffold.EventReport
 	endpoint                            scaffold.HTTPRoute
 	routes                              []scaffold.HTTPRoute
@@ -113,7 +117,12 @@ type wizard struct {
 }
 
 func (m *wizard) request() Request {
-	return Request{Action: m.action, Setup: m.setupChanges(), Project: m.project, Handler: m.handler, Resource: m.resource, Topic: m.topic, Data: m.data, Cloud: m.cloud, Operation: m.operation}
+	return Request{
+		Action: m.action, Setup: m.setupChanges(), Project: m.project,
+		Handler: m.handler, Resource: m.resource, Topic: m.topic, Data: m.data,
+		Cloud: m.cloud, Operation: m.operation,
+		ReceiptPath: m.receiptPath, RequestID: m.requestID,
+	}
 }
 
 func Launch(options Options) (Request, error) {
@@ -221,6 +230,10 @@ func (m *wizard) open() {
 	case event, contracts:
 		m.problem = m.loadEvents()
 		id = m.topic
+	case receiptID:
+		v, hint = m.receiptPath, m.options.Current.SubmissionPath()+"/…"
+	case submissionID:
+		v, hint = m.requestID, "Optional"
 	case payload:
 		v, hint = m.data, "Enter a message"
 		m.input.CharLimit = 64 << 10
@@ -301,6 +314,12 @@ func (m *wizard) chooseHome(id string) error {
 	case "events":
 		m.topic = ""
 		m.begin(id, []step{contracts, topicActions})
+	case "receipt":
+		if m.options.Current == nil || !m.options.Current.Submissions() {
+			return errors.New("this service has no order or job receipts")
+		}
+		m.receiptPath, m.requestID = "", ""
+		m.begin(id, []step{receiptID, submissionID, review})
 	case "smoke":
 		if smokeTarget(m.options.Current).route == "" {
 			return errors.New("this service has no supported live smoke test")
@@ -308,7 +327,7 @@ func (m *wizard) chooseHome(id string) error {
 		m.begin(id, []step{review})
 	case "stack":
 		m.begin(id, []step{stack, review})
-	case "doctor", "inspect", "dev", "dev-deps", "setup", "config", "live":
+	case "doctor", "inspect", "dev", "dev-deps", "setup", "config", "live", "diff":
 		m.action = id
 		m.confirmed = true
 	case "quit":
@@ -492,6 +511,23 @@ func (m *wizard) next() error {
 		return nil
 	case event:
 		m.selectEvent(selected.id)
+	case receiptID:
+		target, err := m.options.Current.ReceiptPath(value)
+		if err != nil {
+			return err
+		}
+		if target != m.receiptPath {
+			// A different record cannot inherit the last POST's identity.
+			m.requestID = ""
+			m.editing = false
+			delete(m.drafts, submissionID)
+		}
+		m.receiptPath = target
+	case submissionID:
+		if value != "" && !scaffold.ValidRequestID(value) {
+			return errors.New("use the original X-Request-ID, or leave this blank")
+		}
+		m.requestID = value
 	case payload:
 		reader := m.report.Operations["receive."+m.topic]
 		if reader.Kind != "raw" && !json.Valid([]byte(value)) {

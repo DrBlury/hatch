@@ -93,6 +93,9 @@ func (m *wizard) mode() string {
 	if m.action == "events" {
 		return "AsyncAPI"
 	}
+	if m.action == "receipt" {
+		return "Receipt lookup"
+	}
 	if m.action == "smoke" {
 		return "Live smoke test"
 	}
@@ -176,6 +179,8 @@ func (m *wizard) heading() string {
 			return "Review your collection"
 		case "try":
 			return "Review your event"
+		case "receipt":
+			return "Check an existing receipt"
 		case "smoke":
 			return smokeTarget(m.options.Current).label
 		case "stack":
@@ -226,6 +231,9 @@ func (m *wizard) subtitle() string {
 		if m.action == "try" {
 			return "Run your Go code with in-memory storage and messaging."
 		}
+		if m.action == "receipt" {
+			return "GET  " + m.options.Current.SubmissionPath() + "/{id}   ·   Read only   ·   30s timeout"
+		}
 		if m.action == "smoke" {
 			return smokeTarget(m.options.Current).detail
 		}
@@ -267,6 +275,8 @@ func (m *wizard) subtitle() string {
 		change:       "Leave empty to skip change notifications.",
 		browse:       "Choose a starting point and customize it.",
 		discover:     "Pick an integration to start a new service with it enabled.",
+		receiptID:    "Use the ID or Location from your original submission.",
+		submissionID: "Optional. Match the receipt to the original POST.",
 		event:        "Choose a registered handler to run without a broker.",
 		stack:        "Choose a Docker Compose operation. Review before running.",
 	}[m.current()]
@@ -301,6 +311,10 @@ func (m *wizard) contextNote() string {
 		return "Separate fields with commas. Use name:type or name:type:required. Types include string, number, integer, boolean, object and array."
 	case change:
 		return "For example, tickets.changed includes the action, record ID, revision and data."
+	case receiptID:
+		return "Paste the record ID or its local path. Hatch only reads an existing result and never repeats the POST."
+	case submissionID:
+		return "Use X-Request-ID from the POST or request_id from hatch smoke --json. A later GET has a different ID."
 	case payload:
 		return m.eventFlow(m.topic)
 	}
@@ -510,6 +524,12 @@ func (m *wizard) list(w, h int) []string {
 		}
 		if m.action == "smoke" {
 			detail = "hatch smoke   ·   Check running stack is available for read-only checks."
+		}
+		if m.action == "receipt" {
+			detail = "GET   " + m.receiptPath
+			if m.requestID != "" {
+				detail += "   ·   Verify request ID"
+			}
 		}
 		if m.action == "try" {
 			detail = m.eventFlow(m.topic)

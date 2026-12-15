@@ -37,7 +37,7 @@ func requestCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if wait && (method != "POST" || !p.Submissions() || path != submissionPath(p)) {
+			if wait && (method != "POST" || !p.Submissions() || path != p.SubmissionPath()) {
 				return errors.New("--wait requires POST to this project's /orders or /examples route")
 			}
 			if timeout <= 0 {

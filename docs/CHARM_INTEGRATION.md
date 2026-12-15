@@ -62,6 +62,14 @@ Open **HTTP routes** in a generated API. Type `/post /orders` to filter by metho
 
 **Try locally** opens an editable message. Confirm the review to run the handlers with isolated transport and storage. **Compare live** reads both documents from a running service. **Live smoke test** shows exactly what it will write and waits for confirmation. `Ctrl+B` goes back a step. `Esc` clears an active search or returns to the project menu.
 
+### Check an existing receipt
+
+Open `hatch` inside an orders or example API project and type `/receipt`. Paste the record ID or the local `Location`. The next field accepts the original POST's `X-Request-ID`. Leave it empty to check the record ID alone. Review the GET and press Enter to read the receipt from the running service. Changing the record clears the previous request ID. The lookup never repeats a POST.
+
+![Receipt lookup in a compact terminal showing both full identifiers before the read](../assets/terminal-receipt.png)
+
+Use `/diff` in any project to compare generated files and the Protoflow and APIWeaver versions against the current templates. The comparison keeps your files intact. See [updating a service](UPGRADING.md) to review a single file or try a fresh render.
+
 ## Develop with live logs
 
 Run `hatch dev --deps` to start dependencies and the service together. If dependencies are running already, use `hatch dev`. It compiles the service, runs it in the module root, and watches Go source, API contracts, browser assets, module files and `.env`. It ignores build output, database files and Go test files. A [project-local Go workspace](../CONTRIBUTING.md#test-local-library-changes) also enables rebuilds after APIWeaver and Protoflow edits.
