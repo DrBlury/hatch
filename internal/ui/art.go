@@ -5,153 +5,155 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/drblury/hatch/internal/brand"
 	"github.com/muesli/termenv"
 )
 
-// Two vertical pixels per cell keep the little terminal capsule proportional.
-// All artwork is drawn from geometry, so the shell and core can move separately.
-func capsule(phase int) []string {
-	if lipgloss.ColorProfile() == termenv.Ascii {
-		return []string{
-			"            ________", "         .-'        '-.", "       .'          /   '.", "      /___________/______\\",
-			"      (__________________)", "                ·", "             ┌────┐", "             │ >_ │", "             └────┘",
-			"                ·", "      .------------------.", "      (__________________)", "       '._          _.'", "          '--------'",
-		}
-	}
-	const w, h = 42, 36
-	var img [h][w]uint8
-	colors := []lipgloss.AdaptiveColor{
-		{}, {Dark: "#2C292B", Light: "#EAE0D7"}, {Dark: "#544C48", Light: "#E0CFC3"},
-		{Dark: "#8D8580", Light: "#B0A398"}, {Dark: "#C0B9AF", Light: "#998D83"},
-		{Dark: "#E8E2D9", Light: "#665E59"}, {Dark: "#FFF8EC", Light: "#373537"},
-		{Dark: "#633018", Light: "#FFDEC2"}, {Dark: "#AC4816", Light: "#FFBE84"},
-		{Dark: "#EF6111", Light: "#F47C32"}, {Dark: "#FF8628", Light: "#D8570C"},
-		{Dark: "#FFB052", Light: "#BE4407"}, {Dark: "#FFE4A9", Light: "#F58424"},
-		{Dark: "#FFFFED", Light: "#FFFDE0"},
-	}
-	put := func(x, y int, c uint8) {
-		if x >= 0 && x < w && y >= 0 && y < h {
-			img[y][x] = c
-		}
-	}
-	angle := float64(phase) * math.Pi / 12
-	lift := int(math.Round(math.Sin(angle)))
-	for i, p := range [][2]int{{3, 11}, {8, 17}, {35, 16}, {37, 9}, {30, 3}, {6, 28}, {32, 31}, {12, 5}, {29, 22}, {11, 23}} {
-		color := uint8(2)
-		if (phase+i*3)%17 < 5 {
-			color = 9
-		}
-		put(p[0], p[1], color)
-		if (phase+i*3)%29 < 3 {
-			for _, d := range []int{-1, 1} {
-				put(p[0]+d, p[1], 8)
-				put(p[0], p[1]+d, 8)
+// Keep the word readable through the whole animation. A subtle amber glint
+// crosses the lettering and settles at the terminal cursor.
+func wordmark(phase int) []string {
+	var rows []string
+	plain := lipgloss.ColorProfile() == termenv.Ascii
+	for y := 0; y < len(brand.Mask); y += 2 {
+		var row artRow
+		for x := range len(brand.Mask[y]) {
+			i := 0
+			if brand.Mask[y][x] == '#' {
+				i += 2
 			}
-			put(p[0], p[1], 12)
-		}
-	}
-	for half, y0 := range []int{7 - lift, 28 + lift} {
-		direction := 1
-		if half == 0 {
-			direction = -1
-		}
-		for dy := 0; dy <= 7; dy++ {
-			for dx := -14; dx <= 14; dx++ {
-				if math.Pow(float64(dx)/14.5, 2)+math.Pow(float64(dy)/7.6, 2) > 1 {
-					continue
-				}
-				shade := max(1, min(6, 4+(dy-dx)/5-half))
-				if dx > 5-dy/3 && dx < 8-dy/3 {
-					shade = 10
-				}
-				put(20+dx, y0+direction*dy, uint8(shade))
+			if brand.Mask[y+1][x] == '#' {
+				i++
 			}
-		}
-		for dy := -4; dy <= 4; dy++ {
-			for dx := -14; dx <= 14; dx++ {
-				r := math.Pow(float64(dx)/14.5, 2) + math.Pow(float64(dy)/3.7, 2)
-				if r > 1 {
-					continue
-				}
-				var shade int
-				switch {
-				case r > 0.8:
-					shade = 4 - dx/7
-				case r > 0.67:
-					shade = 2
-				case r > 0.53:
-					shade = 8 + half
-				case r > 0.42:
-					shade = 7
-				case r > 0.2:
-					shade = 10 + half
-				case r > 0.11:
-					shade = 8
-				default:
-					shade = 12
-				}
-				put(20+dx, y0+dy, uint8(shade))
+			if i == 0 {
+				row.add(' ', 0, 0)
+				continue
 			}
-		}
-	}
-	// The glowing core floats independently of the two halves.
-	mid := 17 + int(math.Round(math.Sin(angle+0.9)))
-	for dx := -5; dx <= 5; dx++ {
-		slope := int(math.Round(float64(abs(dx)) * 0.4))
-		for dy := -5 + slope; dy <= 5-slope; dy++ {
-			shade := 10
-			if dx > 2 {
-				shade = 9
+			if plain {
+				row.add('#', 0, 0)
+				continue
 			}
-			if dy <= -1-slope {
-				shade = 11
-			}
-			if dy == -5+slope || dx == -5 {
+			shade := 6
+			switch phase%60 - x - y/2 {
+			case 6, 7:
+				shade = 10
+			case 4, 5, 8, 9:
 				shade = 12
 			}
-			if dy == 5-slope {
-				shade = 8
-			}
-			put(20+dx, mid+dy, uint8(shade))
+			row.add([]rune(" ▄▀█")[i], shade, 0)
 		}
-	}
-	for _, p := range [][2]int{{-3, -1}, {-2, 0}, {-1, 1}, {-2, 2}, {-3, 3}, {1, 3}, {2, 3}, {3, 3}} {
-		put(20+p[0], mid+p[1], 13)
-	}
-	var out []string
-	for y := 0; y < h; y += 2 {
-		var row strings.Builder
-		for x := 0; x < w; {
-			top, bottom := img[y][x], img[y+1][x]
-			end := x + 1
-			for end < w && top == img[y][end] && bottom == img[y+1][end] {
-				end++
-			}
-			style := lipgloss.NewStyle()
-			symbol := "▀"
-			if top == 0 && bottom == 0 {
-				symbol = " "
-			} else if top == 0 {
-				symbol = "▄"
-				style = style.Foreground(colors[bottom])
+		if y == len(brand.Mask)-2 {
+			if plain {
+				row.add(' ', 0, 0)
+				row.add('_', 0, 0)
 			} else {
-				style = style.Foreground(colors[top])
-				if top == bottom {
-					symbol = "█"
-				} else if bottom != 0 {
-					style = style.Background(colors[bottom])
+				shade := 10
+				if phase%12 > 8 {
+					shade = 8
 				}
+				row.add(' ', 0, 0)
+				row.add('▄', shade, 0)
 			}
-			row.WriteString(style.Render(strings.Repeat(symbol, end-x)))
-			x = end
 		}
-		out = append(out, row.String())
+		row.flush()
+		rows = append(rows, row.line.String())
+	}
+	return rows
+}
+
+// A short row of half blocks can include hundreds of colour changes. Coalesce
+// adjacent pixels with the same paint into one run before adding ANSI codes.
+type artRow struct {
+	line, run strings.Builder
+	fg, bg    int
+}
+
+func (r *artRow) flush() {
+	if r.run.Len() == 0 {
+		return
+	}
+	text := r.run.String()
+	if r.fg != 0 {
+		color := func(i int) lipgloss.AdaptiveColor {
+			return lipgloss.AdaptiveColor{Dark: brand.Dark[i], Light: brand.Light[i]}
+		}
+		style := lipgloss.NewStyle().Foreground(color(r.fg))
+		if r.bg != 0 {
+			style = style.Background(color(r.bg))
+		}
+		text = style.Render(text)
+	}
+	r.line.WriteString(text)
+	r.run.Reset()
+}
+
+func (r *artRow) add(c rune, fg, bg int) {
+	if r.fg != fg || r.bg != bg {
+		r.flush()
+		r.fg, r.bg = fg, bg
+	}
+	r.run.WriteRune(c)
+}
+
+// Each terminal cell carries two samples, preserving the rim and making
+// the prompt readable even in an 18-line panel. NO_COLOR uses ASCII only.
+func capsule(phase int) []string {
+	const cols, rows = 42, 18
+	plain := lipgloss.ColorProfile() == termenv.Ascii
+	t := float64(phase%40) / 40
+	model := brand.NewFrame(t)
+	out := make([]string, rows)
+	for y := range rows {
+		var row artRow
+		for x := 0; x < cols; x++ {
+			top := model.Sample(float64(x)+.5, float64(y*2)+.5)
+			bottom := model.Sample(float64(x)+.5, float64(y*2)+1.5)
+			if top.Shade == 0 && bottom.Shade == 0 {
+				spark := model.Spark(x, y)
+				if spark == 0 {
+					row.add(' ', 0, 0)
+				} else if plain {
+					row.add(rune(spark), 0, 0)
+				} else {
+					row.add(rune(spark), 10, 0)
+				}
+				continue
+			}
+			if x >= 18 && x < 23 && y == 9+int(math.Round(.6*math.Cos(t*math.Pi*2))) {
+				// A real >_ at this scale is more readable than five-pixel lettering.
+				if plain {
+					row.add(rune(" >_  "[x-18]), 0, 0)
+				} else {
+					row.flush()
+					row.line.WriteString(lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("#FF913D")).Foreground(lipgloss.Color("#34201F")).Render(" >_  "))
+					x += 4
+				}
+				continue
+			}
+			if plain {
+				if top.Char == 0 {
+					top = bottom
+				}
+				row.add(rune(top.Char), 0, 0)
+				continue
+			}
+			fg, bg := top.Shade, bottom.Shade
+			if fg == 13 {
+				fg = 10
+			}
+			if bg == 13 {
+				bg = 10
+			}
+			switch fg {
+			case 0:
+				row.add('▄', bg, 0)
+			case bg:
+				row.add('█', fg, 0)
+			default:
+				row.add('▀', fg, bg)
+			}
+		}
+		row.flush()
+		out[y] = row.line.String()
 	}
 	return out
-}
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
 }

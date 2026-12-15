@@ -1,0 +1,16 @@
+[
+  {"command":{"action":"plan","actor":"nora","baseline":"harbor-v1.7.2","release":"harbor-v1.7.3"},"state":"applied","outcome":"planned"},
+  {"command":{"action":"approve","actor":"nora"},"state":"rejected"},
+  {"command":{"action":"approve","actor":"ivo"},"state":"applied","outcome":"approval_recorded"},
+  {"command":{"action":"approve","actor":"ivo"},"state":"rejected"},
+  {"command":{"action":"approve","actor":"mara"},"state":"applied","outcome":"reviews_complete"},
+  {"command":{"action":"start"},"state":"applied","outcome":"canary_started"},
+  {"command":{"action":"observe","percent":5,"sequence":2,"requests":100,"errors":1},"state":"applied","outcome":"batch_buffered"},
+  {"command":{"action":"promote","percent":5},"state":"rejected"},
+  {"command":{"action":"observe","percent":5,"sequence":1,"requests":100,"errors":1},"state":"applied","outcome":"batch_applied"},
+  {"command":{"action":"promote","percent":5},"state":"applied","outcome":"promoted"},
+  {"command":{"action":"observe","percent":5,"sequence":3,"requests":200,"errors":0},"state":"rejected"},
+  {"command":{"action":"observe","percent":25,"sequence":1,"requests":200,"errors":1},"state":"applied","outcome":"batch_applied"},
+  {"command":{"action":"observe","percent":25,"sequence":2,"requests":300,"errors":5},"state":"applied","outcome":"rolled_back"},
+  {"command":{"action":"promote","percent":25},"state":"rejected"}
+]

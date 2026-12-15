@@ -107,6 +107,7 @@ func Run(parent context.Context, topic string, payload []byte, cloudEvent bool, 
 	}
 	defer svc.Stop()
 	bus.logic.Producer = svc
+ {{if .Scenario}}bus.logic.Preview=bus{{end}}
 	if err = handlers.RegisterAll(svc, bus.logic); err != nil {
 		return err
 	}

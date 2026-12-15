@@ -56,6 +56,8 @@ var originHost = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]*$`)
 type Defaults struct {
 	Auth                                                    bool
 	Secrets                                                 []string
+	CommandTopic                                            string
+	MinHTTPMessageBytes                                     int
 	DB, KV                                                  string
 	Mail, S3                                                bool
 	Name, Transport                                         string
@@ -275,6 +277,9 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 	p := &c.Protoflow
 	p.PubSubSystem = get("PUB_SUB_SYSTEM", d.Transport)
 	p.PoisonQueue = get("POISON_QUEUE", "messages-poison")
+	if d.CommandTopic != "" && p.PoisonQueue == d.CommandTopic {
+		problem("POISON_QUEUE", "choose a separate topic for failed messages, the command topic is reserved")
+	}
 	p.RetryMaxRetries = integer("PROTOFLOW_RETRY_MAX_RETRIES", 5, 0, 1000)
 	p.RetryInitialInterval = duration("PROTOFLOW_RETRY_INITIAL_INTERVAL", time.Second)
 	p.RetryMaxInterval = duration("PROTOFLOW_RETRY_MAX_INTERVAL", 16*time.Second)
@@ -351,7 +356,7 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 			problem("KAFKA_CONSUMER_GROUP", "must not be empty")
 		}
 	case "http":
-		p.HTTPMaxMessageBytes = int64(integer("HTTP_MAX_MESSAGE_BYTES", 1<<20, 1, 64<<20))
+		p.HTTPMaxMessageBytes = int64(integer("HTTP_MAX_MESSAGE_BYTES", 1<<20, max(1, d.MinHTTPMessageBytes), 64<<20))
 		p.HTTPServerAddress = get("HTTP_SERVER_ADDRESS", "127.0.0.1:8082")
 		listen("HTTP_SERVER_ADDRESS", address("HTTP_SERVER_ADDRESS", p.HTTPServerAddress, true))
 		p.HTTPPublisherURL = strings.TrimRight(get("HTTP_PUBLISHER_URL", "http://localhost:8082"), "/") + "/"

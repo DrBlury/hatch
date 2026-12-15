@@ -2,6 +2,12 @@
 
 A generated module is your application. Updating the CLI leaves that application, its dependencies, local secrets and data untouched. Use a clean branch and review any local edits before bringing in newer templates.
 
+## Upgrading a scenario
+
+Identify the case with `hatch inspect --json` or the `scenario` field in `hatch.yaml`. Keep the API, worker, domain rules, command validation route and command history schema in the same change. The new exercise checks command digests, including old rows, and expects the matching APIWeaver and Protoflow versions. Preserve the journal and the original fixtures when reviewing a change.
+
+Test on a copy of the database. Submit a command, retain its key, restart with the new service and verify the original operation and correlation ID on retry. For a previously completed exercise, compare with `hatch exercise --check <scope>`. Check the [case guide](SCENARIOS.md) before changing an identifier, a state transition or the contents of `expected.json`.
+
 ## Compare first
 
 ```sh

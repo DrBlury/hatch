@@ -1,0 +1,267 @@
+package domain
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+)
+
+func bill(invoice string, cents int64) Command {
+	return Command{Action: "issue_invoice", InvoiceRef: invoice, AmountCents: cents, Currency: "EUR"}
+}
+
+func payment(invoice, receipt string, cents int64) Command {
+	return Command{Action: "record_receipt", InvoiceRef: invoice, ReceiptRef: receipt, AmountCents: cents, Currency: "EUR"}
+}
+
+func reversal(receipt Command, ref string) Command {
+	receipt.Action, receipt.ReversalRef = "reverse_receipt", ref
+	return receipt
+}
+
+func snapshot(t *testing.T, s State) []byte {
+	t.Helper()
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// Empty expected outcome means a rejection. Neither rejections nor duplicate
+// business references may change even a single persisted index.
+func apply(t *testing.T, s *State, c Command, want string) {
+	t.Helper()
+	var before []byte
+	if want == "" || want == "duplicate" {
+		before = snapshot(t, *s)
+	}
+	got, err := s.Apply(c)
+	if got != want || (err != nil) != (want == "") {
+		t.Fatalf("%+v returned %q, %v, want %q", c, got, err, want)
+	}
+	if err != nil && strings.Contains(err.Error(), "PRIVATE") {
+		t.Fatal("rejection reflected input")
+	}
+	if err := s.Validate(); err != nil {
+		t.Fatalf("invalid account after %s: %v", c.Action, err)
+	}
+	if before != nil && !bytes.Equal(before, snapshot(t, *s)) {
+		t.Fatalf("replayed or rejected command changed the account: %+v", c)
+	}
+}
+
+// Recompute the projection independently from the immutable receipt amounts.
+func checkTotals(t *testing.T, s State) {
+	t.Helper()
+	active := map[string]int64{}
+	for ref, receipt := range s.Receipts {
+		if receipt.ReversedBy == "" {
+			active[receipt.InvoiceRef] += receipt.AmountCents
+		} else if s.Reversals[receipt.ReversedBy] != ref {
+			t.Fatalf("missing reversal link for %s", ref)
+		}
+	}
+	for reversal, ref := range s.Reversals {
+		if s.Receipts[ref].ReversedBy != reversal {
+			t.Fatalf("incorrect receipt link for %s", reversal)
+		}
+	}
+	var billed, pending, applied int64
+	for ref, inv := range s.Invoices {
+		n := active[ref]
+		delete(active, ref)
+		if inv.ReceivedCents != n || inv.BalanceCents != max(0, inv.AmountCents-n) {
+			t.Fatalf("incorrect invoice totals for %s: %+v", ref, inv)
+		}
+		if inv.AmountCents == 0 {
+			if n <= 0 || inv.Status != "awaiting_invoice" {
+				t.Fatalf("invalid pending invoice %s", ref)
+			}
+			pending += n
+		} else {
+			if n > inv.AmountCents {
+				t.Fatalf("overpayment for %s", ref)
+			}
+			billed += inv.AmountCents
+			applied += n
+		}
+	}
+	if len(active) != 0 || billed != s.InvoicedCents || applied != s.AppliedCents ||
+		pending != s.PendingCents || billed-applied != s.BalanceCents {
+		t.Fatalf("unbalanced account: %+v", s)
+	}
+}
+
+func TestReconciliationAfterEachReload(t *testing.T) {
+	early := payment("INV-1042", "RCPT-801", 3000)
+	full := payment("INV-1042", "RCPT-802", 9000)
+	undo := reversal(full, "REV-91")
+	wrongCurrency := payment("INV-1042", "RCPT-803", 9000)
+	wrongCurrency.Currency = "USD"
+	var s State
+	for i, step := range []struct {
+		cmd              Command
+		outcome, status  string
+		balance, pending int64
+	}{
+		{early, "receipt_held", "awaiting_invoice", 0, 3000},
+		{early, "duplicate", "awaiting_invoice", 0, 3000},
+		{bill("INV-1042", 2500), "", "awaiting_invoice", 0, 3000},
+		{bill("INV-1042", 12000), "invoice_matched", "partial", 9000, 0},
+		{full, "receipt_applied", "settled", 0, 0},
+		{payment("INV-1042", "RCPT-802", 8000), "", "settled", 0, 0},
+		{undo, "receipt_reversed", "partial", 9000, 0},
+		{undo, "duplicate", "partial", 9000, 0},
+		{full, "duplicate", "partial", 9000, 0},
+		{wrongCurrency, "", "partial", 9000, 0},
+		{payment("INV-1042", "RCPT-803", 9001), "", "partial", 9000, 0},
+		{payment("INV-1042", "RCPT-803", 9000), "receipt_applied", "settled", 0, 0},
+		{bill("INV-1043", 4800), "invoice_issued", "open", 4800, 0},
+		{payment("INV-1043", "RCPT-804", 1800), "receipt_applied", "partial", 3000, 0},
+		{payment("INV-1044", "RCPT-805", 500), "receipt_held", "awaiting_invoice", 3000, 500},
+	} {
+		if err := step.cmd.Validate(); err != nil {
+			t.Fatalf("step %d must pass structural validation: %v", i+1, err)
+		}
+		apply(t, &s, step.cmd, step.outcome)
+		var restored State
+		if err := json.Unmarshal(snapshot(t, s), &restored); err != nil {
+			t.Fatal(err)
+		}
+		if err := restored.Validate(); err != nil {
+			t.Fatalf("invalid restored account at step %d: %v", i+1, err)
+		}
+		s = restored
+		checkTotals(t, s)
+		if s.Invoices[step.cmd.InvoiceRef].Status != step.status || s.BalanceCents != step.balance || s.PendingCents != step.pending {
+			t.Fatalf("step %d: unexpected projection %+v", i+1, s)
+		}
+	}
+	if s.InvoicedCents != 16800 || s.AppliedCents != 13800 || s.Currency != "EUR" {
+		t.Fatalf("unexpected closing account: %+v", s)
+	}
+}
+
+func TestBusinessReferencesAndReversals(t *testing.T) {
+	var s State
+	first := payment("INV", "R-1", 50)
+	second := payment("INV", "R-2", 20)
+	apply(t, &s, reversal(first, "X-1"), "")
+	apply(t, &s, first, "receipt_held")
+	apply(t, &s, payment("PRIVATE", "R-1", 50), "")
+	apply(t, &s, reversal(payment("INV", "R-1", 49), "X-1"), "")
+	apply(t, &s, reversal(first, "X-1"), "receipt_reversed")
+	checkTotals(t, s)
+	apply(t, &s, second, "receipt_held")
+	apply(t, &s, reversal(second, "X-1"), "")
+	apply(t, &s, bill("INV", 20), "invoice_matched")
+	apply(t, &s, bill("INV", 20), "duplicate")
+	apply(t, &s, bill("INV", 21), "")
+	apply(t, &s, reversal(second, "X-2"), "receipt_reversed")
+	apply(t, &s, reversal(second, "X-3"), "")
+	if s.Invoices["INV"].Status != "open" || s.BalanceCents != 20 {
+		t.Fatal("reversal should reopen the invoice")
+	}
+	checkTotals(t, s)
+}
+
+func TestInvalidCommands(t *testing.T) {
+	invalidCurrency := bill("A", 10)
+	invalidCurrency.Currency = "PRIVATE"
+	withReceipt := payment("A", "B", 10)
+	withReceipt.Action = "issue_invoice"
+	withReversal := payment("A", "B", 10)
+	withReversal.ReversalRef = "C"
+	for _, c := range []Command{
+		{}, {Action: "PRIVATE", InvoiceRef: "A", Currency: "GBP", AmountCents: 50},
+		bill("", 1), bill("PRIVATE input", 1), bill(strings.Repeat("X", 49), 1),
+		bill("A", 0), bill("A", math.MinInt64), bill("A", math.MaxInt64),
+		invalidCurrency, withReceipt, withReversal, payment("A", "", 10),
+		reversal(payment("A", "B", 10), ""), reversal(payment("A", "", 10), "C"),
+	} {
+		if err := c.Validate(); err == nil {
+			t.Fatalf("invalid command passed validation: %+v", c)
+		}
+		apply(t, &State{}, c, "")
+	}
+}
+
+func TestAmountAndHistoryLimits(t *testing.T) {
+	var s State
+	for i := range maxAccountCents / maxAmountCents {
+		ref := fmt.Sprint(i)
+		apply(t, &s, payment(ref, ref, maxAmountCents), "receipt_held")
+	}
+	apply(t, &s, payment("0", "overflow", 1), "")
+	apply(t, &s, payment("new", "overflow", 1), "")
+	for i := range maxAccountCents / maxAmountCents {
+		apply(t, &s, bill(fmt.Sprint(i), maxAmountCents), "invoice_matched")
+	}
+	apply(t, &s, bill("new", 1), "")
+	checkTotals(t, s)
+
+	s = State{}
+	first := payment("pending", "first", 1)
+	apply(t, &s, first, "receipt_held")
+	apply(t, &s, reversal(first, "undo"), "receipt_reversed")
+	for i := range maxInvoices {
+		apply(t, &s, bill(fmt.Sprint(i), 1000), "invoice_issued")
+	}
+	apply(t, &s, bill("extra", 1), "")
+	apply(t, &s, first, "duplicate")
+	apply(t, &s, reversal(first, "undo"), "duplicate")
+	for i := range maxReceipts - 1 {
+		apply(t, &s, payment("0", fmt.Sprint(i), 1), "receipt_applied")
+	}
+	apply(t, &s, payment("0", "extra", 1), "")
+	apply(t, &s, reversal(payment("0", "0", 1), "correction"), "receipt_reversed")
+	checkTotals(t, s)
+}
+
+func TestDamagedAccount(t *testing.T) {
+	var saved State
+	deposit := payment("INV", "deposit", 3000)
+	apply(t, &saved, deposit, "receipt_held")
+	for name, damage := range map[string]func(*State){
+		"missing pending total": func(s *State) { s.PendingCents = 0 },
+		"negative ledger":       func(s *State) { s.InvoicedCents = math.MinInt64 },
+		"orphaned deposit":      func(s *State) { delete(s.Invoices, "INV") },
+		"inflated receipt":      func(s *State) { s.Receipts["deposit"] = Receipt{InvoiceRef: "INV", AmountCents: math.MaxInt64} },
+		"orphaned reversal":     func(s *State) { s.Reversals = map[string]string{"void": "deposit"} },
+		"stale status":          func(s *State) { s.Invoices["INV"] = Invoice{Status: "settled", ReceivedCents: 3000} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var s State
+			if err := json.Unmarshal(snapshot(t, saved), &s); err != nil {
+				t.Fatal(err)
+			}
+			damage(&s)
+			before := snapshot(t, s)
+			got, err := s.Apply(reversal(deposit, "void"))
+			if got != "" || !errors.Is(err, ErrInvalidState) || !bytes.Equal(before, snapshot(t, s)) {
+				t.Fatalf("reversed against a damaged account: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestIndependentPendingReceipts(t *testing.T) {
+	var s State
+	one, two := payment("INV", "R1", 600), payment("INV", "R2", 500)
+	apply(t, &s, one, "receipt_held")
+	apply(t, &s, two, "receipt_held")
+	apply(t, &s, bill("INV", 1000), "")
+	apply(t, &s, reversal(one, "void"), "receipt_reversed")
+	apply(t, &s, bill("INV", 1000), "invoice_matched")
+	apply(t, &s, one, "duplicate")
+	apply(t, &s, reversal(one, "void"), "duplicate")
+	if s.PendingCents != 0 || s.AppliedCents != 500 || s.BalanceCents != 500 {
+		t.Fatal(s)
+	}
+	checkTotals(t, s)
+}

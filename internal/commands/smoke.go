@@ -30,7 +30,7 @@ func smokeCmd() *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "smoke", Args: cobra.NoArgs, Short: "Exercise the live local API with one sample write",
-		Long:    "Check the project's event contract and the running service, then exercise one flow. Orders and API services retain one sample receipt. Catalog and cache services create and remove a temporary record. With multiple features, submissions take priority, then catalog, then keys. For a read-only check, use hatch contracts --live.",
+		Long:    "Check the project's event contract and the running service, then exercise one flow. Orders and API services retain one sample receipt. A scenario keeps one decision and checks safe replay. Catalog and cache services create and remove a temporary record. With multiple features, submissions take priority, then catalog, then keys. For a read-only check, use hatch contracts --live.",
 		Example: "  hatch smoke\n  hatch smoke --json --timeout 45s",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if timeout <= 0 {
@@ -87,6 +87,8 @@ func (r *smokeReport) run(ctx context.Context) error {
 	}
 	r.Project = p.ProjectName
 	switch {
+	case p.Scenario != "":
+		r.Flow = p.ScenarioPath() + "/{scope}/commands"
 	case p.Submissions():
 		r.Flow = p.SubmissionPath()
 	case p.Template == "catalog" && p.WithAPIWeaver:
@@ -109,6 +111,23 @@ func (r *smokeReport) run(ctx context.Context) error {
 		if err = r.contracts(ctx, api, &set); err != nil {
 			return err
 		}
+	}
+	if p.Scenario != "" {
+		steps, _, err := exerciseFiles(ctx, dir, p)
+		if err != nil {
+			return err
+		}
+		path := p.ScenarioPath() + "/" + newDemoScope()
+		ref, err := api.exerciseWrite(ctx, path, 0, steps[0])
+		if err != nil {
+			return err
+		}
+		if err = api.exerciseReplay(ctx, path, ref, steps[0]); err != nil {
+			return err
+		}
+		r.RequestID, r.Receipt = ref.requestID, ref.path
+		r.Checks = append(r.Checks, "Command stored, decision checked and idempotent retry matched")
+		return nil
 	}
 	switch r.Flow {
 	case "/products":

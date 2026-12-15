@@ -78,6 +78,18 @@ The pricing function validates again because other producers can publish directl
 - A generated HTTP resource writes the record before publishing a change notification. The `Hatch-Event` header distinguishes publication success from failure. Consumers should handle duplicates. Workflows that need guaranteed delivery should coordinate writes and pending events transactionally.
 - The [local runner](../internal/scaffold/templates/project/internal/tryflow) replaces external transport and storage with an in-process channel, an in-memory receipt store and an isolated key-value store when selected. It prints each publication and surfaces handler errors directly. Use real transport tests to verify broker behavior.
 
+## Ordered commands
+
+The [scenario catalog](../internal/scaffold/scenarios.go) combines a domain, HTTP and event schemas, exercise fixtures and tests with a standard infrastructure profile. The command URL and event topic come from the catalog. Generated handlers and endpoints cannot impersonate the journal publisher or shadow its scope and operation routes.
+
+1. APIWeaver checks the HTTP request. The service runs the same typed field validator on `POST /{collection}/{scope}/commands/validate` and the real admission route. Validation needs no key and creates no operation.
+2. Admission saves the command, idempotency hash, sequence and correlation ID in SQL before returning 202. Only a retry of the same command under the same key can return that operation. `protoflow_commands` and `protoflow_command_scopes` hold the queue and projection.
+3. The Protoflow relay publishes the next pending command in each scope and retries until the worker records a decision. A lost in-process channel message can therefore be delivered again after restart. An arbitrary channel publish has no such persistence.
+4. The worker verifies the envelope against SQL before deciding. A rejection saves the reason and advances the cursor without mutating the projection. A storage error or invalid projection leaves the command pending. The resource-change outbox described above is a separate mechanism.
+5. [Exercise verification](../internal/commands/exercise.go) compares command digests, ordered receipts and the final snapshot. Only the write run tests key reuse. `--check` is GET-only.
+
+[Run the warehouse](SCENARIOS.md) and see the [journal design](https://github.com/DrBlury/protoflow/blob/main/docs/command-journal.md) for failure semantics.
+
 ## API and storage
 
 For `--auth bearer`, the [router configuration](../internal/scaffold/templates/project/internal/server/config.go.tmpl) verifies a single Authorization header, compares fixed-length digests and removes credentials before forwarding requests. Probes and documentation remain available. Dashboard, metrics and event transport listeners are separate from the application API. The browser explorer keeps the entered token in a password field and the CLI sends it directly to the local listener. Both clients reject redirects.

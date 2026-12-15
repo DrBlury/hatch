@@ -79,6 +79,7 @@ type Options struct {
 	Context                 context.Context
 	Version                 string
 	Operation               string
+	Profile                 string
 	Current                 *scaffold.Project
 	Preview                 func(Request) ([]string, error)
 	Routes                  func() ([]scaffold.HTTPRoute, error)
@@ -89,6 +90,8 @@ type wizard struct {
 	options                             Options
 	fromHome                            bool
 	quick                               bool
+	scenarioSource                      step
+	choice, profile                     string
 	field                               item
 	fresh                               bool
 	rotate                              []string
@@ -131,7 +134,7 @@ func Launch(options Options) (Request, error) {
 	return m.request(), err
 }
 func Init(p scaffold.Project, options Options) (Request, error) {
-	m := &wizard{options: options, action: "init", project: p, operation: options.Operation, quick: options.Quick, steps: projectSteps}
+	m := projectWizard(p, options)
 	err := m.run()
 	return m.request(), err
 }
@@ -202,6 +205,13 @@ func (m *wizard) open() {
 		v, hint = m.project.Module, m.project.ProjectName
 	case starter:
 		id = m.project.Template
+	case scenario:
+		id = m.project.Scenario
+		if m.action == "scenarios" {
+			id = m.choice
+		}
+	case scenarioProfile:
+		id = m.profile
 	case transport:
 		id = m.project.Transport
 	case database:
@@ -277,10 +287,12 @@ func (m *wizard) begin(action string, steps []step) {
 	m.goTo(0)
 }
 func (m *wizard) chooseHome(id string) error {
-	m.operation, m.quick = "", false
+	m.operation, m.quick, m.profile = "", false, ""
 	switch id {
 	case "quick":
 		m.begin(id, []step{profiles})
+	case "scenarios":
+		m.openScenarios()
 	case "init", "browse", "discover":
 		m.project, _ = scaffold.Preset("worker")
 		switch id {
@@ -315,14 +327,19 @@ func (m *wizard) chooseHome(id string) error {
 		m.topic = ""
 		m.begin(id, []step{contracts, topicActions})
 	case "receipt":
-		if m.options.Current == nil || !m.options.Current.Submissions() {
-			return errors.New("this service has no order or job receipts")
+		if m.options.Current == nil || m.options.Current.SubmissionPath() == "" {
+			return errors.New("this service has no order, job or operation receipts")
 		}
 		m.receiptPath, m.requestID = "", ""
 		m.begin(id, []step{receiptID, submissionID, review})
 	case "smoke":
 		if smokeTarget(m.options.Current).route == "" {
 			return errors.New("this service has no supported live smoke test")
+		}
+		m.begin(id, []step{review})
+	case "exercise":
+		if m.options.Current == nil || m.options.Current.ScenarioPath() == "" {
+			return errors.New("this service has no scenario exercise")
 		}
 		m.begin(id, []step{review})
 	case "stack":
@@ -395,6 +412,20 @@ func (m *wizard) next() error {
 		return m.chooseHome(selected.id)
 	case profiles:
 		return m.startProfile(selected.id)
+	case scenario:
+		if m.action == "scenarios" {
+			m.choice = selected.id
+			m.goTo(1)
+			return nil
+		}
+		m.project.Scenario = selected.id
+	case scenarioProfile:
+		if m.action == "scenarios" {
+			return m.startScenario(selected.id)
+		}
+		if err := m.changeProfile(selected.id); err != nil {
+			return err
+		}
 	case environment:
 		if m.input.Focused() {
 			return m.saveSetting(value)
@@ -525,7 +556,7 @@ func (m *wizard) next() error {
 		m.receiptPath = target
 	case submissionID:
 		if value != "" && !scaffold.ValidRequestID(value) {
-			return errors.New("use the original X-Request-ID, or leave this blank")
+			return errors.New("use the original request ID, or leave this blank")
 		}
 		m.requestID = value
 	case payload:
@@ -591,6 +622,12 @@ func (m *wizard) back() {
 			m.drafts[m.current()] = m.input.Value()
 		}
 		m.goTo(m.index - 1)
+	} else if m.action == "scenarios" {
+		m.leaveScenarios()
+	} else if m.fromHome && m.quick && m.current() == name && m.project.Scenario != "" {
+		m.choice = m.project.Scenario
+		m.begin("scenarios", []step{scenario, scenarioProfile})
+		m.goTo(1)
 	} else if m.fromHome && m.quick && m.current() == name {
 		m.begin("quick", []step{profiles})
 	} else if m.fromHome {

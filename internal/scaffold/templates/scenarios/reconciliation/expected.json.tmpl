@@ -1,0 +1,53 @@
+{
+  "currency": "EUR",
+  "invoiced_cents": 16800,
+  "applied_cents": 13800,
+  "pending_cents": 500,
+  "balance_cents": 3000,
+  "invoices": {
+    "INV-1042": {
+      "amount_cents": 12000,
+      "received_cents": 12000,
+      "balance_cents": 0,
+      "status": "settled"
+    },
+    "INV-1043": {
+      "amount_cents": 4800,
+      "received_cents": 1800,
+      "balance_cents": 3000,
+      "status": "partial"
+    },
+    "INV-1044": {
+      "amount_cents": 0,
+      "received_cents": 500,
+      "balance_cents": 0,
+      "status": "awaiting_invoice"
+    }
+  },
+  "receipts": {
+    "RCPT-801": {
+      "invoice_ref": "INV-1042",
+      "amount_cents": 3000
+    },
+    "RCPT-802": {
+      "invoice_ref": "INV-1042",
+      "amount_cents": 9000,
+      "reversed_by": "REV-91"
+    },
+    "RCPT-803": {
+      "invoice_ref": "INV-1042",
+      "amount_cents": 9000
+    },
+    "RCPT-804": {
+      "invoice_ref": "INV-1043",
+      "amount_cents": 1800
+    },
+    "RCPT-805": {
+      "invoice_ref": "INV-1044",
+      "amount_cents": 500
+    }
+  },
+  "reversals": {
+    "REV-91": "RCPT-802"
+  }
+}

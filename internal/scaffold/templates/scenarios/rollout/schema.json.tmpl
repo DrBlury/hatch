@@ -1,0 +1,17 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "description": "Use plan with actor, baseline and release. Use approve with actor. Start takes no fields. Observe requires percent, sequence, requests and errors. Promote requires percent. Rollback requires percent and actor. Omit every field unrelated to the selected action.",
+  "required": ["action"],
+  "properties": {
+    "action": {"type": "string", "enum": ["plan", "approve", "start", "observe", "promote", "rollback"]},
+    "baseline": {"type": "string", "pattern": "^[a-z][a-z0-9._-]{0,47}$", "minLength": 1, "maxLength": 48, "description": "Current stable version."},
+    "release": {"type": "string", "pattern": "^[a-z][a-z0-9._-]{0,47}$", "minLength": 1, "maxLength": 48, "description": "Candidate version, different from baseline."},
+    "actor": {"type": "string", "pattern": "^[a-z][a-z0-9._-]{0,47}$", "minLength": 1, "maxLength": 48, "description": "Demo label for author, reviewer or rollback operator."},
+    "percent": {"type": "integer", "enum": [5, 25, 50, 100], "description": "Current percentage of traffic, including on promotion."},
+    "sequence": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Batch number, starting at one for each stage."},
+    "requests": {"type": "integer", "minimum": 100, "maximum": 100000, "description": "New requests observed in this batch alone."},
+    "errors": {"type": "integer", "minimum": 0, "maximum": 100000, "description": "Failed requests in the batch. Cannot exceed requests."}
+  },
+  "example": {"action": "plan", "actor": "nora", "baseline": "harbor-v1.7.2", "release": "harbor-v1.7.3"}
+}

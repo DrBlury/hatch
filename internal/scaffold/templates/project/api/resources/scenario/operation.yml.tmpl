@@ -1,0 +1,35 @@
+x-hatch-path: /operations/{id}
+get:
+  summary: Read the original submission or its final decision
+  operationId: getOperation
+  tags: [{{.ScenarioInfo.Title}}]
+  parameters:
+    - {name: id, in: path, required: true, schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"}}
+  responses:
+    "200":
+      description: An applied or rejected command
+      content:
+        application/json:
+          schema: {$ref: "../../schemas/_index.yml#/Operation"}
+    "202":
+      description: Accepted and waiting for the worker
+      headers:
+        Retry-After: {schema: {type: string}}
+      content:
+        application/json:
+          schema: {$ref: "../../schemas/_index.yml#/Operation"}
+    "400":
+      description: Invalid input
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}
+    "404":
+      description: Unknown record
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}
+    "503":
+      description: Command journal unavailable
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}

@@ -4,6 +4,11 @@ import (
 	"context"
 	"errors"
 	"sync"
+ {{if .Scenario}}
+ "io"
+ "{{.Module}}/internal/domain"
+ "github.com/drblury/protoflow/journal"
+ {{end}}
 
 	{{if .HasKV}}
 	"{{.Module}}/internal/kv"
@@ -37,6 +42,10 @@ type Producer interface {
 }
 
 type AppLogic struct {
+ {{if .Scenario}}
+ Commands *journal.Journal[domain.Command,domain.State]
+ Preview io.Writer // only for the isolated event runner
+ {{end}}
 	{{if .HasKV}}
 	KV kv.Store
 	{{end}}

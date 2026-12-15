@@ -1,0 +1,43 @@
+# Harbor release control
+
+A fictional team is moving its reservation service from `harbor-v1.7.2` to `harbor-v1.7.3`. Each deployment scope tracks one release from review to completion or rollback. The model records intended traffic and evidence. It never calls a load balancer or deploys software.
+
+## Follow one release
+
+Use `harbor-173` as a fresh scope. Send the commands in `exercise.json` to `POST /deployments/harbor-173/commands`. Give each new decision its own `Idempotency-Key` and reuse that key only for a retry of the same request. Check `GET /operations/{id}` before sending the next command. Use `GET /deployments/harbor-173` to inspect the saved rollout.
+
+| Action | Required fields besides `action` | Decision |
+| --- | --- | --- |
+| `plan` | `actor`, `baseline`, `release` | Name the author and two different versions. |
+| `approve` | `actor` | Two distinct reviewers must approve. The author cannot review. |
+| `start` | None | Move the approved candidate to 5%. |
+| `observe` | `percent`, `sequence`, `requests`, `errors` | Submit one batch of new requests at the active stage. Send zero errors explicitly. |
+| `promote` | `percent` | Advance exactly one stage after enough healthy evidence, or close the final gate. |
+| `rollback` | `percent`, `actor` | Return immediately to the baseline and record the operator. |
+
+The `percent` field always names the **current** stage. A late promotion from 5% cannot accidentally advance the release from 25% to 50%. Labels use 1–48 lowercase ASCII letters, digits, dots, underscores or hyphens and begin with a letter. Reviewer labels illustrate separation of duties within one local bearer app. They provide no identity verification or tenant isolation.
+
+## Read the evidence
+
+| Candidate traffic | Minimum requests at this stage | Successful promotion |
+| ---: | ---: | --- |
+| 5% | 200 | 25% |
+| 25% | 500 | 50% |
+| 50% | 1,000 | 100% |
+| 100% | 2,000 | `completed` |
+
+Each stage requires at least two consecutive batches from sequence 1, no pending gaps and the request volume shown above. Send 100–100,000 requests per batch, with failures between zero and the batch size. A stage accepts sequence numbers 1–64. The next eight positions may arrive in any order. The worker stores future batches in `pending` and advances `applied_through` only over contiguous evidence. Duplicate, stale and excessively early batches are rejected without changing state.
+
+After every committed batch, the worker checks the cumulative failure rate **for this stage**. Exactly 1% passes. Any higher rate immediately rolls back, even during the first batch. Filling a gap checks each newly available batch in turn so later successes cannot hide an earlier breach. Any remaining buffered evidence stays visible but uncounted. Missing evidence blocks promotion until supplied or an operator rolls back.
+
+## What the exercise proves
+
+The author and a repeat reviewer both receive rejections. Batch 2 arrives first and blocks promotion. Once batch 1 arrives, the canary passes with 2 failures in 200 requests. A late 5% batch is rejected at 25%. At that second stage, 6 failures in 500 requests trigger rollback. The observation itself is **applied** with outcome `rolled_back`. The next promotion is rejected.
+
+The saved state ends with `status=rolled_back`, `traffic_percent=0` and `rollback_reason=error_budget_exceeded`. The two stages retain separate totals. To try the healthy path, use a fresh scope, reduce the final 25% batch from five failures to four, then submit two healthy batches of 500 at 50% and two of 1,000 at 100%, promoting after each pair. A completed release remains at 100%. Both terminal states require a fresh scope for another plan.
+
+## Extending the model
+
+The worker verifies the saved approvals, gate order, sample counts and reorder window before each decision. A damaged snapshot returns `ErrInvalidState` and leaves the command pending. Restore the last consistent snapshot before retrying. When changing the gate table, finish active releases under their original policy or migrate the saved stages explicitly.
+
+Before connecting real systems, bind reviewers to authenticated identities, verify the source of each telemetry batch and reconcile intended traffic with observed routing. For time-based evidence deadlines, submit an explicit expiry command from a scheduler so replaying the same command history yields the same result.

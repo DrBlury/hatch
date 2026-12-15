@@ -1,0 +1,20 @@
+version: 1
+name: warehouse
+module: example.com/warehouse
+template: minimal
+scenario: inventory
+transport: channel
+database: sqlite
+kv: bbolt
+runtime:
+  auth: bearer
+  auto_ports: true
+features:
+  examples: false
+  simulator: false
+  api: true
+  probes: true
+  database: true
+  otel: false
+  metrics: true
+  dashboard: true

@@ -1,0 +1,65 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "description": "Reconcile one invoice or receipt. Use a new HTTP key for a new submission. Replaying a business reference with identical details leaves the account unchanged.",
+  "required": [
+    "action",
+    "invoice_ref",
+    "currency",
+    "amount_cents"
+  ],
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "issue_invoice",
+        "record_receipt",
+        "reverse_receipt"
+      ]
+    },
+    "invoice_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$",
+      "description": "Invoice identifier. An early receipt reserves this reference until the invoice arrives."
+    },
+    "receipt_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$",
+      "description": "Required for receipts and reversals. Omit for invoice issues."
+    },
+    "reversal_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$",
+      "description": "Required only to reverse a receipt. Each reference identifies one full reversal."
+    },
+    "currency": {
+      "type": "string",
+      "enum": [
+        "EUR",
+        "GBP",
+        "USD"
+      ],
+      "description": "The first accepted command establishes the currency for this account."
+    },
+    "amount_cents": {
+      "type": "integer",
+      "format": "int64",
+      "minimum": 1,
+      "maximum": 100000000,
+      "description": "Positive whole cents. A reversal repeats the full original receipt amount."
+    }
+  },
+  "example": {
+    "action": "record_receipt",
+    "invoice_ref": "INV-1042",
+    "receipt_ref": "RCPT-801",
+    "currency": "EUR",
+    "amount_cents": 3000
+  }
+}

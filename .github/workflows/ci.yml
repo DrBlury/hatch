@@ -46,7 +46,7 @@ jobs:
       - name: Check formatting and module files
         if: matrix.os == 'ubuntu-latest' && matrix.go == '1.26.x'
         run: |
-          test -z "$(gofmt -l cmd commands internal)"
+          test -z "$(gofmt -l cmd commands internal tools/banner)"
           go mod tidy -diff
 
   compose:
@@ -58,10 +58,10 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: "1.26.x"
-      - name: Test real transports and MongoDB recovery
+      - name: Test live transports, MongoDB and SQL command recovery
         env:
           HATCH_TEST_COMPOSE: ${{ github.event_name == 'workflow_dispatch' && 'all' || 'sqlite,nats,nats-jetstream,http' }}
-        run: go test -count=1 -timeout=30m -run '^Test(ComposeStacks|BackendProfile)$' -v ./internal/commands
+        run: go test -count=1 -timeout=30m -run '^Test(ComposeStacks|BackendProfile|ScenarioBackend)$' -v ./internal/commands
 
   storage:
     name: Databases, key-value stores and tools
@@ -95,6 +95,12 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: tests/browser/package-lock.json
+      - name: Enable the SQLite driver in the generated inventory service
+        run: |
+          if ! command -v cc >/dev/null || ! test -f /usr/include/stdlib.h; then
+            apt-get update
+            apt-get install -y --no-install-recommends gcc libc6-dev
+          fi
       - run: npm ci --ignore-scripts
         working-directory: tests/browser
       - run: npm test

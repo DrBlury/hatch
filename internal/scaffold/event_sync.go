@@ -47,6 +47,9 @@ func CheckEvents(dir string, plan Files) error {
 	if plan[apiHandlers+"/api.go"] != nil {
 		folders = append(folders, apiHandlers)
 	}
+	if plan["handlers/scenario.go"] != nil {
+		folders = append(folders, "internal/app")
+	}
 	if plan["internal/simulator/simulator.go"] != nil {
 		folders = append(folders, "internal/simulator")
 	}
@@ -91,12 +94,41 @@ func CheckEvents(dir string, plan Files) error {
 				return fmt.Errorf("check the route and publisher in %s, expected topic %q from %s", pub.function, pub.topic, Manifest)
 			}
 		}
-		return nil
+		return plan.checkScenarioEvents(got, actual)
 	})
 	if err != nil {
 		return err
 	}
 	return CheckWiring(dir, Files{registry: plan[registry]})
+}
+
+// Hand-written registrations are welcome except on the journal's private
+// channel. The ordinary drift checks above already require the canonical pair.
+func (plan Files) checkScenarioEvents(handlers []registeredHandler, publishers []eventPublisher) error {
+	if plan["handlers/scenario.go"] == nil || plan[Manifest] == nil {
+		return nil
+	}
+	p, err := DecodeProject(plan[Manifest])
+	if err != nil || p.Scenario == "" {
+		return err
+	}
+	topic := p.ScenarioTopic()
+	var consumer, relay bool
+	for _, h := range handlers {
+		if h.publish == topic || (h.consume == topic && consumer) {
+			return p.reservedTopicError("handler " + h.name)
+		}
+		consumer = consumer || h.consume == topic
+	}
+	for _, pub := range publishers {
+		if pub.topic == topic {
+			if relay {
+				return p.reservedTopicError("additional publishers")
+			}
+			relay = true
+		}
+	}
+	return nil
 }
 
 type eventPublisher struct {
@@ -124,7 +156,7 @@ func (f Files) eventPublishers() ([]eventPublisher, error) {
 	var found []eventPublisher
 	for _, name := range f.Names() {
 		dir := path.Dir(name)
-		if (dir != apiHandlers && dir != "internal/simulator") || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+		if (dir != apiHandlers && dir != "internal/simulator" && (dir != "internal/app" || f["handlers/scenario.go"] == nil)) || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
 		file, err := parser.ParseFile(token.NewFileSet(), name, f[name], parser.SkipObjectResolution)

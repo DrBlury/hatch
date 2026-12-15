@@ -18,7 +18,11 @@ import (
 
 func terminalOptions(cmd *cobra.Command, dry bool) ui.Options {
 	still, _ := cmd.Flags().GetBool("no-motion")
-	return ui.Options{Context: cmd.Context(), Version: cmd.Root().Version, NoMotion: still || os.Getenv("HATCH_NO_MOTION") != "", DryRun: dry, Preview: preview}
+	profile, _ := cmd.Flags().GetString("profile")
+	if profile == "" && cmd.Flags().Changed("scenario") {
+		profile = "local"
+	}
+	return ui.Options{Context: cmd.Context(), Version: cmd.Root().Version, Profile: profile, NoMotion: still || os.Getenv("HATCH_NO_MOTION") != "", DryRun: dry, Preview: preview}
 }
 
 // Preview uses the same generation functions and collision checks as a write.
@@ -100,6 +104,8 @@ func launch(cmd *cobra.Command, _ []string) error {
 		sub = statusCmd()
 	case "smoke":
 		sub = smokeCmd()
+	case "exercise":
+		sub = exerciseCmd()
 	case "diff":
 		sub = diffCmd()
 	case "receipt":

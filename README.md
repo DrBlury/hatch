@@ -1,4 +1,9 @@
-# ![Hatch](assets/banner.jpg)
+<h1 align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/banner.jpg">
+    <img src="assets/banner.gif" width="100%" alt="Hatch · An ASCII capsule opens around a rotating command prompt">
+  </picture>
+</h1>
 
 [![CI](https://github.com/DrBlury/hatch/actions/workflows/ci.yml/badge.svg)](https://github.com/DrBlury/hatch/actions/workflows/ci.yml)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/drblury/hatch?filename=go.mod)](https://go.dev/)
@@ -6,14 +11,7 @@
 
 **Go from an empty directory to a running Go service in one command.** Hatch builds the [APIWeaver](https://github.com/DrBlury/apiweaver) HTTP API, [Protoflow](https://github.com/DrBlury/protoflow) handlers, storage, local infrastructure and tests. The result is a Go module you own, with a recipe you can share.
 
-[Quick start](#quick-start) · [Follow an order](docs/WORKFLOW.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Local setup](docs/SETUP.md) · [Starters](#choose-a-starter) · [Integrations](docs/INTEGRATIONS.md) · [Recipes](#reuse-a-recipe) · [Guide](docs/GETTING_STARTED.md)
-
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="assets/terminal.png">
-  <img src="assets/terminal.gif" alt="Hatch builds a storefront with NATS JetStream, PostgreSQL and Redis and previews the project before creating it">
-</picture>
-
-*The terminal builder in action. Choose Quick start, edit the local setup and press `Ctrl+R` to review. Inspect the file list with `f`.*
+[Quick start](#quick-start) · [Business scenarios](#run-a-business-scenario) · [Follow an order](docs/WORKFLOW.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Local setup](docs/SETUP.md) · [Starters](#choose-a-starter) · [Integrations](docs/INTEGRATIONS.md) · [Recipes](#reuse-a-recipe) · [Guide](docs/GETTING_STARTED.md)
 
 ## Quick start
 
@@ -34,7 +32,36 @@ Choose **Quick start** and name your service. Review the infrastructure, edit se
 
 The profiles include an orders API with bearer authentication, health probes, metrics and a live dashboard. Each project gets its own random credentials and free local ports. Native SQLite needs a C compiler. The container stacks need Docker Compose v2.
 
-### Place an order
+## Run a business scenario
+
+Can two orders reserve the last unit? What if payment arrives before the invoice? Generate a service that answers these questions with a working API, a SQL journal, Go tests and an executable case study.
+
+```sh
+hatch scenarios
+hatch init warehouse --scenario inventory --profile backend --up
+cd warehouse
+hatch exercise --scope trial-01
+hatch exercise --check trial-01
+```
+
+The first run sends **16 commands** through APIWeaver and Protoflow. It verifies the original receipt on retry, a conflict on changed input, 12 applied operations and four expected rejections. The second run reads the history, receipts and final stock again. Run `hatch down` to stop the stack.
+
+| Choose a scenario | Decisions you can inspect | Applied / rejected |
+| --- | --- | ---: |
+| [`inventory`](examples/inventory.yaml) | Hold multiple SKUs together, replenish after a shortage and catch a cancellation that arrives before the order. | 12 / 4 |
+| [`reconciliation`](examples/reconciliation.yaml) | Allocate early EUR payments, reverse receipts and protect the balance against duplicates and overpayment. | 11 / 4 |
+| [`rollout`](examples/rollout.yaml) | Collect independent approvals, order telemetry batches and simulate rollback when a canary exceeds its error budget. | 9 / 5 |
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/warehouse.png">
+  <img src="assets/terminal.gif" alt="Hatch previews warehouse reservations, invoice reconciliation and canary releases, then reviews a warehouse service on JetStream, PostgreSQL and Redis">
+</picture>
+
+*In `hatch`, choose **Business scenarios**, pick the workflow and infrastructure, then inspect the planned files with `f`. For a native run with SQLite, use `--profile local --dev` and run `hatch exercise` in a second terminal.*
+
+[Read the walkthrough](docs/SCENARIOS.md) for individual API calls, recovery after outages and a guide to adding new rules.
+
+## Place an order
 
 ```sh
 hatch init storefront --profile backend --with-simulator --secret SESSION_KEY --up
@@ -60,7 +87,7 @@ Run `hatch config` for the dashboard URL and other local addresses. `hatch reque
 
 Stop containers with `hatch down`. Your volumes stay intact. To work on Go code, run `hatch dev --deps`. Press `Tab` for local URLs, `/` to filter logs and `q` to stop. Save an edit to rebuild. A compile error leaves the previous service running.
 
-### Trace a change across the service
+## Trace a change across the service
 
 Open `hatch` inside a project. Search **HTTP routes** for `POST /orders`, choose **Follow event** and inspect the example. Follow the next topic or choose **Try locally** to edit the payload and run the actual handlers on an isolated channel.
 
@@ -75,7 +102,7 @@ hatch contracts
 
 The [order walkthrough](docs/WORKFLOW.md) connects both browser explorers to the CLI. The [event guide](docs/EVENTS.md) shows how to add a publisher, export OpenAPI and AsyncAPI documents and test custom handlers. For an existing service, [compare it with current templates](docs/UPGRADING.md) before merging changes.
 
-### Tune the setup
+## Tune the setup
 
 ```sh
 hatch setup -i
@@ -179,4 +206,4 @@ Every new module includes its own `CONTRIBUTING.md`, CI workflow and embedded co
 
 Use `go test -short ./...` for a fast generator check. The full suite also builds and exercises generated modules. Use `task integration` for live transports and `task stores` for databases, key-value stores and tools. See the [contributing guide](CONTRIBUTING.md) for individual transports, CI and snapshot builds.
 
-[Architecture](docs/ARCHITECTURE.md) · [MIT license](LICENSE) · [Protoflow](https://github.com/DrBlury/protoflow) · [APIWeaver](https://github.com/DrBlury/apiweaver)
+[Architecture](docs/ARCHITECTURE.md) · [How the ASCII animation works](tools/banner/README.md) · [MIT license](LICENSE) · [Protoflow](https://github.com/DrBlury/protoflow) · [APIWeaver](https://github.com/DrBlury/apiweaver)

@@ -1,0 +1,18 @@
+[
+  {"command":{"action":"receive","receipt_id":"IN-51","items":[{"sku":"HUB-4","quantity":20},{"sku":"USB-C-2M","quantity":12}]},"state":"applied","outcome":"received"},
+  {"command":{"action":"receive","receipt_id":"IN-51","items":[{"sku":"USB-C-2M","quantity":12},{"sku":"HUB-4","quantity":20}]},"state":"applied","outcome":"already_received"},
+  {"command":{"action":"receive","receipt_id":"IN-51","items":[{"sku":"HUB-4","quantity":21}]},"state":"rejected"},
+  {"command":{"action":"hold","reservation_id":"SO-1001","items":[{"sku":"HUB-4","quantity":2},{"sku":"USB-C-2M","quantity":4}]},"state":"applied","outcome":"held"},
+  {"command":{"action":"hold","reservation_id":"SO-1002","items":[{"sku":"HUB-4","quantity":6},{"sku":"USB-C-2M","quantity":10}]},"state":"rejected"},
+  {"command":{"action":"receive","receipt_id":"IN-52","items":[{"sku":"USB-C-2M","quantity":8}]},"state":"applied","outcome":"received"},
+  {"command":{"action":"hold","reservation_id":"SO-1002","items":[{"sku":"HUB-4","quantity":6},{"sku":"USB-C-2M","quantity":10}]},"state":"applied","outcome":"held"},
+  {"command":{"action":"confirm","reservation_id":"SO-1001"},"state":"applied","outcome":"confirmed"},
+  {"command":{"action":"release","reservation_id":"SO-1002"},"state":"applied","outcome":"released"},
+  {"command":{"action":"confirm","reservation_id":"SO-1001"},"state":"applied","outcome":"already_confirmed"},
+  {"command":{"action":"cancel","reservation_id":"SO-1001"},"state":"rejected"},
+  {"command":{"action":"cancel","reservation_id":"SO-1003"},"state":"applied","outcome":"cancelled"},
+  {"command":{"action":"hold","reservation_id":"SO-1003","items":[{"sku":"HUB-4","quantity":1}]},"state":"rejected"},
+  {"command":{"action":"hold","reservation_id":"SO-1004","items":[{"sku":"HUB-4","quantity":3},{"sku":"USB-C-2M","quantity":2}]},"state":"applied","outcome":"held"},
+  {"command":{"action":"hold","reservation_id":"SO-1005","items":[{"sku":"HUB-4","quantity":6},{"sku":"USB-C-2M","quantity":10}]},"state":"applied","outcome":"held"},
+  {"command":{"action":"cancel","reservation_id":"SO-1005"},"state":"applied","outcome":"cancelled"}
+]

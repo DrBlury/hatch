@@ -20,6 +20,9 @@ func ValidRequestID(value string) bool { return requestIDPattern.MatchString(val
 
 // SubmissionPath returns the HTTP collection for the built-in asynchronous workflow.
 func (p Project) SubmissionPath() string {
+	if p.ScenarioPath() != "" {
+		return "/operations"
+	}
 	if !p.Submissions() {
 		return ""
 	}
@@ -34,7 +37,7 @@ func (p Project) SubmissionPath() string {
 func (p Project) ReceiptPath(input string) (string, error) {
 	base := p.SubmissionPath()
 	if base == "" {
-		return "", errors.New("this service has no order or job receipts")
+		return "", errors.New("this service has no order, job or operation receipts")
 	}
 	prefix := base + "/"
 	key := strings.TrimPrefix(input, prefix)

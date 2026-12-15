@@ -78,6 +78,13 @@ func (p Project) renderEvents(out Files) ([]byte, error) {
 		topics.send("example.input", "submit", msg, "POST /examples")
 	}
 
+	if p.Scenario != "" {
+		msg, err := p.scenarioEvent(out)
+		if err != nil {
+			return nil, err
+		}
+		topics.send(p.ScenarioTopic(), "command", msg, "POST "+p.ScenarioPath()+"/{scope}/commands")
+	}
 	schemas, err := p.eventSchemas(out)
 	if err != nil {
 		return nil, err

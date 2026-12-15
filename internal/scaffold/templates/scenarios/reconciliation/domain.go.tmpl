@@ -1,0 +1,283 @@
+// Package domain reconciles invoices and receipts for one fictional account.
+// Each transition runs on the account snapshot supplied by the caller.
+package domain
+
+import (
+	"errors"
+	"regexp"
+)
+
+// ErrInvalidState signals a storage or migration fault. Leave the journal
+// command pending until the saved projection has been repaired.
+var ErrInvalidState = errors.New("invalid saved account state")
+
+const (
+	maxAmountCents  = 100_000_000
+	maxAccountCents = 1_000_000_000
+	maxInvoices     = 64
+	maxReceipts     = 256
+)
+
+var reference = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$`)
+
+// A reversal repeats the original receipt details to guard against reversing
+// a different invoice or amount. References are independent of HTTP retries.
+type Command struct {
+	Action      string `json:"action"`
+	InvoiceRef  string `json:"invoice_ref"`
+	ReceiptRef  string `json:"receipt_ref,omitempty"`
+	ReversalRef string `json:"reversal_ref,omitempty"`
+	Currency    string `json:"currency"`
+	AmountCents int64  `json:"amount_cents"`
+}
+
+func (c Command) Validate() error {
+	if !reference.MatchString(c.InvoiceRef) {
+		return errors.New("provide a valid invoice reference")
+	}
+	if c.AmountCents < 1 || c.AmountCents > maxAmountCents {
+		return errors.New("amount must be between 1 and 100000000 cents")
+	}
+	if c.Currency != "EUR" && c.Currency != "GBP" && c.Currency != "USD" {
+		return errors.New("choose EUR, GBP or USD")
+	}
+	switch c.Action {
+	case "issue_invoice":
+		if c.ReceiptRef != "" || c.ReversalRef != "" {
+			return errors.New("omit receipt and reversal references when issuing an invoice")
+		}
+	case "record_receipt":
+		if !reference.MatchString(c.ReceiptRef) || c.ReversalRef != "" {
+			return errors.New("provide a receipt reference and omit the reversal reference")
+		}
+	case "reverse_receipt":
+		if !reference.MatchString(c.ReceiptRef) || !reference.MatchString(c.ReversalRef) {
+			return errors.New("provide valid receipt and reversal references")
+		}
+	default:
+		return errors.New("unknown reconciliation action")
+	}
+	return nil
+}
+
+// State contains the projection and the business references required for replay.
+// Its zero value is an empty account. Only the first accepted event sets currency.
+type State struct {
+	Currency      string             `json:"currency"`
+	InvoicedCents int64              `json:"invoiced_cents"`
+	AppliedCents  int64              `json:"applied_cents"`
+	PendingCents  int64              `json:"pending_cents"`
+	BalanceCents  int64              `json:"balance_cents"`
+	Invoices      map[string]Invoice `json:"invoices,omitempty"`
+	Receipts      map[string]Receipt `json:"receipts,omitempty"`
+	Reversals     map[string]string  `json:"reversals,omitempty"` // reversal ref → receipt ref
+}
+
+// An amount of zero denotes an invoice that has not arrived yet.
+type Invoice struct {
+	AmountCents   int64  `json:"amount_cents"`
+	ReceivedCents int64  `json:"received_cents"`
+	BalanceCents  int64  `json:"balance_cents"`
+	Status        string `json:"status"`
+}
+
+type Receipt struct {
+	InvoiceRef  string `json:"invoice_ref"`
+	AmountCents int64  `json:"amount_cents"`
+	ReversedBy  string `json:"reversed_by,omitempty"`
+}
+
+// Validate reconstructs the projection from active receipts and invoice face
+// values. Bound every input before adding it, including after a JSON reload.
+func (s State) Validate() error {
+	if len(s.Invoices) > maxInvoices || len(s.Receipts) > maxReceipts || len(s.Reversals) > len(s.Receipts) {
+		return ErrInvalidState
+	}
+	if len(s.Invoices) == 0 && len(s.Receipts) == 0 {
+		if s.Currency != "" {
+			return ErrInvalidState
+		}
+	} else if s.Currency != "EUR" && s.Currency != "GBP" && s.Currency != "USD" {
+		return ErrInvalidState
+	}
+
+	received := make(map[string]int64, len(s.Invoices))
+	reversed := 0
+	for ref, r := range s.Receipts {
+		if !reference.MatchString(ref) || !reference.MatchString(r.InvoiceRef) || r.AmountCents < 1 || r.AmountCents > maxAmountCents {
+			return ErrInvalidState
+		}
+		if r.ReversedBy != "" {
+			if !reference.MatchString(r.ReversedBy) || s.Reversals[r.ReversedBy] != ref {
+				return ErrInvalidState
+			}
+			reversed++
+			continue
+		}
+		if _, ok := s.Invoices[r.InvoiceRef]; !ok {
+			return ErrInvalidState
+		}
+		received[r.InvoiceRef] += r.AmountCents
+	}
+	if reversed != len(s.Reversals) {
+		return ErrInvalidState
+	}
+	var billed, applied, pending int64
+	for ref, inv := range s.Invoices {
+		if !reference.MatchString(ref) || inv.AmountCents < 0 || inv.AmountCents > maxAmountCents {
+			return ErrInvalidState
+		}
+		n := received[ref]
+		if inv.AmountCents == 0 {
+			if n == 0 || n > maxAmountCents {
+				return ErrInvalidState
+			}
+			pending += n
+		} else {
+			if n > inv.AmountCents {
+				return ErrInvalidState
+			}
+			billed += inv.AmountCents
+			applied += n
+		}
+		if inv != invoiceFor(inv.AmountCents, n) {
+			return ErrInvalidState
+		}
+	}
+	if billed > maxAccountCents || pending > maxAccountCents || s.PendingCents != pending || s.InvoicedCents != billed || s.AppliedCents != applied || s.BalanceCents != billed-applied {
+		return ErrInvalidState
+	}
+	return nil
+}
+
+// Apply rejects a conflict before changing any balances or indexes. Exact
+// duplicates remain harmless even after a receipt has been reversed.
+func (s *State) Apply(c Command) (string, error) {
+	if err := s.Validate(); err != nil {
+		return "", err
+	}
+	if err := c.Validate(); err != nil {
+		return "", err
+	}
+	if s.Currency != "" && s.Currency != c.Currency {
+		return "", errors.New("currency differs from the account currency")
+	}
+	invoice, known := s.Invoices[c.InvoiceRef]
+	receipt, recorded := s.Receipts[c.ReceiptRef]
+	if recorded && (receipt.InvoiceRef != c.InvoiceRef || receipt.AmountCents != c.AmountCents) {
+		return "", errors.New("receipt reference conflicts with the original details")
+	}
+	// A reversed early receipt can outlive its placeholder invoice. Replays
+	// must still find its history even after all invoice slots are occupied.
+	if !known && !recorded && c.Action != "reverse_receipt" && len(s.Invoices) >= maxInvoices {
+		return "", errors.New("account invoice limit reached")
+	}
+
+	var outcome string
+	switch c.Action {
+	case "issue_invoice":
+		if invoice.AmountCents == c.AmountCents {
+			return "duplicate", nil
+		}
+		if invoice.AmountCents != 0 {
+			return "", errors.New("invoice reference already has a different amount")
+		}
+		if invoice.ReceivedCents > c.AmountCents {
+			return "", errors.New("pending receipts exceed the invoice amount")
+		}
+		if c.AmountCents > maxAccountCents-s.InvoicedCents {
+			return "", errors.New("account invoice total would exceed the limit")
+		}
+		invoice.AmountCents = c.AmountCents
+		s.InvoicedCents += c.AmountCents
+		s.PendingCents -= invoice.ReceivedCents
+		s.AppliedCents += invoice.ReceivedCents
+		outcome = "invoice_issued"
+		if invoice.ReceivedCents > 0 {
+			outcome = "invoice_matched"
+		}
+
+	case "record_receipt":
+		if recorded {
+			return "duplicate", nil
+		}
+		if len(s.Receipts) >= maxReceipts {
+			return "", errors.New("account receipt history limit reached")
+		}
+		if invoice.AmountCents == 0 {
+			if c.AmountCents > maxAmountCents-invoice.ReceivedCents || c.AmountCents > maxAccountCents-s.PendingCents {
+				return "", errors.New("pending receipts would exceed the limit")
+			}
+			s.PendingCents += c.AmountCents
+			outcome = "receipt_held"
+		} else {
+			if c.AmountCents > invoice.AmountCents-invoice.ReceivedCents {
+				return "", errors.New("receipt exceeds the outstanding invoice balance")
+			}
+			s.AppliedCents += c.AmountCents
+			outcome = "receipt_applied"
+		}
+		invoice.ReceivedCents += c.AmountCents
+		if s.Receipts == nil {
+			s.Receipts = make(map[string]Receipt)
+		}
+		s.Receipts[c.ReceiptRef] = Receipt{InvoiceRef: c.InvoiceRef, AmountCents: c.AmountCents}
+
+	case "reverse_receipt":
+		if !recorded {
+			return "", errors.New("record the original receipt before reversing it")
+		}
+		if original, exists := s.Reversals[c.ReversalRef]; exists {
+			if original == c.ReceiptRef {
+				return "duplicate", nil
+			}
+			return "", errors.New("reversal reference belongs to another receipt")
+		}
+		if receipt.ReversedBy != "" {
+			return "", errors.New("receipt already reversed")
+		}
+		if invoice.AmountCents == 0 {
+			s.PendingCents -= c.AmountCents
+		} else {
+			s.AppliedCents -= c.AmountCents
+		}
+		invoice.ReceivedCents -= c.AmountCents
+		if s.Reversals == nil {
+			s.Reversals = make(map[string]string)
+		}
+		s.Reversals[c.ReversalRef] = c.ReceiptRef
+		receipt.ReversedBy = c.ReversalRef
+		s.Receipts[c.ReceiptRef] = receipt
+		outcome = "receipt_reversed"
+	}
+	s.Currency = c.Currency
+	s.BalanceCents = s.InvoicedCents - s.AppliedCents
+	s.updateInvoice(c.InvoiceRef, invoice)
+	return outcome, nil
+}
+
+func (s *State) updateInvoice(ref string, invoice Invoice) {
+	if s.Invoices == nil {
+		s.Invoices = make(map[string]Invoice)
+	}
+	if invoice.AmountCents == 0 && invoice.ReceivedCents == 0 {
+		delete(s.Invoices, ref)
+		return
+	}
+	s.Invoices[ref] = invoiceFor(invoice.AmountCents, invoice.ReceivedCents)
+}
+
+func invoiceFor(amount, received int64) Invoice {
+	invoice := Invoice{AmountCents: amount, ReceivedCents: received, BalanceCents: max(amount-received, 0)}
+	switch {
+	case invoice.AmountCents == 0:
+		invoice.Status = "awaiting_invoice"
+	case invoice.ReceivedCents == 0:
+		invoice.Status = "open"
+	case invoice.ReceivedCents == invoice.AmountCents:
+		invoice.Status = "settled"
+	default:
+		invoice.Status = "partial"
+	}
+	return invoice
+}

@@ -23,7 +23,15 @@ Keep `.env` private. The recipe and `.env.example` contain shareable defaults. T
 3. Preview scaffolding with `--dry-run`. Commit changes to [hatch.yaml](hatch.yaml), generated code and the [event document](internal/eventcontract/asyncapi.json) together. Preserve handwritten logic when replaying an older service.
 4. Run `hatch contracts` from the module. Inspect the diff and run the checks below. {{if .WithInfraEndpoints}}After rebuilding, `hatch contracts --live` verifies both served documents without sending a write.{{end}}
 
-### Events
+{{if .Scenario}}### Change a business rule
+
+Start with [CASE.md](CASE.md) and a failing test in [internal/domain](internal/domain). Keep the decision deterministic. The [consumer](internal/usecase/scenario.go) runs inside a SQL transaction. A business rejection is final and leaves the prior state unchanged. A broken snapshot must return `ErrInvalidState` and leave the operation pending. Keep network calls and other irreversible side effects outside this transaction.
+
+- Evolve [the HTTP command](api/schemas/requests/Command.yml), the `{{.ScenarioTopic}}` event and their Go types together. Recheck previously persisted messages and snapshots before tightening a rule.
+- Extend [exercise.json](exercise.json) with an accepted action and a meaningful rejection. Derive [expected.json](expected.json) independently, then run `hatch exercise --json` against an isolated database. Restart the service and run `hatch exercise --check <scope>` using the returned scope.
+- Check requests with a repeated key, changed payload, invalid fields and overlapping requests. Reused keys must never create a second operation. Enforce access to both scopes and operation IDs before production use.
+
+{{end}}### Events
 
 [Protoflow](https://github.com/DrBlury/protoflow) registers consumers in [handlers/registry.go](handlers/registry.go). Use one consumer per logical topic. For example, preview a new JSON consumer with `hatch add AuditTrail --type json --consume audit.received --dry-run`.
 

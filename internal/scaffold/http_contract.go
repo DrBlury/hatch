@@ -137,6 +137,7 @@ func CheckHTTPRoutes(planned, actual []HTTPRoute) error {
 	for _, r := range actual {
 		byRoute[r.Method+" "+r.Path] = r
 	}
+	var scenario Project
 	for _, r := range planned {
 		name := r.Method + " " + r.Path
 		current, ok := byRoute[name]
@@ -148,6 +149,21 @@ func CheckHTTPRoutes(planned, actual []HTTPRoute) error {
 		}
 		if current.Auth != r.Auth {
 			return fmt.Errorf("%s has auth %q, expected %q from %s", name, current.Auth, r.Auth, Manifest)
+		}
+		delete(byRoute, name)
+		if r.OperationID == "submitCommand" {
+			p := Project{Scenario: strings.TrimSuffix(r.Publishes, ".commands")}
+			if p.ScenarioPath() != "" && r.Path == p.ScenarioPath()+"/{scope}/commands" {
+				scenario = p
+			}
+		}
+	}
+	if scenario.Scenario != "" {
+		for _, name := range slices.Sorted(maps.Keys(byRoute)) {
+			r := byRoute[name]
+			if err := scenario.checkScenarioRoute(r.Method, r.Path); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

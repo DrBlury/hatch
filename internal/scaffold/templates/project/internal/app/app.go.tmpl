@@ -6,7 +6,7 @@ import (
 	{{if .WithAPIWeaver}}
 	"net"
 	{{end}}
-	{{if .WithSimulator}}
+	{{if or .WithSimulator .Scenario}}
 	"sync"
 	{{end}}
 
@@ -24,6 +24,10 @@ import (
 	"{{.Module}}/internal/usecase"
 
 	"github.com/drblury/protoflow"
+ {{if .Scenario}}
+ "github.com/drblury/protoflow/journal"
+ "{{.Module}}/internal/domain"
+ {{end}}
 )
 
 // Run owns the lifetime of the router, listeners and optional dependencies.
@@ -59,6 +63,13 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 	}
 	{{end}}
 	logic := usecase.NewAppLogic(store)
+ {{if .Scenario}}
+ logic.Commands,err=journal.Open[domain.Command,domain.State](ctx,db.DB,journal.Config{
+  Dialect: journal.{{if .PQ}}Postgres{{else}}SQLite{{end}},Topic:"{{.ScenarioTopic}}",
+  OnError: func(error){logger.Warn("Command delivery deferred. Check the broker, database and pending operations.")},
+ })
+ if err!=nil{return err}
+ {{end}}
 	{{if .HasKV}}
 	keys, err := kv.Open(ctx, cfg.KVURL, cfg.Name)
 	if err != nil {
@@ -94,8 +105,14 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 	logic.Producer = worker
 	logger.Info("Application API starting", "address", listener.Addr().String())
 	{{end}}
-	{{if .WithSimulator}}
-	var background sync.WaitGroup
+	{{if or .WithSimulator .Scenario}}
+ var background sync.WaitGroup
+ {{end}}
+ {{if .Scenario}}
+ // Join the relay before closing SQL. A pending operation survives a restart.
+ background.Go(func(){ _=logic.Commands.Run(ctx,worker) })
+ {{end}}
+ {{if .WithSimulator}}
 	background.Go(func() { simulator.Run(ctx, logic, cfg.SimulatorInterval, logger) })
 	{{end}}
 	logger.Info("Starting event service", "transport", cfg.Protoflow.PubSubSystem)
@@ -108,7 +125,7 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 	}
 	{{end}}
 	cancel()
-	{{if .WithSimulator}}
+	{{if or .WithSimulator .Scenario}}
 	background.Wait()
 	{{end}}
 	logger.Info("Event service stopped")

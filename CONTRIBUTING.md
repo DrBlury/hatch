@@ -38,6 +38,15 @@ Keep the generator independent of the current working tree. Templates ship insid
 4. Include a starter with the feature disabled. Open the smallest supported terminal and test keyboard navigation with motion disabled. Keep tokens out of logs, screenshots, example files and command arguments.
 5. Check the generated module in isolation, including its [embedded contract tests](internal/scaffold/templates/project/internal/eventcontract/contract_test.go.tmpl). Document migration steps for services already using the previous release.
 
+## Extend a business case
+
+Read the [case guide](docs/SCENARIOS.md) and start in [templates/scenarios](internal/scaffold/templates/scenarios). Add the command schema, decision rules, tests, independent expected state and readable case description together. Validate state after a JSON round trip and check that a rejected command cannot partially update a projection. Include one boundary where changing an input flips the decision.
+
+- Recheck maximum command sizes and topic reservations. Review the [transport size test](internal/scaffold/scenario_limits_test.go) when adding fields.
+- Generate a native service, run `hatch exercise --scope trial` and check the same scope after a restart. Verify a changed rejected command fails history verification.
+- Add a shareable recipe without credentials under [examples](examples) and keep the catalog, CLI, terminal description and tests consistent.
+- For visual changes, see [the renderer](tools/banner/README.md). Check a narrow terminal, a wide terminal, both background palettes, `--no-motion` and `--no-color`.
+
 ## Test local library changes
 
 Install your Hatch checkout and run these commands from its root. The example assumes neighboring APIWeaver and Protoflow checkouts. Point the first two variables at the exact source revisions you intend to test.
@@ -82,7 +91,7 @@ task stores STORES=sqlite,postgres
 task stores
 ```
 
-The equivalent Go command for the full matrix is `HATCH_TEST_COMPOSE=all go test -count=1 -timeout=30m -run '^Test(ComposeStacks|BackendProfile)$' -v ./internal/commands`. The SQLite transport case starts MongoDB, tests concurrent updates and verifies persistence through a service restart.
+The equivalent Go command for the full matrix is `HATCH_TEST_COMPOSE=all go test -count=1 -timeout=30m -run '^Test(ComposeStacks|BackendProfile|ScenarioBackend)$' -v ./internal/commands`. The JetStream selection also queues a complete warehouse exercise during outages, verifies the same receipts after live reconnect and cold restart, and tests concurrent demand for the final unit. The SQLite transport case starts MongoDB, tests concurrent updates and verifies persistence through a service restart.
 
 `HATCH_TEST_STORES=all go test -count=1 -timeout=40m -run '^TestStorageStacks$' -v ./internal/commands` runs the [storage and tools](docs/INTEGRATIONS.md) tests. Choose a subset with a comma-separated list of `sqlite`, `postgres`, `mysql`, `mariadb`, `cockroachdb`, `mongodb` and `tools`. Each database is paired with a key-value adapter. The tools case exercises local mail, object storage, traces, metrics and web interfaces.
 
@@ -101,7 +110,7 @@ HATCH_TEST_BROWSER=chromium,firefox,webkit npm test
 
 To test local checkouts, set `HATCH_TEST_APIWEAVER_DIR` and `HATCH_TEST_PROTOFLOW_DIR` to their absolute paths for `npm test`. These overrides affect only the temporary service. Repeat without them to check what developers install.
 
-The default engine is Chromium. CI runs all three engines in the official Playwright image. When upgrading Playwright, update the matching image tag and digest in [ci.yml](.github/workflows/ci.yml) with the lockfile. The suite builds Hatch, generates a service, creates a fresh browser context for each screen size, runs dashboard and API interactions and rejects external asset requests. On macOS keep the normal login home. The suite skips WebKit when the default user keychain is unavailable.
+The default engine is Chromium. CI runs all three engines in the official Playwright image. When upgrading Playwright, update the matching image tag and digest in [ci.yml](.github/workflows/ci.yml) with the lockfile. The suite builds Hatch, generates a storefront and a warehouse, creates a fresh browser context for each screen size, runs dashboard and API interactions and rejects external asset requests. Install a C compiler and enable cgo for the SQLite case. Browser checks include real command submissions, key reuse, conflicts and insufficient stock. On macOS keep the normal login home. The suite skips WebKit when the default user keychain is unavailable.
 
 ### Packaging
 

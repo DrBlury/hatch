@@ -1,0 +1,14 @@
+type: object
+description: A durable submission and the last committed decision for it
+required: [id, scope, sequence, correlation_id, state, attempts, accepted_at_ms]
+properties:
+  id: {type: string}
+  scope: {type: string}
+  sequence: {type: integer, format: int64, minimum: 1}
+  state: {type: string, enum: [pending, applied, rejected]}
+  outcome: {type: string, description: Business outcome of an applied command}
+  reason: {type: string, description: Safe reason for a business rejection}
+  attempts: {type: integer, format: int64, minimum: 0, description: Number of publication leases}
+  correlation_id: {type: string, description: Original submission request ID}
+  accepted_at_ms: {type: integer, format: int64, description: Admission time in Unix milliseconds}
+  decided_at_ms: {type: integer, format: int64, description: Decision time in Unix milliseconds}

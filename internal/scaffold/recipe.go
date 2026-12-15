@@ -24,6 +24,7 @@ type Project struct {
 	ProjectName string   `yaml:"name" json:"name"`
 	Module      string   `yaml:"module" json:"module"`
 	Template    string   `yaml:"template" json:"template"`
+	Scenario    string   `yaml:"scenario,omitempty" json:"scenario,omitempty"`
 	Transport   string   `yaml:"transport" json:"transport"`
 	Database    string   `yaml:"database,omitempty" json:"database,omitempty"`
 	KV          string   `yaml:"kv,omitempty" json:"kv,omitempty"`
@@ -98,6 +99,9 @@ func (p Project) Broker() bool {
 	return slices.Contains([]string{"nats", "nats-jetstream", "kafka", "rabbitmq", "postgres", "aws"}, p.Transport)
 }
 func (p Project) Description() string {
+	if p.Scenario != "" {
+		return p.ScenarioInfo().Description
+	}
 	for _, s := range Starters {
 		if s.Name == p.Template {
 			return s.Description
@@ -135,6 +139,9 @@ func (p Project) Validate() error {
 		return err
 	}
 	if _, err := Preset(p.Template); err != nil {
+		return err
+	}
+	if err := p.validateScenario(); err != nil {
 		return err
 	}
 	if !slices.Contains(serviceconfig.Transports, p.Transport) {

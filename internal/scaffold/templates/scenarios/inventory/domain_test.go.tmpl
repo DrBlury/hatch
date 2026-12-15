@@ -1,0 +1,252 @@
+package domain
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func receipt(id string, items ...Item) Command {
+	return Command{Action: "receive", ReceiptID: id, Items: items}
+}
+
+func reserve(action, id string, items ...Item) Command {
+	return Command{Action: action, ReservationID: id, Items: items}
+}
+
+func snapshot(t *testing.T, s State) []byte {
+	t.Helper()
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// An empty expected outcome means a business rejection. Check the entire
+// snapshot, including replay history, before loading the next transaction.
+func step(t *testing.T, s *State, c Command, want string) {
+	t.Helper()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, *s)
+	got, err := s.Apply(c)
+	if got != want || (err != nil) != (want == "") {
+		t.Fatalf("%+v: got %q, %v, want %q", c, got, err, want)
+	}
+	after := snapshot(t, *s)
+	if (err != nil || strings.HasPrefix(got, "already_")) && !bytes.Equal(before, after) {
+		t.Fatalf("rejection or retry mutated state: %s -> %s", before, after)
+	}
+	var loaded State
+	if err := json.Unmarshal(after, &loaded); err != nil {
+		t.Fatal(err)
+	}
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("invalid saved warehouse after %s: %v", c.Action, err)
+	}
+	*s = loaded
+	checkStock(t, loaded)
+}
+
+func checkStock(t *testing.T, s State) {
+	t.Helper()
+	want := make(map[string]Balance)
+	for _, lines := range s.Receipts {
+		for _, line := range lines {
+			b := want[line.SKU]
+			b.Available += line.Quantity
+			want[line.SKU] = b
+		}
+	}
+	for _, r := range s.Reservations {
+		for _, line := range r.Items {
+			b := want[line.SKU]
+			switch r.Status {
+			case "held":
+				b.Available -= line.Quantity
+				b.Held += line.Quantity
+			case "confirmed":
+				b.Available -= line.Quantity
+				b.Committed += line.Quantity
+			case "released", "cancelled":
+			default:
+				t.Fatal("unknown reservation state")
+			}
+			if b.Available < 0 {
+				t.Fatal("over-allocated stock")
+			}
+			want[line.SKU] = b
+		}
+	}
+	if !maps.Equal(s.Stock, want) {
+		t.Fatalf("balances %v disagree with ledger %v", s.Stock, want)
+	}
+}
+
+func TestWarehouse(t *testing.T) {
+	var s State
+	hub, cable := Item{"HUB-4", 20}, Item{"USB-C-2M", 12}
+	order := []Item{{"HUB-4", 6}, {"USB-C-2M", 10}}
+	for _, tc := range []struct {
+		c    Command
+		want string
+	}{
+		{receipt("IN-51", hub, cable), "received"},
+		{receipt("IN-51", cable, hub), "already_received"},
+		{receipt("IN-51", hub), ""},
+		{reserve("hold", "SO-1001", Item{"HUB-4", 2}, Item{"USB-C-2M", 4}), "held"},
+		{reserve("hold", "SO-1001", Item{"USB-C-2M", 4}, Item{"HUB-4", 2}), "already_held"},
+		{reserve("hold", "SO-1001", Item{"HUB-4", 1}), ""},
+		{reserve("hold", "SO-1002", order...), ""}, // enough hubs but two cables short
+		{receipt("IN-52", Item{"USB-C-2M", 8}), "received"},
+		{reserve("hold", "SO-1002", order...), "held"},
+		{reserve("confirm", "SO-1001"), "confirmed"},
+		{reserve("release", "SO-1002"), "released"},
+		{reserve("release", "SO-1002"), "already_released"},
+		{reserve("confirm", "SO-1002"), ""},
+		{reserve("confirm", "SO-1001"), "already_confirmed"},
+		{reserve("cancel", "SO-1001"), ""},
+		{reserve("release", "SO-1001"), ""},
+		{reserve("hold", "SO-1002", order...), ""},
+		{reserve("cancel", "SO-1003"), "cancelled"},
+		{reserve("hold", "SO-1003", order...), ""},
+		{reserve("confirm", "unknown"), ""},
+		{reserve("release", "unknown"), ""},
+		{reserve("hold", "SO-1004", Item{"HUB-4", 3}, Item{"USB-C-2M", 2}), "held"},
+		{reserve("hold", "SO-1005", order...), "held"},
+		{reserve("cancel", "SO-1005"), "cancelled"},
+		{reserve("cancel", "SO-1005"), "already_cancelled"},
+		{reserve("confirm", "SO-1005"), ""},
+	} {
+		step(t, &s, tc.c, tc.want)
+	}
+	if s.Stock["HUB-4"] != (Balance{15, 3, 2}) || s.Stock["USB-C-2M"] != (Balance{14, 2, 4}) {
+		t.Fatalf("unexpected final stock: %v", s.Stock)
+	}
+}
+
+func TestInvalidCommands(t *testing.T) {
+	item := Item{"KIT", 1}
+	for _, c := range []Command{
+		{}, {Action: "untrusted-input"}, receipt("", item), receipt("bad id", item),
+		receipt("R"), receipt("R", item, item), receipt("R", make([]Item, maxItems+1)...),
+		receipt("R", Item{"lowercase", 1}), receipt("R", Item{strings.Repeat("X", 41), 1}),
+		receipt("R", Item{"X", 0}), receipt("R", Item{"X", -1}), receipt("R", Item{"X", math.MaxInt64}),
+		{Action: "receive", ReservationID: "A", ReceiptID: "B", Items: []Item{item}},
+		{Action: "hold", ReservationID: "A", ReceiptID: "B", Items: []Item{item}},
+		reserve("hold", "A"), reserve("hold", strings.Repeat("x", 65), item),
+		reserve("confirm", ""), reserve("confirm", "A", item), reserve("cancel", "A", item),
+		{Action: "release", ReservationID: "A", Items: []Item{}},
+	} {
+		var s State
+		if c.Validate() == nil {
+			t.Fatalf("accepted invalid command %+v", c)
+		}
+		if got, err := s.Apply(c); err == nil || got != "" || strings.Contains(err.Error(), "untrusted-input") ||
+			s.Stock != nil || s.Receipts != nil || s.Reservations != nil {
+			t.Fatalf("unsafe rejection of %+v: %q, %v", c, got, err)
+		}
+	}
+}
+
+func TestCallerOwnsItsItems(t *testing.T) {
+	var s State
+	items := []Item{{"Z", 5}, {"A", 3}}
+	before := slices.Clone(items)
+	for _, c := range []Command{receipt("R", items...), reserve("hold", "H", items...)} {
+		if _, err := s.Apply(c); err != nil || !slices.Equal(items, before) {
+			t.Fatalf("changed caller input or failed: %v", err)
+		}
+	}
+	items[0].Quantity = 99
+	step(t, &s, receipt("R", before...), "already_received")
+	step(t, &s, reserve("confirm", "H"), "confirmed")
+}
+
+func TestCapacityAndOverflow(t *testing.T) {
+	var s State
+	add := func(c Command) {
+		t.Helper()
+		if _, err := s.Apply(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < maxUnits/maxQuantity; i++ {
+		add(receipt(fmt.Sprintf("R%d", i), Item{"Z", maxQuantity}))
+	}
+	step(t, &s, receipt("overflow", Item{"A", 1}, Item{"Z", 1}), "")
+	for i := 1; i < maxSKUs; i++ {
+		add(receipt(fmt.Sprintf("S%d", i), Item{fmt.Sprintf("P%d", i), 1}))
+	}
+	step(t, &s, receipt("too-many", Item{"P1", 1}, Item{"Y", 1}), "")
+	for len(s.Receipts) < maxReceipts {
+		add(receipt(fmt.Sprintf("T%d", len(s.Receipts)), Item{"P1", 1}))
+	}
+	step(t, &s, receipt("new", Item{"P1", 1}), "")
+	step(t, &s, receipt("R0", Item{"Z", maxQuantity}), "already_received")
+	add(reserve("hold", "pending", Item{"Z", 1}))
+	for i := 1; i < maxReservations; i++ {
+		add(reserve("cancel", fmt.Sprintf("C%d", i)))
+	}
+	step(t, &s, reserve("hold", "new", Item{"Z", 1}), "")
+	step(t, &s, reserve("cancel", "new"), "")
+	step(t, &s, reserve("confirm", "pending"), "confirmed")
+	step(t, &s, reserve("confirm", "pending"), "already_confirmed")
+}
+
+func TestInvalidPersistedBalances(t *testing.T) {
+	for _, b := range []Balance{{Available: math.MaxInt64}, {Held: math.MinInt64}, {Committed: math.MaxInt64}, {Available: maxUnits, Held: 1}} {
+		s := State{Stock: map[string]Balance{"Z": b}}
+		before := snapshot(t, s)
+		if _, err := s.Apply(receipt("R", Item{"A", 1}, Item{"Z", 1})); err == nil || !bytes.Equal(before, snapshot(t, s)) {
+			t.Fatalf("unsafe update to invalid balance %+v", b)
+		}
+	}
+}
+
+func TestInvalidPersistedHold(t *testing.T) {
+	for _, lines := range [][]Item{nil, {{"A", 1}, {"A", 1}}, {{"A", 1}, {"Z", 2}}} {
+		s := State{
+			Stock:        map[string]Balance{"A": {Held: 1}, "Z": {Held: 1}},
+			Reservations: map[string]Reservation{"H": {Status: "held", Items: lines}},
+		}
+		before := snapshot(t, s)
+		if _, err := s.Apply(reserve("confirm", "H")); err == nil || !bytes.Equal(before, snapshot(t, s)) {
+			t.Fatalf("unsafe settlement of invalid hold %v", lines)
+		}
+	}
+}
+
+func TestDamagedWarehouse(t *testing.T) {
+	var saved State
+	step(t, &saved, receipt("dock", Item{"POT", 20}), "received")
+	step(t, &saved, reserve("hold", "A", Item{"POT", 2}), "held")
+	for name, damage := range map[string]func(*State){
+		"inflated available":        func(s *State) { s.Stock["POT"] = Balance{Available: 19, Held: 2} },
+		"two orders claim one hold": func(s *State) { s.Reservations["B"] = s.Reservations["A"] },
+		"missing receipt":           func(s *State) { delete(s.Receipts, "dock") },
+		"invalid receipt":           func(s *State) { s.Receipts["dock"][0].Quantity = math.MaxInt64 },
+		"unknown status":            func(s *State) { s.Reservations["B"] = Reservation{Status: "shipped", Items: []Item{{"POT", 1}}} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var s State
+			if err := json.Unmarshal(snapshot(t, saved), &s); err != nil {
+				t.Fatal(err)
+			}
+			damage(&s)
+			before := snapshot(t, s)
+			got, err := s.Apply(reserve("confirm", "A"))
+			if got != "" || !errors.Is(err, ErrInvalidState) || !bytes.Equal(before, snapshot(t, s)) {
+				t.Fatalf("settled a damaged warehouse: %q, %v", got, err)
+			}
+		})
+	}
+}

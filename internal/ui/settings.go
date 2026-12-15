@@ -194,6 +194,9 @@ func (m *wizard) environmentItems() []item {
 			title = opt.ID
 		}
 		note := settingNotes[opt.ID]
+		if opt.ID == "message-limit" && p.Scenario != "" {
+			note = fmt.Sprintf("Allow %d bytes to 64 MiB per event, including journal fields.", p.MinHTTPMessageBytes())
+		}
 		if values := p.SettingChoices(opt.ID); len(values) > 0 {
 			note = "Choose " + strings.Join(values, " · ")
 		}

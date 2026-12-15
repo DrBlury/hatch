@@ -30,7 +30,25 @@ Keep `.env` private and back it up with the volumes. It contains the Compose pro
 Application routes require `Authorization: Bearer <token>`. `hatch request` reads `HATCH_API_TOKEN` locally.{{if .WithInfraEndpoints}} In the API explorer, paste this token into the masked field. Probes and documentation stay public.{{end}} Protect any external deployment separately.
 {{end}}{{if .Runtime.Secrets}}
 In application code, use `cfg.Value("{{index .Runtime.Secrets 0}}", "")` on the configuration returned by `app.LoadConfig()`. Keep these values out of logs and responses.
-{{end}}{{if .SampleRequest}}
+{{end}}{{if .Scenario}}
+### Run {{.ScenarioInfo.Title}}
+
+Open a second terminal in this directory while the service is running.
+
+```sh
+hatch contracts --live
+hatch exercise --scope trial-01
+hatch request {{.ScenarioPath}}/trial-01
+hatch request {{.ScenarioPath}}/trial-01/history
+hatch exercise --check trial-01
+```
+
+[CASE.md](CASE.md) explains the business rules. The exercise submits [the commands](exercise.json), checks retry and conflict behavior, then compares every receipt, the ordered history and [the final state](expected.json). Expected rejections are part of the test. The SQL journal keeps the run. Use `hatch exercise` for a new random scope or `--check trial-01` for a read-only check after a restart.
+
+Submit your own commands to `POST {{.ScenarioPath}}/{scope}/commands`. Send a unique `Idempotency-Key` for each new action. Repeat that key and the same body if a response gets lost. Check the returned `Location` with `hatch receipt` or pass `--key my-attempt-1 --wait` to `hatch request POST`. Scope names separate state and ordering. Enforce your own authorization before sharing the service across organizations.
+
+The handler consumes `{{.ScenarioTopic}}`. A single `hatch try` below starts with empty state. Use the full exercise to test ordering, persistence and recovery.
+{{else if .SampleRequest}}
 ### Make a request
 
 In a second terminal, run the following command.

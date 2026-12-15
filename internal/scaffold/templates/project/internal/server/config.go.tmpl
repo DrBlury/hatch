@@ -14,11 +14,14 @@ func RouterConfig(c *serviceconfig.Config) router.Config {
  return router.Config{
   Timeout: c.ServerTimeout,
   QuietdownRoutes: []string{"/healthz", "/readyz", "/info/status"},
+  {{- if .Scenario}}
+  HideHeaders: []string{"Idempotency-Key"},
+  {{- end}}
   CORS: router.CORSConfig{
    Origins: strings.Fields(c.Value("APP_SERVER_CORS_ORIGINS", "")),
    Methods: []string{"GET","HEAD","POST","PUT","DELETE","PATCH"},
-   Headers: []string{"Content-Type","Authorization","If-Match","If-None-Match","X-Request-ID"},
-   ExposedHeaders: []string{"Location","ETag","Hatch-Event","X-Request-ID"},
+   Headers: []string{"Content-Type","Authorization","If-Match","If-None-Match","X-Request-ID"{{if .Scenario}},"Idempotency-Key"{{end}}},
+   ExposedHeaders: []string{"Location","ETag","Hatch-Event","X-Request-ID"{{if .Scenario}},"Hatch-Submission-ID","Idempotency-Replayed","Retry-After"{{end}}},
   },
  }
 }

@@ -41,6 +41,15 @@ func CheckWiring(dir string, plan Files) error {
 		if err != nil {
 			return err
 		}
+		if target.function == "Routes" && plan["handlers/scenario.go"] != nil && plan[Manifest] != nil {
+			p, err := DecodeProject(plan[Manifest])
+			if err != nil {
+				return err
+			}
+			if err = p.checkScenarioMounts(want, got); err != nil {
+				return err
+			}
+		}
 		for _, key := range want {
 			// Earlier versions mounted each probe separately. Keep checking
 			// those routes when opening a project generated before Register.
@@ -50,6 +59,23 @@ func CheckWiring(dir string, plan Files) error {
 			if !slices.Contains(got, key) {
 				return fmt.Errorf("%s: %s is missing %q from %s", target.file, target.function, key, Manifest)
 			}
+		}
+	}
+	return nil
+}
+
+// A literal mount can hide a generated handler without changing OpenAPI.
+func (p Project) checkScenarioMounts(want, got []string) error {
+	if p.Scenario == "" {
+		return nil
+	}
+	for _, call := range got {
+		parts := strings.Fields(call)
+		if len(parts) != 3 || !strings.HasPrefix(parts[1], "/") || slices.Contains(want, call) {
+			continue
+		}
+		if err := p.checkScenarioRoute(parts[0], parts[1]); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -111,10 +137,12 @@ func registrations(name, method string, source []byte) ([]string, error) {
 							calls = append(calls, "subscription "+topic)
 						}
 					}
-				case f.Sel.Name == "HandleFunc" && len(call.Args) == 2:
+				case (f.Sel.Name == "HandleFunc" || f.Sel.Name == "Handle") && len(call.Args) == 2:
+					target := "<handler>"
 					if handler, ok := call.Args[1].(*ast.SelectorExpr); ok {
-						calls = append(calls, strings.TrimSpace(literalString(call.Args[0])+" "+handler.Sel.Name))
+						target = handler.Sel.Name
 					}
+					calls = append(calls, strings.TrimSpace(literalString(call.Args[0])+" "+target))
 				case strings.HasPrefix(f.Sel.Name, "mount"):
 					calls = append(calls, f.Sel.Name)
 				}

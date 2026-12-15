@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"testing"
+
+	"github.com/drblury/hatch/internal/gomodule"
 )
 
 //go:embed testdata/cloud_event_forward_test.go
@@ -27,7 +29,10 @@ func TestGeneratedCloudEventForwarding(t *testing.T) {
 	if err = plan.WriteNew(dir); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), "go", "test", "-mod=mod", "-count=1", "-timeout=90s", "./handlers")
+	if err := gomodule.Tidy(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "go", "test", "-mod=readonly", "-count=1", "-timeout=90s", "./handlers")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOWORK=off")
 	if output, err := cmd.CombinedOutput(); err != nil {

@@ -1,0 +1,218 @@
+package domain
+
+import (
+	"encoding/json"
+	"errors"
+	"math"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func ptr[T any](v T) *T { return &v }
+func plan() Command {
+	return Command{Action: "plan", Actor: ptr("nora"), Baseline: ptr("harbor-v1.7.2"), Release: ptr("harbor-v1.7.3")}
+}
+func approve(actor string) Command { return Command{Action: "approve", Actor: &actor} }
+func observe(p, seq, n, fail int) Command {
+	return Command{Action: "observe", Percent: &p, Sequence: &seq, Requests: &n, Errors: &fail}
+}
+func promote(p int) Command { return Command{Action: "promote", Percent: &p} }
+
+// Simulate a fresh worker reading the saved JSON on every command. An empty
+// expected outcome means a structurally valid command must be rejected.
+func step(t *testing.T, s *State, c Command, want string) {
+	t.Helper()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("invalid fixture: %v", err)
+	}
+	before, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Apply(c)
+	if got != want || (err != nil) != (want == "") {
+		t.Fatalf("%s got %q, %v, want %q", c.Action, got, err, want)
+	}
+	after, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want == "" && string(before) != string(after) {
+		t.Fatalf("rejection changed %s to %s", before, after)
+	}
+	var restored State
+	if err := json.Unmarshal(after, &restored); err != nil || !reflect.DeepEqual(restored, *s) {
+		t.Fatalf("snapshot mismatch: %v, %s", err, after)
+	}
+	if err := restored.Validate(); err != nil {
+		t.Fatalf("invalid saved rollout after %s: %v", c.Action, err)
+	}
+	*s = restored
+}
+
+func running(t *testing.T) State {
+	t.Helper()
+	var s State
+	step(t, &s, plan(), "planned")
+	step(t, &s, approve("ivo"), "approval_recorded")
+	step(t, &s, approve("mara"), "reviews_complete")
+	step(t, &s, Command{Action: "start"}, "canary_started")
+	return s
+}
+
+func TestReviewAndTerminalGuards(t *testing.T) {
+	var s State
+	start := Command{Action: "start"}
+	step(t, &s, start, "")
+	step(t, &s, plan(), "planned")
+	step(t, &s, approve("nora"), "")
+	step(t, &s, approve("ivo"), "approval_recorded")
+	step(t, &s, approve("ivo"), "")
+	step(t, &s, start, "")
+	step(t, &s, approve("mara"), "reviews_complete")
+	step(t, &s, approve("tari"), "")
+	step(t, &s, start, "canary_started")
+	step(t, &s, start, "")
+	step(t, &s, Command{Action: "rollback", Actor: ptr("ops"), Percent: ptr(25)}, "")
+	rollback := Command{Action: "rollback", Actor: ptr("ops"), Percent: ptr(5)}
+	step(t, &s, rollback, "rolled_back")
+	if s.Status != "rolled_back" || s.RolledBackBy != "ops" || s.RollbackReason != "operator_requested" || s.TrafficPercent != 0 {
+		t.Fatal(s)
+	}
+	for _, c := range []Command{plan(), start, approve("other"), promote(5), observe(5, 1, 100, 0), rollback} {
+		step(t, &s, c, "")
+	}
+}
+
+func TestProgressiveRelease(t *testing.T) {
+	s := running(t)
+	for i, gate := range []struct {
+		percent, n int
+		outcome    string
+	}{
+		{5, 200, "promoted"}, {25, 500, "promoted"}, {50, 1000, "promoted"}, {100, 2000, "rollout_completed"},
+	} {
+		p := gate.percent
+		if s.TrafficPercent != p || len(s.Stages) != i+1 || s.Stages[i].MinimumRequests != gate.n {
+			t.Fatal(s)
+		}
+		step(t, &s, promote(p), "")
+		step(t, &s, observe(p, 1, gate.n, gate.n/100), "batch_applied")
+		step(t, &s, promote(p), "") // enough requests, only one batch
+		step(t, &s, observe(p, 2, 100, 1), "batch_applied")
+		step(t, &s, promote(p), gate.outcome)
+		step(t, &s, observe(p, 3, 200, 0), "") // stale stage
+		step(t, &s, promote(p), "")
+	}
+	if s.Status != "completed" || s.TrafficPercent != 100 {
+		t.Fatal(s)
+	}
+	step(t, &s, Command{Action: "rollback", Actor: ptr("ops"), Percent: ptr(100)}, "")
+}
+
+func TestReorderingAndBudget(t *testing.T) {
+	s := running(t)
+	step(t, &s, observe(5, 4, 100, 0), "batch_buffered")
+	step(t, &s, observe(5, 4, 100, 7), "") // conflicting duplicate
+	step(t, &s, observe(5, 1, 100, 0), "batch_applied")
+	step(t, &s, observe(5, 2, 100, 0), "batch_applied")
+	step(t, &s, observe(5, 1, 100, 0), "")
+	step(t, &s, promote(5), "") // gap despite enough healthy samples
+	step(t, &s, observe(5, 3, 100, 0), "batch_applied")
+	if s.Stages[0].AppliedThrough != 4 || s.Stages[0].Requests != 400 {
+		t.Fatal(s)
+	}
+	step(t, &s, promote(5), "promoted")
+	step(t, &s, observe(25, 1, 100, 0), "batch_applied")
+	step(t, &s, observe(25, 2, 100, 0), "batch_applied")
+	step(t, &s, promote(25), "") // two batches, insufficient volume
+	step(t, &s, observe(25, 4, 100000, 0), "batch_buffered")
+	step(t, &s, observe(25, 3, 299, 5), "rolled_back") // 5/499 breaches before batch four
+	last := s.Stages[1]
+	if s.Status != "rolled_back" || s.TrafficPercent != 0 || s.RollbackReason != "error_budget_exceeded" ||
+		last.AppliedThrough != 3 || last.Requests != 499 || last.Errors != 5 || last.Pending[4].Requests != 100000 {
+		t.Fatal(s)
+	}
+}
+
+func TestWindowAndTotals(t *testing.T) {
+	s := running(t)
+	step(t, &s, observe(5, 9, 100, 0), "")
+	for seq := 8; seq > 1; seq-- {
+		step(t, &s, observe(5, seq, 100000, 1000), "batch_buffered")
+	}
+	step(t, &s, observe(5, 1, 100000, 1000), "batch_applied")
+	for seq := 9; seq <= 64; seq++ {
+		step(t, &s, observe(5, seq, 100000, 1000), "batch_applied")
+	}
+	stage := s.Stages[0]
+	if stage.Requests != 6400000 || stage.Errors != 64000 || stage.AppliedThrough != 64 || len(stage.Pending) != 0 {
+		t.Fatal(stage)
+	}
+	step(t, &s, promote(5), "promoted")
+	step(t, &s, observe(25, 2, 100, 2), "batch_buffered")
+	step(t, &s, observe(25, 1, 100, 1), "rolled_back")
+	if s.Stages[1].AppliedThrough != 2 || s.Stages[1].Errors != 3 {
+		t.Fatal(s)
+	}
+}
+
+func TestInvalidCommands(t *testing.T) {
+	s := running(t)
+	for _, c := range []Command{
+		{}, {Action: "private-input"}, {Action: "start", Errors: ptr(0)}, {Action: "start", Actor: ptr("")},
+		{Action: "plan", Actor: ptr("a"), Baseline: ptr("v1"), Release: ptr("v1")},
+		{Action: "plan", Actor: ptr("a")}, {Action: "approve"}, {Action: "rollback", Percent: ptr(5)},
+		approve("Private Input"), approve(strings.Repeat("x", 49)), promote(75),
+		{Action: "observe", Percent: ptr(5), Sequence: ptr(1), Requests: ptr(100)},
+		observe(5, 0, 100, 0), observe(5, 65, 100, 0), observe(5, 1, 99, 0), observe(5, 1, 100001, 0),
+		observe(5, 1, 100, -1), observe(5, 1, 100, 101),
+	} {
+		if c.Validate() == nil {
+			t.Errorf("accepted invalid %s", c.Action)
+		}
+		before, _ := json.Marshal(s)
+		outcome, err := s.Apply(c)
+		after, _ := json.Marshal(s)
+		if err == nil || outcome != "" || strings.Contains(strings.ToLower(err.Error()), "private") || string(before) != string(after) {
+			t.Errorf("unsafe rejection for %s: %v", c.Action, err)
+		}
+	}
+}
+
+func TestDamagedRollout(t *testing.T) {
+	for name, damage := range map[string]func(*State){
+		"repeated reviewer":       func(s *State) { s.Reviewers[1] = s.Reviewers[0] },
+		"author as reviewer":      func(s *State) { s.Reviewers[0] = s.Author },
+		"stage skipped":           func(s *State) { s.Stages[0].Percent = 100 },
+		"lowered minimum":         func(s *State) { s.Stages[0].MinimumRequests = 0 },
+		"overflow":                func(s *State) { s.Stages[0].Requests = math.MaxInt },
+		"uncommitted next batch":  func(s *State) { s.Stages[0].Pending[1] = Batch{Requests: 100} },
+		"oversized pending batch": func(s *State) { s.Stages[0].Pending[2] = Batch{Requests: math.MaxInt} },
+		"too many errors":         func(s *State) { s.Stages[0].Pending[2] = Batch{Requests: 100, Errors: 101} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := running(t)
+			step(t, &s, observe(5, 2, 100, 0), "batch_buffered")
+			damage(&s)
+			before, _ := json.Marshal(s)
+			got, err := s.Apply(observe(5, 1, 100, 0))
+			after, _ := json.Marshal(s)
+			if got != "" || !errors.Is(err, ErrInvalidState) || string(before) != string(after) {
+				t.Fatalf("advanced a damaged rollout: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestUntrustedApprovals(t *testing.T) {
+	var s State
+	step(t, &s, plan(), "planned")
+	step(t, &s, approve("iris"), "approval_recorded")
+	step(t, &s, approve("mara"), "reviews_complete")
+	s.Reviewers[1] = "iris"
+	if _, err := s.Apply(Command{Action: "start"}); !errors.Is(err, ErrInvalidState) || s.TrafficPercent != 0 {
+		t.Fatal("started without independent approvals")
+	}
+}

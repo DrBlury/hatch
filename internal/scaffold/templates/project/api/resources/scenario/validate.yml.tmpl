@@ -1,0 +1,48 @@
+x-hatch-path: {{.ScenarioPath}}/{scope}/commands/validate
+post:
+  summary: Validate a command without accepting it
+  description: Check fields and return the command digest. No state is read or changed. Business decisions depend on the scope at processing time.
+  operationId: validateCommand
+  tags: [{{.ScenarioInfo.Title}}]
+  parameters:
+    - name: scope
+      in: path
+      required: true
+      example: sample
+      description: One {{.ScenarioInfo.Title}} workspace
+      schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema: {$ref: "../../schemas/_index.yml#/Command"}
+  responses:
+    "200":
+      description: Well-formed command
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [command_sha256]
+            properties:
+              command_sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+    "413":
+      description: Command exceeds the configured request limit
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}
+    "415":
+      description: Expected application/json
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}
+    "400":
+      description: Invalid input
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}
+    "500":
+      description: Cannot encode command
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}

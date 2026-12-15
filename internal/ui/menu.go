@@ -30,12 +30,16 @@ func locked(active bool, reason string) string {
 }
 func (m *wizard) toggles() []toggle {
 	p := &m.project
-	needsAPI := slices.Contains([]string{"api", "catalog", "cache", "orders"}, p.Template) || len(p.Schemas)+len(p.Endpoints)+len(p.Resources) > 0
+	needsAPI := p.Scenario != "" && p.WithAPIWeaver || slices.Contains([]string{"api", "catalog", "cache", "orders"}, p.Template) || len(p.Schemas)+len(p.Endpoints)+len(p.Resources) > 0
+	exampleLock := locked(p.Template == "api", "The API template needs its example handlers.")
+	if p.Scenario != "" && !p.WithExamples {
+		exampleLock = "The scenario uses its own command handler."
+	}
 	return []toggle{
 		{"HTTP API", &p.WithAPIWeaver, "Serve validated requests with APIWeaver.", locked(needsAPI, "Required by the selected template or an existing route.")},
-		{"Probes & API docs", &p.WithInfraEndpoints, "Health, readiness and local OpenAPI and AsyncAPI explorers.", ""},
+		{"Probes & API docs", &p.WithInfraEndpoints, "Health, readiness and local OpenAPI and AsyncAPI explorers.", locked(p.Scenario != "" && p.WithInfraEndpoints, "Required for scenario diagnostics and contracts.")},
 		{"Simulator", &p.WithSimulator, "Send a sample event every five seconds.", locked(p.Template == "pipeline", "The pipeline starts with simulated events.")},
-		{"Example handlers", &p.WithExamples, "Send jobs through a two-stage example workflow.", locked(p.Template == "api", "The API template needs its example handlers.")},
+		{"Example handlers", &p.WithExamples, "Send jobs through a two-stage example workflow.", exampleLock},
 		{"Dashboard", &p.WebUIEnabled, "See live handler counts, rates and latency.", ""},
 		{"Prometheus endpoint", &p.MetricsEnabled, "Expose service metrics on port 9090.", locked(p.Tool("prometheus"), "Required by the Prometheus collector.")},
 		{"OpenTelemetry", &p.WithOTEL, "Export traces, logs and metrics over OTLP.", locked(p.Tool("jaeger"), "Required by Jaeger.")},
@@ -63,6 +67,10 @@ func homeItems(p *scaffold.Project) []item {
 	add := func(id, label, note string) { rows = append(rows, item{id: id, label: label, note: note}) }
 	if p != nil {
 		add("dev", "Run in development", "Rebuild on save and follow live logs. Press q to stop.")
+		if p.ScenarioPath() != "" {
+			add("exercise", "Run scenario exercise", "Review the "+p.Scenario+" demo before writing to a new scope.")
+			add("receipt", "Check a receipt", "Read an existing operation by ID or /operations/{id}.")
+		}
 		add("inspect", "Inspect service", "See the recipe, subscriptions and HTTP routes.")
 		add("add", "Add a handler", "Connect a topic to a handler and an optional output.")
 		if p.WithAPIWeaver {
@@ -93,6 +101,7 @@ func homeItems(p *scaffold.Project) []item {
 	}
 	add("init", "Create a service", "Build a standalone Go module in this directory.")
 	add("quick", "Quick start", "Choose a complete local, backend or full stack, then review and start.")
+	add("scenarios", "Business scenarios", "Build a warehouse inventory, invoice reconciliation or canary rollout service.")
 	add("browse", "Explore templates", "Pick a working service and customize it.")
 	add("discover", "Browse integrations", "Choose a broker, database, key-value store or tool.")
 	add("quit", "Exit", "Return to the terminal.")
@@ -131,7 +140,9 @@ func (m *wizard) items() []item {
 	switch current {
 	case home:
 		return homeItems(m.options.Current)
-	case profiles:
+	case scenario:
+		return scenarioRows()
+	case profiles, scenarioProfile:
 		options("profiles", scaffold.Profiles)
 		for i := range rows {
 			rows[i].detail = map[string]string{
@@ -139,6 +150,17 @@ func (m *wizard) items() []item {
 				"backend": "Start four containers in Docker. Hatch sets up a private .env, bearer token and persistent volumes.",
 				"full":    "Run the complete stack in Docker. Includes mail, S3 storage, Jaeger, Prometheus and Grafana.",
 			}[rows[i].id]
+			if current == scenarioProfile {
+				rows[i].note = map[string]string{
+					"local": "SQLite · bbolt", "backend": "Postgres · Redis · NATS", "full": "Backend + developer tools",
+				}[rows[i].id]
+				if m.action == "init" {
+					rows[i].detail = scaffold.Profiles[i].Description
+				}
+			}
+		}
+		if current == scenarioProfile && m.profile == "custom" {
+			rows = append(rows, item{id: "custom", label: "Keep custom", note: "Current settings", detail: "Keep the transport, database, key-value store and tools from the recipe."})
 		}
 	case environment:
 		return m.environmentItems()
@@ -148,6 +170,9 @@ func (m *wizard) items() []item {
 		}
 	case database:
 		options("database", scaffold.Databases)
+		if p.Scenario != "" {
+			rows = slices.DeleteFunc(rows, func(row item) bool { return row.id != "sqlite" && row.id != "postgres" })
+		}
 	case keys:
 		options("kv", scaffold.KeyValues)
 	case tools:
@@ -190,6 +215,9 @@ func (m *wizard) items() []item {
 			item{id: "logs", label: "Recent logs", note: "Show the last 80 lines for each container."},
 			item{id: "down", label: "Stop stack", note: "Remove project containers. Keep all data volumes."})
 	case review:
+		if m.action == "exercise" {
+			return exerciseRows()
+		}
 		if m.action == "smoke" {
 			target := smokeTarget(m.options.Current)
 			return []item{
@@ -220,6 +248,9 @@ func (m *wizard) items() []item {
 		row := item{id: "confirm", label: cta}
 		if len(m.files) > 0 {
 			row.note = fmt.Sprintf("%d files   ·   f to inspect", len(m.files))
+			if m.action == "init" && p.Scenario != "" {
+				row.note = quantity(len(m.files), "file")
+			}
 		}
 		if m.action == "configure" {
 			row.note = quantity(len(m.files), "key") + "   ·   f to inspect"
@@ -265,6 +296,12 @@ func (m *wizard) filtered() []item {
 	return matches
 }
 func short(s step) string {
+	if s == scenario {
+		return "Scenario"
+	}
+	if s == scenarioProfile {
+		return "Profile"
+	}
 	if v := map[step]string{name: "Name", starter: "Template", module: "Module", transport: "Transport", database: "Database", keys: "Key-value", tools: "Tools", features: "Features", environment: "Setup", handlerName: "Handler", kind: "Format", consume: "Listen", publish: "Forward", resourceName: "Collection", route: "Path", fields: "Fields", change: "Publish", event: "Topic", payload: "Payload", receiptID: "Record ID", submissionID: "Request ID", stack: "Action"}[s]; v != "" {
 		return v
 	}
@@ -281,6 +318,13 @@ func (m *wizard) value(s step) string {
 		return p.ProjectName
 	case starter:
 		return p.Template
+	case scenario:
+		if m.action == "scenarios" {
+			return m.choice
+		}
+		return projectTitle(p)
+	case scenarioProfile:
+		return m.profileLabel()
 	case module:
 		if p.Module == "" {
 			return p.ProjectName

@@ -1,0 +1,53 @@
+# Warehouse reservations
+
+A packing team sells USB hubs and cables together. A sales order needs six hubs and ten cables, but only eight cables remain available. Keeping those six hubs free lets another order ship while the team waits for replenishment.
+
+Each scope is one warehouse. Start with an empty scope such as `cologne-01`. Submit commands to `POST /warehouses/{scope}/commands`, follow each operation at `GET /operations/{id}` and inspect balances at `GET /warehouses/{scope}`. Wait for the operation to finish before sending the next step of the exercise.
+
+## Receive a delivery
+
+```json
+{
+  "action": "receive",
+  "receipt_id": "IN-51",
+  "items": [
+    {"sku": "HUB-4", "quantity": 20},
+    {"sku": "USB-C-2M", "quantity": 12}
+  ]
+}
+```
+
+Use the same `Idempotency-Key` when retrying a submission after a lost response. Use a fresh key for every distinct attempt in the exercise, including a previously rejected hold after replenishment. The receipt and reservation IDs also protect against duplicate business actions submitted under different keys.
+
+## Command rules
+
+| Action | Required inputs | Effect |
+| --- | --- | --- |
+| `receive` | `receipt_id`, `items` | Add the full delivery to available stock. |
+| `hold` | `reservation_id`, `items` | Move all requested quantities from available to held, or reject the entire order. |
+| `confirm` | `reservation_id` | Commit the items on a saved hold to fulfillment. |
+| `release` | `reservation_id` | Return a saved hold to available stock and close the reservation. |
+| `cancel` | `reservation_id` | Return a held order to stock. If the order has yet to arrive, remember the cancellation and reject any delayed hold. |
+
+Use one line per SKU, with 1 to 16 lines and 1 to 1,000,000 units per line. SKUs use uppercase letters, digits, dots, underscores and hyphens, start with a letter or digit and have up to 40 characters. Business IDs follow the same rules with lowercase also allowed and a 64-character limit. The command validator checks which fields belong to each action and rejects duplicate SKUs, even when quantities differ.
+
+Item order is immaterial when comparing business references. Keep the original line order when retrying the same HTTP key because the journal compares arrays in order. Repeating the same receipt, active hold or terminal action returns an `already_` outcome without changing inventory. Reusing an ID with different items fails. A failed hold leaves its ID free. Closed reservations stay closed, and a confirmed order needs a separate returns workflow to reverse fulfillment.
+
+## Check the exercise
+
+The 16 commands produce 12 applied operations and four business rejections. Receipt `IN-51` is replayed with reordered lines and then rejected with changed quantities. After `SO-1001` takes four cables, `SO-1002` fails without reserving any hubs. Receipt `IN-52` adds eight cables, so a fresh attempt succeeds. The remaining rejections cover cancelling the confirmed `SO-1001` and placing a delayed hold for the cancelled `SO-1003`.
+
+| SKU | Received | Available | Held | Committed |
+| --- | ---: | ---: | ---: | ---: |
+| `HUB-4` | 20 | 15 | 3 | 2 |
+| `USB-C-2M` | 20 | 14 | 2 | 4 |
+
+For each SKU, available + held + committed equals total units received. `SO-1001` is confirmed, `SO-1002` released, `SO-1003` and `SO-1005` cancelled, and `SO-1004` remains held. The domain tests reconstruct every balance from saved receipts and reservations after each JSON round trip.
+
+## Operating limits
+
+Each warehouse retains at most 128 SKUs, 256 receipts and 512 reservations, including closed IDs and early cancellations. Lifetime receipts are capped at 100 million units per SKU. At capacity, existing holds can still settle and matching retries still succeed. Keep the replay history intact when archiving a warehouse.
+
+Before each decision, the worker checks the saved balances against receipts and reservations. Receipt and hold lines are stored in canonical SKU order. An inconsistent snapshot returns `ErrInvalidState` and leaves the command pending. Reconcile the stored history against a trusted backup before retrying. Do not remove an old business ID to force a command through.
+
+The local application shares one bearer credential across scopes. A scope separates warehouse state and provides no tenant isolation. Before deploying to multiple organizations, add warehouse-level authorization. For timed holds, schedule explicit release commands and handle races with confirmation. For higher volumes, move balances and business IDs into transactional tables with uniqueness constraints.

@@ -42,6 +42,16 @@ func TestPublishedRecipes(t *testing.T) {
 			runCLI(t, "doctor")
 			sample := strings.TrimPrefix(p.SampleMessage(), "hatch try ")
 			topic, value, found := strings.Cut(sample, " --data ")
+			if p.Scenario != "" {
+				if sample != p.ScenarioTopic()+" --example" {
+					t.Fatal("missing scenario sample")
+				}
+				out := runCLI(t, "try", p.ScenarioTopic(), "--example")
+				if !strings.Contains(out, "Handled locally") {
+					t.Fatal(out)
+				}
+				return
+			}
 			if !found {
 				t.Fatal("missing example command")
 			}

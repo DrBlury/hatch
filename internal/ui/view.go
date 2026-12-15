@@ -87,6 +87,12 @@ func (m *wizard) sideWidth() int {
 func (m *wizard) inputWidth() int { return max(3, m.canvasWidth()-m.sideWidth()-9) }
 
 func (m *wizard) mode() string {
+	if m.action == "scenarios" {
+		return "Business scenarios"
+	}
+	if m.action == "exercise" {
+		return "Live exercise"
+	}
 	if m.action == "routes" {
 		return "OpenAPI"
 	}
@@ -145,7 +151,11 @@ func (m *wizard) sidebar(w, h int) []string {
 		}
 	}
 	if !double && m.action == "init" && m.project.ProjectName != "" && len(lines)+3 <= h {
-		lines = append(lines, "", strong.Render(m.project.ProjectName), muted.Render(m.project.Template+" · "+m.project.Transport))
+		context := m.project.Template + " · " + m.project.Transport
+		if m.project.Scenario != "" {
+			context = m.project.Scenario
+		}
+		lines = append(lines, "", strong.Render(m.project.ProjectName), muted.Render(context))
 	}
 	return section(lines, w-4, h)
 }
@@ -183,6 +193,8 @@ func (m *wizard) heading() string {
 			return "Check an existing receipt"
 		case "smoke":
 			return smokeTarget(m.options.Current).label
+		case "exercise":
+			return projectTitle(*m.options.Current) + "   ·   Live exercise"
 		case "stack":
 			return "Review command"
 		}
@@ -192,6 +204,21 @@ func (m *wizard) heading() string {
 
 func (m *wizard) subtitle() string {
 	switch m.current() {
+	case scenario:
+		return "Choose a working service with a command API, persistence and a guided exercise."
+	case scenarioProfile:
+		if m.action == "scenarios" {
+			return projectTitle(scaffold.Project{Scenario: m.choice}) + "   ·   Review the full setup before creating files."
+		}
+		return "Changing profile replaces the transport, database, key-value store and tools."
+	case database:
+		if m.project.Scenario != "" {
+			return "Store the command journal in SQLite or PostgreSQL."
+		}
+	case submissionID:
+		if m.options.Current.ScenarioPath() != "" {
+			return "Optional. Use Hatch-Submission-ID from the POST, including on replay."
+		}
 	case endpoints:
 		return "Search by path, operation, access or topic. Enter opens a route."
 	case routeActions:
@@ -213,11 +240,14 @@ func (m *wizard) subtitle() string {
 		return "Enter a value or leave it empty for the default."
 	}
 	if m.current() == name && m.quick {
+		if m.project.Scenario != "" {
+			return m.scenarioSummary()
+		}
 		return m.project.Template + "   ·   " + m.project.Transport + "   ·   " + m.project.DB() + "   ·   " + m.project.KVName() + "   ·   " + m.startup()
 	}
 	if m.current() == home {
 		if p := m.options.Current; p != nil {
-			return p.Template + "   ·   " + p.Transport + "   ·   " + p.DB() + "   ·   " + p.KVName()
+			return projectTitle(*p) + "   ·   " + p.Transport + "   ·   " + p.DB() + "   ·   " + p.KVName()
 		}
 		return "Build an event-driven Go service."
 	}
@@ -237,8 +267,14 @@ func (m *wizard) subtitle() string {
 		if m.action == "smoke" {
 			return smokeTarget(m.options.Current).detail
 		}
+		if m.action == "exercise" {
+			return "Writes to a new demo scope on the running service. Data and receipts persist."
+		}
 		if m.action == "stack" {
 			return "Run Docker Compose in the current project."
+		}
+		if m.action == "init" && m.project.Scenario != "" {
+			return m.scenarioSummary()
 		}
 		if m.options.DryRun {
 			return "Preview file changes without writing anything."
@@ -255,10 +291,10 @@ func (m *wizard) subtitle() string {
 		return "Choose any row to edit it before confirming."
 	}
 	return map[step]string{
-		profiles:     "Start with an orders API. Customize any part before creating it.",
+		profiles:     "Start with an orders API or press s for business scenarios.",
 		environment:  "Enter edits a setting. Use ← → to switch options.",
 		name:         "Choose a name for the new project directory.",
-		starter:      "Start with a working example or an empty registry.",
+		starter:      "Pick a starter or press s for business scenarios.",
 		module:       "Use the repository path or press Enter to use the service name.",
 		transport:    "How should handlers exchange messages?",
 		database:     "Where should receipts and HTTP collections live?",
@@ -273,7 +309,7 @@ func (m *wizard) subtitle() string {
 		route:        "Press Enter for the suggested collection path.",
 		fields:       "List the fields or press Enter to start with a title and status.",
 		change:       "Leave empty to skip change notifications.",
-		browse:       "Choose a starting point and customize it.",
+		browse:       "Pick a starter or press s for business scenarios.",
 		discover:     "Pick an integration to start a new service with it enabled.",
 		receiptID:    "Use the ID or Location from your original submission.",
 		submissionID: "Optional. Match the receipt to the original POST.",
@@ -314,6 +350,9 @@ func (m *wizard) contextNote() string {
 	case receiptID:
 		return "Paste the record ID or its local path. Hatch only reads an existing result and never repeats the POST."
 	case submissionID:
+		if m.options.Current.ScenarioPath() != "" {
+			return "A replay has a new X-Request-ID. The saved operation keeps the ID of the first submission."
+		}
 		return "Use X-Request-ID from the POST or request_id from hatch smoke --json. A later GET has a different ID."
 	case payload:
 		return m.eventFlow(m.topic)
@@ -376,7 +415,7 @@ func (m *wizard) row(row item, index, width int) string {
 		if index == 0 {
 			prefix = "  →   "
 		} else {
-			prefix = fmt.Sprintf("  %d   ", index)
+			prefix = fmt.Sprintf("  %-2d  ", index)
 		}
 	}
 	if active {
@@ -399,10 +438,13 @@ func (m *wizard) row(row item, index, width int) string {
 	if m.current() == endpoints {
 		labelWidth = min(36, max(21, width/2-2))
 	}
-	if m.current() == profiles {
+	if m.current() == profiles || m.current() == scenarioProfile {
 		labelWidth = 14
 	}
-	showNote := width >= 55 || m.current() == review || m.current() == discover || m.current() == environment || m.current() == profiles
+	if m.current() == scenario {
+		labelWidth = 24
+	}
+	showNote := width >= 55 || m.current() == scenario && width >= 47 || m.current() == review || m.current() == discover || m.current() == environment || m.current() == profiles || m.current() == scenarioProfile
 	if m.current() == home {
 		showNote = false
 	}
@@ -466,7 +508,7 @@ func (m *wizard) list(w, h int) []string {
 		lines = nil
 	}
 	if m.current() == home && m.options.Current == nil && h >= 20 && w >= 44 && !m.searching {
-		lines = wordmark()
+		lines = wordmark(m.motion.phase)
 		lines = append(lines, "")
 	}
 	if m.searching {
@@ -478,6 +520,9 @@ func (m *wizard) list(w, h int) []string {
 		for _, row := range note(m.subtitle(), w, 2) {
 			lines = append(lines, muted.Render(row))
 		}
+	}
+	if m.action == "exercise" && m.current() == review && h >= 7 {
+		lines = append(lines, mint.Render("POST "+m.options.Current.ScenarioPath()+"/{scope}/commands"))
 	}
 	if h >= 10 {
 		lines = append(lines, "")
@@ -503,10 +548,14 @@ func (m *wizard) list(w, h int) []string {
 		}
 		if m.action == "init" {
 			detail = "./" + m.project.ProjectName + "   ·   " + m.project.Description()
-			for _, s := range scaffold.Starters {
-				if s.Name == m.project.Template && s.Flow != "" {
-					detail = s.Flow
-					break
+			if m.project.Scenario != "" {
+				detail = "POST " + m.project.ScenarioPath() + "/{scope}/commands  →  " + m.project.ScenarioTopic() + "  →  GET /operations/{id}"
+			} else {
+				for _, s := range scaffold.Starters {
+					if s.Name == m.project.Template && s.Flow != "" {
+						detail = s.Flow
+						break
+					}
 				}
 			}
 		}
@@ -546,7 +595,7 @@ func (m *wizard) list(w, h int) []string {
 	}
 	capacity := max(1, h-len(lines)-tailRows)
 	start, end := window(n, m.cursor, capacity)
-	roomy := capacity >= n*2-1 && (m.current() == home || m.current() == starter || m.current() == browse || m.current() == tools || m.current() == profiles)
+	roomy := capacity >= n*2-1 && (m.current() == home || m.current() == starter || m.current() == browse || m.current() == tools || m.current() == profiles || m.current() == scenario || m.current() == scenarioProfile)
 	for i := start; i < end; i++ {
 		lines = append(lines, m.row(rows[i], i, w))
 		if roomy && i < end-1 {
@@ -570,8 +619,10 @@ func (m *wizard) list(w, h int) []string {
 				if !strings.HasPrefix(selected.id, "#") {
 					label = "OPERATION"
 				}
-			case profiles:
+			case profiles, scenarioProfile:
 				label = "INCLUDED"
+			case scenario:
+				label = "WHAT IT DOES"
 			case environment:
 				label = "LOCAL SETUP"
 			case review:
@@ -680,7 +731,7 @@ func (m *wizard) footer(w int) string {
 		apply = "confirm"
 		if m.cursor > 0 {
 			apply = "edit"
-			if m.action == "smoke" {
+			if m.action == "smoke" || m.action == "exercise" {
 				apply = "cancel"
 			}
 		}
@@ -689,6 +740,9 @@ func (m *wizard) footer(w int) string {
 		apply = "review"
 	}
 	hints = append(hints, "enter "+apply)
+	if m.current() == starter || m.current() == browse || m.current() == profiles {
+		hints = append(hints, "s scenarios")
+	}
 	if m.index > 0 {
 		hints = append(hints, "⇧tab back")
 	}
@@ -755,15 +809,6 @@ func (m *wizard) View() string {
 	return strings.Repeat("\n", max(0, (m.height-len(lines))/2)) + strings.Join(lines, "\n")
 }
 
-func wordmark() []string {
-	return []string{
-		"██   ██             ██             ██",
-		"██   ██   ▄████▄  ██████   ▄████▄  ██ ▄██▄",
-		"███████  ▄▄▄▄ ██    ██    ██       ███  ██",
-		"██   ██  ██   ██    ██    ██       ██   ██",
-		"██   ██  ▀█████▀    ▀███   ▀████▀  ██   ██" + accent.Render(" ▪"),
-	}
-}
 func (m *wizard) planSidebar(w, h int) []string {
 	p := m.project
 	parts := []string{muted.Render("PROJECT"), "", strong.Render(trim(p.ProjectName+"/", w-6))}
@@ -787,7 +832,11 @@ func (m *wizard) planSidebar(w, h int) []string {
 		}
 		return section(parts, w-5, h)
 	}
-	for _, name := range []string{"go.mod", "hatch.yaml", "handlers/", "internal/"} {
+	files := []string{"go.mod", "hatch.yaml", "handlers/", "internal/"}
+	if p.Scenario != "" {
+		files = []string{"CASE.md", "exercise.json", "expected.json", "internal/domain/", "hatch.yaml"}
+	}
+	for _, name := range files {
 		parts = append(parts, faint.Render("├─ ")+name)
 	}
 	if p.WithAPIWeaver {

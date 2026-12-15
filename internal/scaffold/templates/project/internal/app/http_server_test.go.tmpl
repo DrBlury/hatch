@@ -9,9 +9,117 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+	{{- if .Scenario}}
+	"strings"
+	{{- if eq .DB "sqlite"}}
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	{{- end}}
+
+	"{{.Module}}/internal/serviceconfig"
+	"{{.Module}}/internal/usecase"
+	{{- if eq .DB "sqlite"}}
+	"{{.Module}}/internal/database"
+	"{{.Module}}/internal/domain"
+	{{- end}}
+	{{- end}}
 
 	"github.com/drblury/protoflow"
+	{{- if and .Scenario (eq .DB "sqlite")}}
+	"github.com/drblury/protoflow/journal"
+	{{- end}}
 )
+
+{{- if .Scenario}}
+
+func TestCommandCORS(t *testing.T) {
+	const origin = "http://localhost:5173"
+	const commands = "{{.ScenarioPath}}/sample/commands"
+	t.Setenv("APP_SERVER_CORS_ORIGINS", origin)
+	cfg := &serviceconfig.Config{APIToken:"test-browser-token"}
+	logic := usecase.NewAppLogic(nil)
+	{{- if eq .DB "sqlite"}}
+	// With the relay stopped the same pending operation is available to
+	// the initial POST, an idempotent retry and a follow-up GET.
+	db, err := database.Open(t.Context(), filepath.Join(t.TempDir(), "commands.db"))
+	if err != nil { t.Fatal(err) }
+	defer func() { _ = db.Close() }()
+	logic.Commands, err = journal.Open[domain.Command, domain.State](t.Context(), db.DB, journal.Config{
+		Dialect:journal.SQLite, Topic:"{{.ScenarioTopic}}",
+	})
+	if err != nil { t.Fatal(err) }
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level:slog.LevelDebug}))
+	{{- else}}
+	logger := slog.New(slog.DiscardHandler)
+	{{- end}}
+
+	srv, err := buildHTTPServer(cfg, logic, Info{}, logger)
+	if err != nil { t.Fatal(err) }
+	requireHeader := func(h http.Header, list, name string) {
+		t.Helper()
+		for _, field := range strings.Split(h.Get(list), ",") {
+			if strings.EqualFold(strings.TrimSpace(field), name) { return }
+		}
+		t.Errorf("%s is missing %s", list, name)
+	}
+	for _, tc := range []struct{origin, headers string; want int}{
+		{origin, "authorization,content-type,idempotency-key", http.StatusNoContent},
+		{"http://other.invalid", "idempotency-key", http.StatusForbidden},
+		{origin, "idempotency-key,x-unknown", http.StatusForbidden},
+	} {
+		req := httptest.NewRequest(http.MethodOptions, commands, nil)
+		req.Header.Set("Origin",tc.origin)
+		req.Header.Set("Access-Control-Request-Method","POST")
+		req.Header.Set("Access-Control-Request-Headers",tc.headers)
+		w := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(w,req)
+		if w.Code != tc.want { t.Fatalf("preflight %s %s: got %d, want %d",tc.origin,tc.headers,w.Code,tc.want) }
+		if tc.want == http.StatusNoContent {
+			if w.Header().Get("Access-Control-Allow-Origin") != origin { t.Error("missing allowed origin") }
+			requireHeader(w.Header(),"Access-Control-Allow-Headers","Idempotency-Key")
+			requireHeader(w.Header(),"Access-Control-Allow-Methods","POST")
+		}
+	}
+	{{- if eq .DB "sqlite"}}
+
+	raw, err := os.ReadFile("../../exercise.json")
+	if err != nil { t.Fatal(err) }
+	var steps []struct{Command json.RawMessage}
+	if err = json.Unmarshal(raw, &steps); err != nil || len(steps)==0 { t.Fatal("missing first exercise command") }
+	const key = "test-key-not-for-logs"
+	request := func(req *http.Request, code int, exposed ...string) http.Header {
+		t.Helper()
+		req.Header.Set("Origin",origin)
+		req.Header.Set("Authorization","Bearer "+cfg.APIToken)
+		if req.Method==http.MethodPost {
+			req.Header.Set("Content-Type","application/json")
+			req.Header.Set("Idempotency-Key",key)
+		}
+		w := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(w,req)
+		if w.Code != code || w.Header().Get("Access-Control-Allow-Origin") != origin {
+			t.Fatalf("%s %s: unexpected browser response %d",req.Method, req.URL.Path,w.Code)
+		}
+		for _,name := range exposed {
+			if w.Header().Get(name)=="" { t.Errorf("missing response header %s",name) }
+			requireHeader(w.Header(),"Access-Control-Expose-Headers",name)
+		}
+		return w.Header()
+	}
+	post := func() *http.Request { return httptest.NewRequest("POST",commands,bytes.NewReader(steps[0].Command)) }
+	first := request(post(),http.StatusAccepted,"Location","Hatch-Event","X-Request-ID","Hatch-Submission-ID")
+	retry := request(post(),http.StatusOK,"Idempotency-Replayed","Hatch-Submission-ID")
+	if retry.Get("Hatch-Submission-ID")!=first.Get("X-Request-ID") { t.Error("retry lost the original submission ID") }
+	request(httptest.NewRequest("GET",first.Get("Location"),nil),http.StatusAccepted,"Retry-After")
+	if !strings.Contains(logs.String(),commands) || strings.Contains(logs.String(),key) {
+		t.Error("expected a debug request log without the command key")
+	}
+	{{- end}}
+}
+{{- end}}
 
 func testWorker(t *testing.T) (*apiWorker, net.Listener) {
 	t.Helper()

@@ -17,7 +17,7 @@ func Created(p scaffold.Project, fileCount int) string {
 	if db == "optional" {
 		db = "memory (MongoDB optional)"
 	}
-	parts = append(parts, p.Template, p.Transport, db)
+	parts = append(parts, projectTitle(p), p.Transport, db)
 	if p.HasKV() {
 		parts = append(parts, p.KV)
 	}

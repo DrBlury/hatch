@@ -1,0 +1,287 @@
+// Package domain manages one warehouse per persisted State.
+package domain
+
+import (
+	"errors"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// ErrInvalidState signals a storage or migration fault. Leave the journal
+// command pending until the saved projection has been repaired.
+var ErrInvalidState = errors.New("invalid saved warehouse state")
+
+const (
+	maxItems        = 16
+	maxQuantity     = 1_000_000
+	maxUnits        = 100_000_000 // lifetime receipts of a SKU
+	maxSKUs         = 128
+	maxReceipts     = 256
+	maxReservations = 512
+)
+
+var (
+	businessID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	sku        = regexp.MustCompile(`^[A-Z0-9][A-Z0-9._-]{0,39}$`)
+)
+
+type Item struct {
+	SKU      string `json:"sku"`
+	Quantity int64  `json:"quantity"`
+}
+
+type Command struct {
+	Action        string `json:"action"`
+	ReceiptID     string `json:"receipt_id,omitempty"`
+	ReservationID string `json:"reservation_id,omitempty"`
+	Items         []Item `json:"items,omitempty"`
+}
+
+func (c Command) Validate() error {
+	switch c.Action {
+	case "receive":
+		if !businessID.MatchString(c.ReceiptID) || c.ReservationID != "" {
+			return errors.New("receive requires receipt_id and forbids reservation_id")
+		}
+	case "hold", "confirm", "release", "cancel":
+		if !businessID.MatchString(c.ReservationID) || c.ReceiptID != "" {
+			return errors.New("reservation actions require reservation_id and forbid receipt_id")
+		}
+		if c.Action != "hold" {
+			if c.Items != nil {
+				return errors.New("only receive and hold accept items")
+			}
+			return nil
+		}
+	default:
+		return errors.New("unknown inventory action")
+	}
+	return validateItems(c.Items)
+}
+
+func validateItems(items []Item) error {
+	if len(items) == 0 || len(items) > maxItems {
+		return errors.New("supply 1 to 16 items")
+	}
+	seen := make(map[string]bool, len(items))
+	for _, line := range items {
+		if !sku.MatchString(line.SKU) || line.Quantity < 1 || line.Quantity > maxQuantity {
+			return errors.New("each item needs an uppercase SKU and a quantity from 1 to 1000000")
+		}
+		if seen[line.SKU] {
+			return errors.New("combine duplicate SKUs into one item")
+		}
+		seen[line.SKU] = true
+	}
+	return nil
+}
+
+type Balance struct {
+	Available int64 `json:"available"`
+	Held      int64 `json:"held"`
+	Committed int64 `json:"committed"`
+}
+
+type Reservation struct {
+	Status string `json:"status"`
+	Items  []Item `json:"items,omitempty"`
+}
+
+// State retains closed business IDs so a new HTTP retry key cannot
+// double-count a receipt or resurrect a settled reservation.
+type State struct {
+	Stock        map[string]Balance     `json:"stock,omitempty"`
+	Receipts     map[string][]Item      `json:"receipts,omitempty"`
+	Reservations map[string]Reservation `json:"reservations,omitempty"`
+}
+
+func bySKU(a, b Item) int { return strings.Compare(a.SKU, b.SKU) }
+
+// Stored lines are sorted on admission. Strict order also proves uniqueness
+// without constructing a new set for every historical order. The ledger
+// rebuild checks each distinct SKU when it first appears in a receipt.
+func validSavedItems(items []Item) bool {
+	if len(items) == 0 || len(items) > maxItems {
+		return false
+	}
+	previous := ""
+	for _, line := range items {
+		if line.SKU <= previous || line.Quantity < 1 || line.Quantity > maxQuantity {
+			return false
+		}
+		previous = line.SKU
+	}
+	return true
+}
+
+// Validate rebuilds balances from the bounded receipt and reservation history.
+// A plausible individual balance can still allocate another order's stock.
+func (s State) Validate() error {
+	if len(s.Stock) > maxSKUs || len(s.Receipts) > maxReceipts || len(s.Reservations) > maxReservations {
+		return ErrInvalidState
+	}
+	stock := make(map[string]Balance, len(s.Stock))
+	for id, items := range s.Receipts {
+		if !businessID.MatchString(id) || !validSavedItems(items) {
+			return ErrInvalidState
+		}
+		for _, line := range items {
+			b, known := stock[line.SKU]
+			if !known && (len(stock) >= maxSKUs || !sku.MatchString(line.SKU)) {
+				return ErrInvalidState
+			}
+			if line.Quantity > maxUnits-b.Available {
+				return ErrInvalidState
+			}
+			b.Available += line.Quantity
+			stock[line.SKU] = b
+		}
+	}
+	for id, r := range s.Reservations {
+		if !businessID.MatchString(id) {
+			return ErrInvalidState
+		}
+		// An early cancellation can precede the hold and carry no items.
+		if r.Status == "cancelled" && len(r.Items) == 0 {
+			continue
+		}
+		if !validSavedItems(r.Items) {
+			return ErrInvalidState
+		}
+		for _, line := range r.Items {
+			b := stock[line.SKU]
+			switch r.Status {
+			case "held":
+				b.Held += line.Quantity
+			case "confirmed":
+				b.Committed += line.Quantity
+			case "released", "cancelled":
+				if line.Quantity > b.Available+b.Held+b.Committed {
+					return ErrInvalidState
+				}
+				continue
+			default:
+				return ErrInvalidState
+			}
+			if line.Quantity > b.Available {
+				return ErrInvalidState
+			}
+			b.Available -= line.Quantity
+			stock[line.SKU] = b
+		}
+	}
+	if !maps.Equal(s.Stock, stock) {
+		return ErrInvalidState
+	}
+	return nil
+}
+
+// Apply runs inside the caller's per-warehouse transaction. Validate and
+// stage every affected SKU before committing stock or business history.
+func (s *State) Apply(c Command) (string, error) {
+	if err := s.Validate(); err != nil {
+		return "", err
+	}
+	if err := c.Validate(); err != nil {
+		return "", err
+	}
+	items := slices.Clone(c.Items)
+	slices.SortFunc(items, bySKU)
+	if c.Action == "receive" {
+		if prior, ok := s.Receipts[c.ReceiptID]; ok {
+			if slices.Equal(prior, items) {
+				return "already_received", nil
+			}
+			return "", errors.New("receipt already recorded with different items")
+		}
+		if len(s.Receipts) >= maxReceipts {
+			return "", errors.New("warehouse receipt limit reached")
+		}
+		if err := s.move(c.Action, items); err != nil {
+			return "", err
+		}
+		if s.Receipts == nil {
+			s.Receipts = make(map[string][]Item)
+		}
+		s.Receipts[c.ReceiptID] = items
+		return "received", nil
+	}
+
+	next := map[string]string{"hold": "held", "confirm": "confirmed", "release": "released", "cancel": "cancelled"}[c.Action]
+	prior, found := s.Reservations[c.ReservationID]
+	switch {
+	case found && prior.Status == next:
+		if next == "held" && !slices.Equal(prior.Items, items) {
+			return "", errors.New("reservation already held with different items")
+		}
+		return "already_" + next, nil
+	case found && prior.Status != "held":
+		return "", errors.New("reservation is already closed")
+	case found:
+		// Settle precisely the saved hold, never caller-supplied quantities.
+		items = prior.Items
+	case c.Action != "hold" && c.Action != "cancel":
+		return "", errors.New("unknown reservation")
+	case len(s.Reservations) >= maxReservations:
+		return "", errors.New("warehouse reservation limit reached")
+	}
+	// A cancellation may arrive before its hold. Remember the ID without
+	// moving stock so a delayed hold cannot reserve cancelled goods.
+	if err := s.move(c.Action, items); err != nil {
+		return "", err
+	}
+	if s.Reservations == nil {
+		s.Reservations = make(map[string]Reservation)
+	}
+	s.Reservations[c.ReservationID] = Reservation{Status: next, Items: items}
+	return next, nil
+}
+
+func (s *State) move(action string, items []Item) error {
+	if len(items) == 0 {
+		return nil
+	}
+	changes := make(map[string]Balance, len(items))
+	count := len(s.Stock)
+	for _, line := range items {
+		b, exists := s.Stock[line.SKU]
+		if !exists {
+			count++
+		}
+		q := line.Quantity
+		switch action {
+		case "receive":
+			if q > maxUnits-b.Available-b.Held-b.Committed {
+				return errors.New("SKU receiving limit exceeded")
+			}
+			b.Available += q
+		case "hold":
+			if q > b.Available {
+				return errors.New("insufficient available stock for the complete reservation")
+			}
+			b.Available -= q
+			b.Held += q
+		case "confirm", "release", "cancel":
+			if q > b.Held {
+				return ErrInvalidState
+			}
+			b.Held -= q
+			if action == "confirm" {
+				b.Committed += q
+			} else {
+				b.Available += q
+			}
+		}
+		changes[line.SKU] = b
+	}
+	if count > maxSKUs {
+		return errors.New("warehouse SKU limit reached")
+	}
+	if s.Stock == nil {
+		s.Stock = make(map[string]Balance)
+	}
+	maps.Copy(s.Stock, changes)
+	return nil
+}

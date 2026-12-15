@@ -127,6 +127,22 @@ type Setting struct {
 	ID, Key, Default string
 }
 
+// MinHTTPMessageBytes covers the largest valid command plus the JSON journal
+// envelope. The HTTP transport sends correlation and other metadata in headers.
+// TestScenarioMessageLimits measures these sizes with Protoflow's encoder.
+func (p Project) MinHTTPMessageBytes() int {
+	switch p.Scenario {
+	case "inventory":
+		return 1383 // hold with 16 distinct 40-character SKUs
+	case "reconciliation":
+		return 418 // reverse_receipt with three full-length references
+	case "rollout":
+		return 351 // plan with three full-length labels
+	default:
+		return 0
+	}
+}
+
 func (p Project) Options() []Setting {
 	s := []Setting{
 		{"log", "LOGGER", "json"}, {"level", "LOGGER_LEVEL", "info"},
@@ -269,6 +285,9 @@ func (p Project) validateSettings() error {
 				return fmt.Errorf("use space-separated origins without paths, e.g. cors=http://localhost:5173")
 			}
 		case "poison-queue":
+			if v != "" && v == p.ScenarioTopic() {
+				return p.reservedTopicError("poison queue")
+			}
 			valid = v == "" || len(v) <= 127 && topic.MatchString(v)
 		case "log", "level", "kafka-offset", "bind", "metrics-bind":
 			valid = slices.Contains(p.SettingChoices(o.ID), v)
@@ -278,6 +297,9 @@ func (p Project) validateSettings() error {
 			n, err := strconv.Atoi(v)
 			if o.ID == "body-limit" || o.ID == "message-limit" {
 				valid = err == nil && n > 0 && n <= 64<<20
+				if o.ID == "message-limit" && valid && n < p.MinHTTPMessageBytes() {
+					return fmt.Errorf("message-limit must be at least %d bytes to deliver every %s command", p.MinHTTPMessageBytes(), p.Scenario)
+				}
 			} else {
 				valid = err == nil && n >= 0 && n <= 1000 && (n > 0 || o.ID == "retries")
 			}

@@ -6,6 +6,8 @@ import "fmt"
 // project README. Show commands that work with the selected feature set.
 func (p Project) SampleMessage() string {
 	switch {
+	case p.Scenario != "":
+		return "hatch try " + p.ScenarioTopic() + " --example"
 	case p.Orders():
 		return `hatch try orders.created --data '{"id":"demo","sku":"clay","quantity":3,"unit_price_cents":1299}'`
 	case p.Template == "cache":
@@ -32,6 +34,8 @@ func (p Project) SampleMessage() string {
 
 func (p Project) SampleRequest() string {
 	switch {
+	case p.Scenario != "":
+		return "hatch exercise"
 	case !p.WithAPIWeaver:
 		return ""
 	case p.Orders():

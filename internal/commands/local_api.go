@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 // response, proxy settings and redirects never choose where credentials go.
 type localAPI struct {
 	address, token string
+	commandBase    string
 	client         http.Client
 }
 
@@ -27,6 +29,7 @@ type localResponse struct {
 	status string
 	header http.Header
 	body   []byte
+	scope  string
 }
 
 func projectAPI(ctx context.Context, dir string, p scaffold.Project) (*localAPI, error) {
@@ -41,11 +44,10 @@ func projectAPI(ctx context.Context, dir string, p scaffold.Project) (*localAPI,
 		return nil, errors.New("set a fixed API port with hatch setup --port api=8080")
 	}
 	cfg = publishedConfig(ctx, dir, cfg)
-	api := &localAPI{address: localAddress(cfg.Protoflow.HTTPBindHost, cfg.ServerPort),
+	api := &localAPI{address: localAddress(cfg.Protoflow.HTTPBindHost, cfg.ServerPort), commandBase: p.ScenarioPath(),
 		client: http.Client{
-			Timeout:       cfg.ServerTimeout + time.Second,
-			Transport:     &http.Transport{DisableKeepAlives: true},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Timeout:   cfg.ServerTimeout + time.Second,
+			Transport: &http.Transport{DisableKeepAlives: true},
 		},
 	}
 	if p.Bearer() {
@@ -63,6 +65,26 @@ func localPath(path string) (*url.URL, error) {
 }
 
 func (a *localAPI) call(ctx context.Context, method, path string, body io.Reader, match string) (localResponse, error) {
+	return a.callWithKey(ctx, method, path, body, match, "")
+}
+
+var operationScope = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// Match the exact raw path. Escapes, extra segments and query parameters
+// must never redirect a command key to a different endpoint.
+func commandScope(base, path string) string {
+	scope, ok := strings.CutPrefix(path, base+"/")
+	if base == "" || !ok {
+		return ""
+	}
+	scope, ok = strings.CutSuffix(scope, "/commands")
+	if !ok || !operationScope.MatchString(scope) {
+		return ""
+	}
+	return scope
+}
+
+func (a *localAPI) callWithKey(ctx context.Context, method, path string, body io.Reader, match, key string) (localResponse, error) {
 	var result localResponse
 	u, err := localPath(path)
 	if err != nil {
@@ -73,6 +95,22 @@ func (a *localAPI) call(ctx context.Context, method, path string, body io.Reader
 	if err != nil {
 		return result, err
 	}
+	scope := commandScope(a.commandBase, path)
+	if method == http.MethodPost && scope != "" {
+		if !scaffold.ValidRequestID(key) {
+			return result, errors.New("a command requires --key with 1–128 letters, digits, dots, underscores, colons or hyphens, starting with a letter or digit")
+		}
+		if req.Body == nil || req.Body == http.NoBody {
+			return result, errors.New("a command requires a JSON body, use --data or -d -")
+		}
+		// net/http treats a rewindable Idempotency-Key POST as replayable.
+		// Send once, even when NewRequest recognized a strings.Reader.
+		req.GetBody = nil
+		req.Close = true
+		req.Header.Set("Idempotency-Key", key)
+	} else if key != "" {
+		return result, errors.New("--key requires POST to this project's /{collection}/{scope}/commands route")
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -82,7 +120,11 @@ func (a *localAPI) call(ctx context.Context, method, path string, body io.Reader
 	if a.token != "" {
 		req.Header.Set("Authorization", "Bearer "+a.token)
 	}
-	res, err := a.client.Do(req)
+	// A redirect could otherwise forward the command key to a different
+	// path, even when the target is served by the same loopback listener.
+	client := a.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return result, ctx.Err()
@@ -101,7 +143,7 @@ func (a *localAPI) call(ctx context.Context, method, path string, body io.Reader
 	if len(raw) > 8<<20 {
 		return result, errors.New("response larger than 8 MiB, use an HTTP client for downloads")
 	}
-	result = localResponse{code: res.StatusCode, status: res.Status, header: res.Header, body: raw}
+	result = localResponse{code: res.StatusCode, status: res.Status, header: res.Header, body: raw, scope: scope}
 	return result, nil
 }
 
@@ -120,13 +162,23 @@ func (r localResponse) recordPath(base string) (string, error) {
 }
 
 func (a *localAPI) receipt(ctx context.Context, path string) (localResponse, error) {
+	return a.pollReceipt(ctx, path, func(reply localResponse) (bool, error) {
+		return reply.code == http.StatusNotFound, nil
+	})
+}
+
+func (a *localAPI) pollReceipt(ctx context.Context, path string, pending func(localResponse) (bool, error)) (localResponse, error) {
 	interval := 50 * time.Millisecond
 	for {
 		reply, err := a.call(ctx, http.MethodGet, path, nil, "")
 		if err != nil {
 			return localResponse{}, err
 		}
-		if reply.code != http.StatusNotFound {
+		again, err := pending(reply)
+		if err != nil {
+			return localResponse{}, err
+		}
+		if !again {
 			return reply, nil
 		}
 		select {

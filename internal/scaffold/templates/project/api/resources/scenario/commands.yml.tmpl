@@ -1,0 +1,72 @@
+x-hatch-path: {{.ScenarioPath}}/{scope}/commands
+post:
+  summary: Submit a command for {{.ScenarioInfo.Title}}
+  operationId: submitCommand
+  x-hatch-publish: {{.ScenarioTopic}}
+  x-hatch-receipt: true
+  x-hatch-receipt-path: /operations/{id}
+  tags: [{{.ScenarioInfo.Title}}]
+  parameters:
+    - name: scope
+      in: path
+      required: true
+      example: sample
+      description: One {{.ScenarioInfo.Title}} workspace
+      schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
+    - name: Idempotency-Key
+      in: header
+      required: true
+      description: Keep this key and body for retries. Use a new key for a new business attempt.
+      schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"}
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema: {$ref: "../../schemas/_index.yml#/Command"}
+  responses:
+    "202":
+      description: Stored in SQL for asynchronous delivery
+      headers:
+        Location: {schema: {type: string}}
+        Hatch-Submission-ID: {description: Request ID of the first accepted command, schema: {type: string}}
+        X-Request-ID: {description: This HTTP attempt, schema: {type: string}}
+        Hatch-Event: {description: Saved for delivery, schema: {type: string, enum: [queued]}}
+      content:
+        application/json:
+          schema: {$ref: "../../schemas/_index.yml#/Operation"}
+    "200":
+      description: Same key and payload. The original operation is returned.
+      headers:
+        Idempotency-Replayed: {schema: {type: string, enum: ['true']}}
+        Location: {schema: {type: string}}
+        Hatch-Submission-ID: {description: Request ID of the first accepted command, schema: {type: string}}
+        X-Request-ID: {description: This HTTP attempt, schema: {type: string}}
+        Hatch-Event: {description: Saved for delivery, schema: {type: string, enum: [queued]}}
+      content:
+        application/json:
+          schema: {$ref: "../../schemas/_index.yml#/Operation"}
+    "409":
+      description: Key already used for a different command in this scope
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}
+    "413":
+      description: Command exceeds the configured request limit
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}
+    "415":
+      description: Expected application/json
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}
+    "400":
+      description: Invalid input
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}
+    "503":
+      description: Command journal unavailable
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}

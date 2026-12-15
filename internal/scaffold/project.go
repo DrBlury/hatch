@@ -15,6 +15,7 @@ var templates embed.FS
 
 func (p Project) Defaults() serviceconfig.Defaults {
 	return serviceconfig.Defaults{Auth: p.Bearer(), Secrets: p.Runtime.Secrets, Name: p.ProjectName, Transport: p.Transport, API: p.WithAPIWeaver, Database: p.Mongo(), DB: p.DB(), KV: p.KVName(), Mail: p.Tool("mailpit"), S3: p.Tool("s3"),
+		CommandTopic: p.ScenarioTopic(), MinHTTPMessageBytes: p.MinHTTPMessageBytes(),
 		Metrics: p.MetricsEnabled, Dashboard: p.WebUIEnabled, Telemetry: p.WithOTEL, Simulator: p.WithSimulator}
 }
 
@@ -49,6 +50,11 @@ func (p Project) Render() (Files, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if p.Scenario != "" {
+		if err = p.scenarioFiles(out); err != nil {
+			return nil, err
+		}
 	}
 	out[".env"] = out[".env.example"]
 	for _, h := range p.Handlers {
@@ -86,6 +92,8 @@ func (p Project) Render() (Files, error) {
 
 func (p Project) include(name string) bool {
 	switch {
+	case strings.HasPrefix(name, "api/resources/scenario/"), name == "api/schemas/types/Operation.yml", name == "api/schemas/types/Projection.yml", name == "handlers/scenario.go", name == "internal/usecase/scenario.go", name == "internal/usecase/scenario_test.go", name == apiHandlers+"/scenario.go", name == "internal/domain/exercise_test.go":
+		return p.Scenario != ""
 	case name == "api/schemas/requests/OrderRequest.yml":
 		return p.Orders()
 	case name == "api/schemas/requests/ExampleRequest.yml":

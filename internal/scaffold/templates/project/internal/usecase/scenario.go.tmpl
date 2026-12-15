@@ -1,0 +1,39 @@
+package usecase
+
+import (
+ "context"
+ "encoding/json"
+ "errors"
+
+ "{{.Module}}/internal/domain"
+ "github.com/drblury/protoflow"
+ "github.com/drblury/protoflow/journal"
+)
+
+type CommandEvent = journal.Message[domain.Command]
+
+// Decide runs inside the journal transaction. Rejections are final business
+// decisions. Returning an error instead would retry the same command.
+func Decide(s *domain.State, c domain.Command) (journal.Decision,error) {
+ outcome,err:=s.Apply(c)
+ // A broken projection needs repair. Do not consume a command against it.
+ if errors.Is(err,domain.ErrInvalidState){return journal.Decision{},err}
+ if err!=nil{return journal.Decision{Rejection:err.Error()},nil}
+ return journal.Decision{Outcome:outcome},nil
+}
+
+func (a *AppLogic) Process(ctx context.Context,m *CommandEvent)error{
+ if m==nil || m.ID=="" || m.Scope=="" || m.Sequence<1{return protoflow.ErrUnprocessable}
+ if a.Preview!=nil{
+  // hatch try has no database, broker or prior scope history.
+  var state domain.State
+  if err:=m.Command.Validate();err!=nil{return err}
+  decision,err:=Decide(&state,m.Command)
+  if err!=nil{return err}
+  return json.NewEncoder(a.Preview).Encode(map[string]any{"decision":decision,"data":state})
+ }
+ if a.Commands==nil{return errors.New("command journal is not configured")}
+ _,err:=a.Commands.Consume(ctx,*m,Decide)
+ if errors.Is(err,journal.ErrMismatch){return protoflow.ErrUnprocessable}
+ return err
+}

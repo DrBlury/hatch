@@ -201,6 +201,10 @@ func (m *wizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.blink()
 		}
 		if !m.input.Focused() {
+			if k == "s" && (m.current() == starter || m.current() == browse || m.current() == profiles) {
+				m.openScenarios()
+				return m, nil
+			}
 			if key.Type == tea.KeyRunes && len(key.Runes) > 1 && !key.Paste {
 				var cmd tea.Cmd
 				for _, r := range key.Runes {
@@ -249,7 +253,9 @@ func (m *wizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			n := len(m.filtered())
-			if len(k) == 1 && k[0] >= '1' && k[0] <= '9' {
+			if k == "0" && m.current() == review && m.action == "init" && n > 10 {
+				m.cursor = 10
+			} else if len(k) == 1 && k[0] >= '1' && k[0] <= '9' {
 				index := int(k[0] - '1')
 				if m.current() == review {
 					index++

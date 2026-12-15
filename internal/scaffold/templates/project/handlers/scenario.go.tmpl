@@ -1,0 +1,19 @@
+package handlers
+
+import (
+ "context"
+
+ "{{.Module}}/internal/usecase"
+ "github.com/drblury/protoflow"
+)
+
+// RegisterCommands delivers a journal entry. Duplicate deliveries return
+// the stored decision without repeating the domain transition.
+func RegisterCommands(svc *protoflow.Service,logic *usecase.AppLogic)error{
+ return protoflow.RegisterJSONHandler(svc,protoflow.JSONHandlerRegistration[*usecase.CommandEvent,*struct{}]{
+  Name:"commands",ConsumeQueue:"{{.ScenarioTopic}}",
+  Handler:func(ctx context.Context,evt protoflow.JSONMessageContext[*usecase.CommandEvent])([]protoflow.JSONMessageOutput[*struct{}],error){
+   return nil,logic.Process(ctx,evt.Payload)
+  },
+ })
+}

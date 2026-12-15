@@ -1,0 +1,97 @@
+type: object
+description: Committed state for one {{.ScenarioInfo.Title}} scope
+additionalProperties: false
+{{if eq .Scenario "inventory"}}properties:
+  stock:
+    type: object
+    additionalProperties:
+      type: object
+      required: [available, held, committed]
+      properties:
+        available: {type: integer, format: int64}
+        held: {type: integer, format: int64}
+        committed: {type: integer, format: int64}
+  receipts:
+    type: object
+    additionalProperties:
+      type: array
+      items:
+        type: object
+        required: [sku, quantity]
+        properties:
+          sku: {type: string}
+          quantity: {type: integer, format: int64}
+  reservations:
+    type: object
+    additionalProperties:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string}
+        items:
+          type: array
+          items:
+            type: object
+            required: [sku, quantity]
+            properties:
+              sku: {type: string}
+              quantity: {type: integer, format: int64}
+{{else if eq .Scenario "reconciliation"}}required: [currency, invoiced_cents, applied_cents, pending_cents, balance_cents]
+properties:
+  currency: {type: string}
+  invoiced_cents: {type: integer, format: int64}
+  applied_cents: {type: integer, format: int64}
+  pending_cents: {type: integer, format: int64}
+  balance_cents: {type: integer, format: int64}
+  invoices:
+    type: object
+    additionalProperties:
+      type: object
+      required: [amount_cents, received_cents, balance_cents, status]
+      properties:
+        amount_cents: {type: integer, format: int64}
+        received_cents: {type: integer, format: int64}
+        balance_cents: {type: integer, format: int64}
+        status: {type: string}
+  receipts:
+    type: object
+    additionalProperties:
+      type: object
+      required: [invoice_ref, amount_cents]
+      properties:
+        invoice_ref: {type: string}
+        amount_cents: {type: integer, format: int64}
+        reversed_by: {type: string}
+  reversals:
+    type: object
+    additionalProperties: {type: string}
+{{else}}required: [traffic_percent]
+properties:
+  status: {type: string}
+  baseline: {type: string}
+  release: {type: string}
+  author: {type: string}
+  reviewers: {type: array, items: {type: string}}
+  traffic_percent: {type: integer, minimum: 0, maximum: 100}
+  rollback_reason: {type: string}
+  rolled_back_by: {type: string}
+  stages:
+    type: array
+    items:
+      type: object
+      required: [percent, minimum_requests, applied_through, requests, errors]
+      properties:
+        percent: {type: integer}
+        minimum_requests: {type: integer}
+        applied_through: {type: integer}
+        requests: {type: integer}
+        errors: {type: integer}
+        pending:
+          type: object
+          additionalProperties:
+            type: object
+            required: [requests, errors]
+            properties:
+              requests: {type: integer}
+              errors: {type: integer}
+{{end}}

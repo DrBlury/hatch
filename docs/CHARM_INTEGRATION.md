@@ -8,6 +8,14 @@ Run `hatch` in an empty directory to create a Go service. Inside a generated mod
 
 Select **Quick start**, choose [local, backend or full](SETUP.md) and enter a project name. Review the service, then press `Enter` to confirm. Local defaults to creating files. Backend and full offer to start the stack with Docker Compose. Change **After creation** under **Setup** for live Go development, dependencies only, or files only.
 
+## Business scenarios
+
+Choose **Business scenarios** on the home screen. Select the workflow, select the infrastructure and name the service. In review, press `f` to see the file list. Change the scenario or profile from the review screen before committing. The inventory, reconciliation and rollout cases come with a command API and a test sequence.
+
+![Review of the inventory service with its case files, database, broker and private environment](../assets/warehouse.png)
+
+Inside the running module, use `hatch exercise`. Keep the scope from the summary to run `hatch exercise --check <scope>` after a restart. The [case guide](SCENARIOS.md) walks through the API and recovery behavior.
+
 ## From a template to a project
 
 1. Choose **Create a service** and enter a directory name. You can also start with **Explore templates** or **Browse integrations**. Selecting a tool in the browser preselects compatible storage.
@@ -97,8 +105,8 @@ Hatch builds a replacement binary before stopping the previous one. Failed compi
 - `hatch --no-motion` or `HATCH_NO_MOTION=1` disables the moving illustration, animated progress, cursor blink and spinner. `--no-color` and `NO_COLOR=1` turn off color.
 - `hatch tui` explicitly opens the builder. Redirecting plain `hatch` prints help. For automation, pass flags, use `--interactive=false` and add `--dry-run` to preview generator changes.
 - `hatch dev --plain` streams the service's original output. Add `--watch=false` to run once. Redirected development sessions automatically use plain output.
-- `hatch templates --json`, `hatch integrations --json` and `hatch inspect --json` are suitable for scripts. Use `hatch completion --help` for shell integration.
+- `hatch scenarios --json`, `hatch templates --json`, `hatch integrations --json` and `hatch inspect --json` are suitable for scripts. Use `hatch completion --help` for shell integration.
 
 ## Implementation
 
-[Bubble Tea](../internal/ui/init.go) manages the terminal state. Bubbles supplies text inputs, Lip Gloss styles the light and dark palettes, and Harmonica drives progress. The [illustration](../internal/ui/art.go) uses terminal block characters. The [runner](../internal/dev/runner.go) owns the subprocess separately from the [log viewer](../internal/ui/dev.go). Both guided setup and the command-line flags use the same generator and validation rules.
+[Bubble Tea](../internal/ui/init.go) manages the terminal state. Bubbles supplies text inputs, Lip Gloss styles the light and dark palettes, and Harmonica drives progress. The [illustration](../internal/ui/art.go) samples a [3D capsule](../internal/brand) using half-block characters. In monochrome it switches to printable ASCII. The [banner renderer](../tools/banner/README.md) shares its geometry. The [runner](../internal/dev/runner.go) owns the subprocess separately from the [log viewer](../internal/ui/dev.go). Both guided setup and the command-line flags use the same generator and validation rules.

@@ -31,7 +31,7 @@ tasks:
     desc: Check formatting, modules, static analysis and race-enabled tests
     cmds:
       - |
-        files=$(gofmt -l cmd commands internal)
+        files=$(gofmt -l cmd commands internal tools/banner)
         if [ -n "$files" ]; then
           echo "$files"
           exit 1
@@ -45,7 +45,7 @@ tasks:
     env:
       HATCH_TEST_COMPOSE: '{{default "all" .TRANSPORTS}}'
     cmds:
-      - go test -count=1 -v -timeout=30m -run '^Test(ComposeStacks|BackendProfile)$' ./internal/commands
+      - go test -count=1 -v -timeout=30m -run '^Test(ComposeStacks|BackendProfile|ScenarioBackend)$' ./internal/commands
   stores:
     desc: Test databases, key-value stores and developer tools (use STORES=sqlite,postgres to select)
     env:

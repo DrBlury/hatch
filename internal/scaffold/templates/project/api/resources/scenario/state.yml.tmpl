@@ -1,0 +1,39 @@
+x-hatch-path: {{.ScenarioPath}}/{scope}
+get:
+  operationId: getSnapshot
+  summary: Inspect committed state and pending work
+  tags: [{{.ScenarioInfo.Title}}]
+  parameters:
+    - name: scope
+      in: path
+      required: true
+      example: sample
+      description: One {{.ScenarioInfo.Title}} workspace
+      schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
+  responses:
+    "200":
+      description: Read a consistent projection and compare its cursor to admissions
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [accepted, processed, data]
+            properties:
+              accepted: {type: integer, format: int64, minimum: 1}
+              processed: {type: integer, format: int64, minimum: 0}
+              data: {$ref: "../../schemas/_index.yml#/Projection"}
+    "400":
+      description: Invalid input
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}
+    "404":
+      description: Unknown record
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}
+    "503":
+      description: Command journal unavailable
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}

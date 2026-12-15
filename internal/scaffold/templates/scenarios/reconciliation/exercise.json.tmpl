@@ -1,0 +1,17 @@
+[
+  {"command":{"action":"record_receipt","invoice_ref":"INV-1042","receipt_ref":"RCPT-801","currency":"EUR","amount_cents":3000},"state":"applied","outcome":"receipt_held"},
+  {"command":{"action":"record_receipt","invoice_ref":"INV-1042","receipt_ref":"RCPT-801","currency":"EUR","amount_cents":3000},"state":"applied","outcome":"duplicate"},
+  {"command":{"action":"issue_invoice","invoice_ref":"INV-1042","currency":"EUR","amount_cents":2500},"state":"rejected"},
+  {"command":{"action":"issue_invoice","invoice_ref":"INV-1042","currency":"EUR","amount_cents":12000},"state":"applied","outcome":"invoice_matched"},
+  {"command":{"action":"record_receipt","invoice_ref":"INV-1042","receipt_ref":"RCPT-802","currency":"EUR","amount_cents":9000},"state":"applied","outcome":"receipt_applied"},
+  {"command":{"action":"record_receipt","invoice_ref":"INV-1042","receipt_ref":"RCPT-802","currency":"EUR","amount_cents":8000},"state":"rejected"},
+  {"command":{"action":"reverse_receipt","invoice_ref":"INV-1042","receipt_ref":"RCPT-802","reversal_ref":"REV-91","currency":"EUR","amount_cents":9000},"state":"applied","outcome":"receipt_reversed"},
+  {"command":{"action":"reverse_receipt","invoice_ref":"INV-1042","receipt_ref":"RCPT-802","reversal_ref":"REV-91","currency":"EUR","amount_cents":9000},"state":"applied","outcome":"duplicate"},
+  {"command":{"action":"record_receipt","invoice_ref":"INV-1042","receipt_ref":"RCPT-802","currency":"EUR","amount_cents":9000},"state":"applied","outcome":"duplicate"},
+  {"command":{"action":"record_receipt","invoice_ref":"INV-1042","receipt_ref":"RCPT-803","currency":"USD","amount_cents":9000},"state":"rejected"},
+  {"command":{"action":"record_receipt","invoice_ref":"INV-1042","receipt_ref":"RCPT-803","currency":"EUR","amount_cents":9001},"state":"rejected"},
+  {"command":{"action":"record_receipt","invoice_ref":"INV-1042","receipt_ref":"RCPT-803","currency":"EUR","amount_cents":9000},"state":"applied","outcome":"receipt_applied"},
+  {"command":{"action":"issue_invoice","invoice_ref":"INV-1043","currency":"EUR","amount_cents":4800},"state":"applied","outcome":"invoice_issued"},
+  {"command":{"action":"record_receipt","invoice_ref":"INV-1043","receipt_ref":"RCPT-804","currency":"EUR","amount_cents":1800},"state":"applied","outcome":"receipt_applied"},
+  {"command":{"action":"record_receipt","invoice_ref":"INV-1044","receipt_ref":"RCPT-805","currency":"EUR","amount_cents":500},"state":"applied","outcome":"receipt_held"}
+]

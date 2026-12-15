@@ -1,0 +1,53 @@
+{
+  "title": "Warehouse command",
+  "description": "Receive stock or hold an entire order. Confirm, release and cancel take only the reservation ID. Each business ID belongs to one warehouse.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action"],
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": ["receive", "hold", "confirm", "release", "cancel"]
+    },
+    "receipt_id": {
+      "description": "Required only for receive. Use the same ID for the same delivery.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "reservation_id": {
+      "description": "Required for hold, confirm, release and cancel. A closed reservation cannot be reopened.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "items": {
+      "description": "Required for receive and hold only. Include each SKU once. Item order is irrelevant.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sku", "quantity"],
+        "properties": {
+          "sku": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "pattern": "^[A-Z0-9][A-Z0-9._-]{0,39}$"
+          },
+          "quantity": {"type": "integer", "format": "int64", "minimum": 1, "maximum": 1000000}
+        }
+      }
+    }
+  },
+  "example": {
+    "action": "receive",
+    "receipt_id": "IN-51",
+    "items": [{"sku": "HUB-4", "quantity": 20}, {"sku": "USB-C-2M", "quantity": 12}]
+  }
+}

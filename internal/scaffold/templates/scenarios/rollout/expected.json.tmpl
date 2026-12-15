@@ -1,0 +1,28 @@
+{
+  "status": "rolled_back",
+  "baseline": "harbor-v1.7.2",
+  "release": "harbor-v1.7.3",
+  "author": "nora",
+  "reviewers": [
+    "ivo",
+    "mara"
+  ],
+  "traffic_percent": 0,
+  "stages": [
+    {
+      "percent": 5,
+      "minimum_requests": 200,
+      "applied_through": 2,
+      "requests": 200,
+      "errors": 2
+    },
+    {
+      "percent": 25,
+      "minimum_requests": 500,
+      "applied_through": 2,
+      "requests": 500,
+      "errors": 6
+    }
+  ],
+  "rollback_reason": "error_budget_exceeded"
+}

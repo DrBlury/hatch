@@ -1,0 +1,106 @@
+package apihandler
+
+import (
+ "database/sql"
+ "errors"
+ "net/http"
+ "strconv"
+
+ "{{.Module}}/internal/domain"
+ "github.com/drblury/apiweaver/responder"
+ "github.com/drblury/protoflow/journal"
+)
+
+func(h *APIHandler)readCommand(w http.ResponseWriter,r *http.Request)(domain.Command,bool){
+ var c domain.Command
+ if !h.ReadRequestBody(w,r,&c){return c,false}
+ if err:=c.Validate();err!=nil{
+  h.HandleErrors(w,r,responder.PublicError(http.StatusBadRequest,err.Error(),nil))
+  return c,false
+ }
+ return c,true
+}
+
+// ValidateCommand uses the admission parser without creating a scope, reserving
+// a key or attempting a business decision. A valid hold can still lack stock.
+func(h *APIHandler)ValidateCommand(w http.ResponseWriter,r *http.Request){
+ w.Header().Set("Cache-Control","no-store")
+ c,ok:=h.readCommand(w,r)
+ if !ok{return}
+ digest,err:=journal.CommandDigest(c)
+ if err!=nil{h.HandleErrors(w,r,responder.PublicError(http.StatusInternalServerError,"Cannot encode command.",err));return}
+ h.RespondWithJSON(w,r,http.StatusOK,map[string]string{"command_sha256":digest})
+}
+
+// SubmitCommand confirms SQL admission. Delivery can finish later, including
+// after a broker interruption. A retry never changes the original request ID.
+func(h *APIHandler)SubmitCommand(w http.ResponseWriter,r *http.Request){
+ keys:=r.Header.Values("Idempotency-Key")
+ if len(keys)!=1{
+  h.HandleErrors(w,r,responder.PublicError(http.StatusBadRequest,"Supply exactly one Idempotency-Key.",nil))
+  return
+ }
+ c,ok:=h.readCommand(w,r)
+ if !ok{return}
+ op,replayed,err:=h.AppLogic.Commands.Submit(r.Context(),r.PathValue("scope"),keys[0],c)
+ if err!=nil{h.commandError(w,r,err);return}
+ code:=http.StatusAccepted
+ if replayed{
+  code=http.StatusOK
+  w.Header().Set("Idempotency-Replayed","true")
+ }
+ w.Header().Set("Location","/operations/"+op.ID)
+ w.Header().Set("Hatch-Submission-ID",op.CorrelationID)
+ w.Header().Set("Hatch-Event","queued")
+ w.Header().Set("Cache-Control","no-store")
+ h.RespondWithJSON(w,r,code,op)
+}
+
+func(h *APIHandler)GetOperation(w http.ResponseWriter,r *http.Request){
+ w.Header().Set("Cache-Control","no-store")
+ op,err:=h.AppLogic.Commands.Lookup(r.Context(),r.PathValue("id"))
+ if err!=nil{h.commandError(w,r,err);return}
+ code:=http.StatusOK
+ if op.State==journal.Pending{
+  code=http.StatusAccepted
+  w.Header().Set("Retry-After","1")
+ }
+ h.RespondWithJSON(w,r,code,op)
+}
+
+func(h *APIHandler)GetSnapshot(w http.ResponseWriter,r *http.Request){
+ w.Header().Set("Cache-Control","no-store")
+ snap,err:=h.AppLogic.Commands.Snapshot(r.Context(),r.PathValue("scope"))
+ if err!=nil{h.commandError(w,r,err);return}
+ h.RespondWithJSON(w,r,http.StatusOK,snap)
+}
+
+func(h *APIHandler)GetHistory(w http.ResponseWriter,r *http.Request){
+ w.Header().Set("Cache-Control","no-store")
+ query:=r.URL.Query()
+ after,limit:=int64(0),int64(25)
+ var err error
+ if query.Has("after"){after,err=strconv.ParseInt(query.Get("after"),10,64)}
+ if err==nil && query.Has("limit"){limit,err=strconv.ParseInt(query.Get("limit"),10,32)}
+ if err!=nil || after<0 || limit<1 || limit>100 || len(query["after"])>1 || len(query["limit"])>1{
+  h.HandleErrors(w,r,responder.PublicError(http.StatusBadRequest,"Use a nonnegative cursor and a limit of 1 to 100.",nil))
+  return
+ }
+ ops,err:=h.AppLogic.Commands.HistoryWithDigest(r.Context(),r.PathValue("scope"),after,int(limit))
+ if err!=nil{h.commandError(w,r,err);return}
+ if len(ops)>0{after=ops[len(ops)-1].Sequence}
+ h.RespondWithJSON(w,r,http.StatusOK,map[string]any{"items":ops,"next_after":after})
+}
+
+func(h *APIHandler)commandError(w http.ResponseWriter,r *http.Request,err error){
+ code,detail:=http.StatusServiceUnavailable,"The command journal is unavailable. Retry with the same key and payload."
+ switch{
+ case errors.Is(err,journal.ErrInvalid):
+  code,detail=http.StatusBadRequest,"Check the scope, command and idempotency key."
+ case errors.Is(err,journal.ErrConflict):
+  code,detail=http.StatusConflict,"That key belongs to a different command in this scope."
+ case errors.Is(err,sql.ErrNoRows):
+  code,detail=http.StatusNotFound,"Unknown operation or scope."
+ }
+ h.HandleErrors(w,r,responder.PublicError(code,detail,err))
+}

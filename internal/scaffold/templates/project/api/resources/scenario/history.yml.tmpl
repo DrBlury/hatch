@@ -1,0 +1,46 @@
+x-hatch-path: {{.ScenarioPath}}/{scope}/history
+get:
+  operationId: getHistory
+  summary: Page through decisions and pending commands in acceptance order
+  tags: [{{.ScenarioInfo.Title}}]
+  parameters:
+    - name: scope
+      in: path
+      required: true
+      example: sample
+      description: One {{.ScenarioInfo.Title}} workspace
+      schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
+    - {name: after, in: query, schema: {type: integer, format: int64, minimum: 0, default: 0}}
+    - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+  responses:
+    "200":
+      description: Pass next_after as the next cursor until the page is empty
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [items, next_after]
+            properties:
+              items:
+                type: array
+                items:
+                  allOf:
+                    - {$ref: "../../schemas/_index.yml#/Operation"}
+                    - type: object
+                      required: [command_sha256]
+                      properties:
+                        command_sha256:
+                          type: string
+                          pattern: "^[0-9a-f]{64}$"
+                          description: Compare with the validated command. Restrict access to trusted readers.
+              next_after: {type: integer, format: int64}
+    "400":
+      description: Invalid input
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}
+    "503":
+      description: Command journal unavailable
+      content:
+        application/problem+json:
+          schema: {$ref: "../../schemas/_index.yml#/ProblemDetails"}

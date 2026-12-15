@@ -1,0 +1,20 @@
+version: 1
+name: settlement
+module: example.com/settlement
+template: minimal
+scenario: reconciliation
+transport: nats-jetstream
+database: postgres
+kv: redis
+runtime:
+  auth: bearer
+  auto_ports: true
+features:
+  examples: false
+  simulator: false
+  api: true
+  probes: true
+  database: true
+  otel: false
+  metrics: true
+  dashboard: true

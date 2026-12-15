@@ -44,7 +44,7 @@ async function ports() {
   }
 }
 
-async function startService(t) {
+async function startService(t, inventory = false) {
   const dir = await mkdtemp(join(tmpdir(), "hatch-browser-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const exe = process.platform === "win32" ? ".exe" : "";
@@ -55,18 +55,22 @@ async function startService(t) {
   // The container runs as a different user from the mounted checkout. This temporary
   // test fixture needs no VCS stamp. Release and normal builds retain theirs.
   execFileSync("go", ["build", "-buildvcs=false", "-o", hatch, "./cmd/hatch"], { cwd: root, env });
-  execFileSync(hatch, ["init", "dispatch", "--template", "orders", "--with-simulator", "--kv", "memory", "--with-kv-api", "--auth", "bearer"], { cwd: dir, env });
-  execFileSync(
-    hatch,
-    [
-      "api",
-      "add-resource",
-      "Ticket",
-      "--properties",
-      "title:string:required,priority:integer,closed:boolean",
-    ],
-    { cwd, env },
-  );
+  if (inventory) {
+    execFileSync(hatch, ["init", "dispatch", "--scenario", "inventory"], { cwd: dir, env });
+  } else {
+    execFileSync(hatch, ["init", "dispatch", "--template", "orders", "--with-simulator", "--kv", "memory", "--with-kv-api", "--auth", "bearer"], { cwd: dir, env });
+    execFileSync(
+      hatch,
+      [
+        "api",
+        "add-resource",
+        "Ticket",
+        "--properties",
+        "title:string:required,priority:integer,closed:boolean",
+      ],
+      { cwd, env },
+    );
+  }
   // Patch only the disposable service when working on sibling modules.
   const local = [
     ["apiweaver", env.HATCH_TEST_APIWEAVER_DIR],
@@ -321,8 +325,76 @@ async function events(p, api, width) {
   await p.locator("#body").waitFor();
 }
 
+async function warehouse(p, {api, token}, scope) {
+  // Unlike the quote explorer tests, both the journal and the worker are
+  // running. Use an isolated warehouse for each engine and viewport.
+  const key = p.locator("#idempotency-key");
+  const delivery = p.locator("#delivery");
+  const follow = p.locator("#follow");
+  const route = `/warehouses/${scope}/commands`;
+  const url = api + route;
+  const send = async (code) => {
+    const reply = p.waitForResponse(r => r.url() === url && r.request().method() === "POST");
+    await p.locator("#send").click();
+    const response = await reply;
+    assert.equal(response.status(), code);
+    await p.waitForFunction(code => document.getElementById("status").innerText.startsWith(code), String(code));
+    return response;
+  };
+  await p.goto(api + "/info/openapi.html#submitCommand");
+  await key.waitFor();
+  await p.locator("#token").fill(token);
+  await p.locator("#params input").first().fill(scope);
+  const first = await key.inputValue();
+  const original = JSON.parse(await p.locator("#body").inputValue());
+  assert.equal(original.action, "receive");
+  const accepted = await send(202);
+  const submission = accepted.headers()["x-request-id"];
+  const location = accepted.headers().location;
+  assert.match(location, /^\/operations\/[a-zA-Z0-9._-]+$/);
+  assert.equal(accepted.headers()["hatch-submission-id"], submission);
+  const replay = await send(200);
+  assert.equal(replay.headers().location, location);
+  assert.equal(replay.headers()["idempotency-replayed"], "true");
+  assert.notEqual(replay.headers()["x-request-id"], submission);
+  await follow.click();
+  await delivery.filter({ hasText: "matches the original request ID" }).waitFor();
+  const receipt = JSON.parse(await p.locator("#output").innerText());
+  assert.equal(receipt.correlation_id, submission);
+  assert.equal(receipt.state, "applied");
+  assert.equal(receipt.scope, scope);
+  assert.equal(await p.locator("#topic-link").getAttribute("href"), api + "/info/asyncapi.html#inventory.commands");
+
+  await p.evaluate(() => { location.hash="submitCommand"; });
+  await key.waitFor();
+  assert.equal(await key.inputValue(), first);
+  await p.locator("#params input").first().fill(scope);
+  await p.locator("#body").fill(JSON.stringify({action: "hold", reservation_id: "SO-10", items: [{sku: "HUB-4", quantity: 21}]}));
+  await send(409);
+  assert.match(await delivery.innerText(), /different command/);
+  await p.locator("#new-key").click();
+  assert.notEqual(await key.inputValue(), first);
+  await send(202);
+  await follow.click();
+  await delivery.filter({ hasText: "Command rejected" }).waitFor();
+  assert.match(await delivery.innerText(), /matches the original request ID/);
+  const denied = JSON.parse(await p.locator("#output").innerText());
+  assert.equal(denied.sequence, 2);
+  assert.equal(denied.state, "rejected");
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), p.viewportSize().width);
+
+  const snapshot = await fetch(api + "/warehouses/" + scope, {headers: {Authorization: "Bearer " + token}});
+  assert.equal(snapshot.status, 200);
+  const state = await snapshot.json();
+  assert.equal(state.processed, 2);
+  assert.equal(state.data.stock["HUB-4"].available, 20);
+  assert.equal(state.data.stock["HUB-4"].held, 0);
+  assert.ok(!JSON.stringify(await p.evaluate(() => [localStorage,sessionStorage])).includes(token));
+}
+
 test("generated monitoring and API pages", async (t) => {
   const { api, web, token } = await startService(t);
+  const inventory = await startService(t, true);
   const unlisted = await fetch(api + "/orders", {
     method: "OPTIONS",
     headers: { Origin: "https://other.invalid", "Access-Control-Request-Method": "POST" },
@@ -363,7 +435,7 @@ test("generated monitoring and API pages", async (t) => {
           p.on("pageerror", (err) => errors.push(err.message));
           await p.route("**/*", (route) => {
             const url = new URL(route.request().url());
-            if ([api, web].includes(url.origin)) return route.continue();
+            if ([api, web, inventory.api].includes(url.origin)) return route.continue();
             errors.push("external request " + url.origin);
             return route.abort();
           });
@@ -376,6 +448,7 @@ test("generated monitoring and API pages", async (t) => {
           await p.reload();
           assert.ok(!(await p.locator("#token").inputValue()), "token persisted after reload");
           await events(p, api, width);
+          await warehouse(p, inventory, `engine-${name}-${width}`);
           assert.deepEqual(errors, []);
         });
       }

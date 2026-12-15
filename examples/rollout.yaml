@@ -1,0 +1,28 @@
+version: 1
+name: canary
+module: example.com/canary
+template: minimal
+scenario: rollout
+transport: nats-jetstream
+database: postgres
+kv: redis
+tools:
+  - mailpit
+  - s3
+  - adminer
+  - redis-commander
+  - jaeger
+  - prometheus
+  - grafana
+runtime:
+  auth: bearer
+  auto_ports: true
+features:
+  examples: false
+  simulator: false
+  api: true
+  probes: true
+  database: true
+  otel: true
+  metrics: true
+  dashboard: true

@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/drblury/hatch/internal/gomodule"
 	"github.com/drblury/hatch/internal/scaffold"
 	"github.com/drblury/hatch/internal/serviceconfig"
 	"github.com/drblury/hatch/internal/ui"
@@ -18,18 +18,20 @@ import (
 func NewInitCmd() *cobra.Command {
 	var starter, transport, module, from, database, kv string
 	var tools, secrets []string
-	var auth, profile string
+	var auth, profile, scenario string
 	var opts scaffold.SetupOptions
 	var up, deps, dev bool
 	var interactive, dry, skip bool
 	var features scaffold.Features
 	cmd := &cobra.Command{
 		Use: "init [name]", Short: "Generate a standalone Go service",
-		Example: "  hatch init\n  hatch init shop --profile backend --secret SESSION_KEY --up\n  hatch init billing --template pipeline --transport nats\n  hatch init orders --template orders --module example.com/shop/orders\n  hatch init staging --from ../shop/hatch.yaml --dry-run",
+		Example: "  hatch init\n  hatch init warehouse --scenario inventory --profile backend --up\n  hatch init shop --profile backend --secret SESSION_KEY --up\n  hatch init billing --template pipeline --transport nats\n  hatch init orders --template orders --module example.com/shop/orders\n  hatch init staging --from ../shop/hatch.yaml --dry-run",
 		Args:    cobra.MaximumNArgs(1),
 	}
 	f := cmd.Flags()
 	f.StringVar(&profile, "profile", "", "Infrastructure preset (local, backend, full). Defaults to the orders starter")
+	f.StringVar(&scenario, "scenario", "", "Generate a complete case with a command journal ("+strings.Join(scaffold.ScenarioNames(), ", ")+")")
+	complete(cmd, "scenario", scaffold.ScenarioNames())
 	f.StringVar(&auth, "auth", "", "Application API access (bearer, none)")
 	f.StringArrayVar(&secrets, "secret", nil, "Generate private application keys by name, e.g. SESSION_KEY,WEBHOOK_SECRET")
 	f.BoolVar(&dev, "dev", false, "Start dependencies and run the Go service with live rebuilds")
@@ -76,7 +78,7 @@ func NewInitCmd() *cobra.Command {
 	cmd.MarkFlagsMutuallyExclusive("dev", "skip-tidy")
 	cmd.MarkFlagsMutuallyExclusive("up", "skip-tidy")
 
-	cmd.MarkFlagsMutuallyExclusive("from", "template")
+	cmd.MarkFlagsMutuallyExclusive("from", "template", "scenario")
 	cmd.MarkFlagsMutuallyExclusive("database", "with-database")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := expandOptions(&tools, &secrets, &opts.Ports, &opts.Settings); err != nil {
@@ -86,13 +88,15 @@ func NewInitCmd() *cobra.Command {
 			starter = "orders"
 		}
 		p, err := scaffold.Preset(starter)
-		if from != "" {
+		if f.Changed("scenario") {
+			p, err = scaffold.ScenarioProject(scenario, profile)
+		} else if from != "" {
 			p, err = scaffold.LoadProject(from)
 		}
 		if err != nil {
 			return err
 		}
-		if profile != "" {
+		if profile != "" && scenario == "" {
 			if err = p.ApplyProfile(profile); err != nil {
 				return err
 			}
@@ -201,7 +205,11 @@ func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool, launc
 		return err
 	}
 	if dry || !ui.AutoLaunch() {
-		cmd.Printf("%s   /   %s   ·   %s\n", p.ProjectName, p.Template, p.Transport)
+		kind := p.Template
+		if p.Scenario != "" {
+			kind = p.ScenarioInfo().Title
+		}
+		cmd.Printf("%s   /   %s   ·   %s\n", p.ProjectName, kind, p.Transport)
 	}
 	if dry {
 		for _, name := range files.Names() {
@@ -266,7 +274,7 @@ func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool, launc
 		cmd.Println("\n" + ui.Heading(heading))
 		cmd.Println("  " + request)
 	}
-	if !p.Submissions() && !p.WithKVAPI && len(p.Resources) == 0 && len(p.Endpoints) == 0 && p.WithAPIWeaver {
+	if p.Scenario == "" && !p.Submissions() && !p.WithKVAPI && len(p.Resources) == 0 && len(p.Endpoints) == 0 && p.WithAPIWeaver {
 		cmd.Println("\n  Add a resource with hatch api add-resource Ticket --path /tickets --properties title:string:required")
 	}
 	if launch == "dev" {
@@ -304,13 +312,10 @@ func installProject(ctx context.Context, name string, files scaffold.Files, skip
 		if !still {
 			spinner.Start()
 		}
-		tidy := exec.CommandContext(ctx, "go", "mod", "tidy")
-		tidy.Dir = tmp
-		tidy.Env = append(os.Environ(), "GOWORK=off")
-		output, err := tidy.CombinedOutput()
+		err = gomodule.Tidy(ctx, tmp)
 		spinner.Stop()
 		if err != nil {
-			return fmt.Errorf("go mod tidy failed: %w\n%s", err, output)
+			return err
 		}
 	}
 	if err = ctx.Err(); err != nil {

@@ -16,12 +16,15 @@ import (
 )
 
 func requestCmd() *cobra.Command {
-	var data, match string
+	var data, match, key string
 	var headers, wait bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "request [method] </path>", Short: "Call the local API using its configured port and bearer token",
-		Args: cobra.RangeArgs(1, 2), Example: "  hatch request /readyz\n  hatch request POST /orders --wait -i -d '{\"sku\":\"clay\",\"quantity\":3,\"unit_price_cents\":1299}'",
+		Args: cobra.RangeArgs(1, 2),
+		Example: `  hatch request /readyz
+  hatch request POST /orders --wait -i -d '{"sku":"clay","quantity":3,"unit_price_cents":1299}'
+  hatch request POST /warehouses/east/commands --key demo-1 --wait -i -d '{"action":"receive","receipt_id":"IN-51","items":[{"sku":"HUB-4","quantity":20}]}'`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			method, path := "GET", args[len(args)-1]
 			if len(args) == 2 {
@@ -37,8 +40,12 @@ func requestCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if wait && (method != "POST" || !p.Submissions() || path != p.SubmissionPath()) {
-				return errors.New("--wait requires POST to this project's /orders or /examples route")
+			command := method == http.MethodPost && commandScope(p.ScenarioPath(), path) != ""
+			if cmd.Flags().Changed("key") && (!command || key == "") {
+				return errors.New("--key requires a nonempty key and POST to this project's /{collection}/{scope}/commands route")
+			}
+			if wait && !command && (method != http.MethodPost || !p.Submissions() || path != p.SubmissionPath()) {
+				return errors.New("--wait requires POST to this project's order, example or scoped command route")
 			}
 			if timeout <= 0 {
 				return errors.New("--timeout must be positive")
@@ -54,17 +61,24 @@ func requestCmd() *cobra.Command {
 					body = cmd.InOrStdin()
 				}
 			}
-			reply, err := api.call(cmd.Context(), method, path, body, match)
+			reply, err := api.callWithKey(cmd.Context(), method, path, body, match, key)
 			if err != nil {
 				return err
 			}
-			if wait && reply.code >= 200 && reply.code < 300 {
-				if headers {
-					api.showHeaders(cmd, reply)
+			var ref receiptRef
+			if (wait || command) && reply.code >= 200 && reply.code < 300 {
+				if command {
+					ref, err = api.operation(reply)
+				} else {
+					ref, err = api.submission(reply, path, true)
 				}
-				ref, err := api.submission(reply, path, true)
 				if err != nil {
 					return err
+				}
+			}
+			if wait && ref.path != "" {
+				if headers {
+					api.showHeaders(cmd, reply)
 				}
 				ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 				defer cancel()
@@ -81,8 +95,9 @@ func requestCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVarP(&data, "data", "d", "", "JSON body, or - to read from stdin")
 	cmd.Flags().StringVar(&match, "if-match", "", "ETag for a conditional update")
-	cmd.Flags().BoolVarP(&headers, "include", "i", false, "Show status, request ID, location, ETag, event and content type")
-	cmd.Flags().BoolVar(&wait, "wait", false, "Wait for an order or example receipt without repeating the submission")
+	cmd.Flags().StringVar(&key, "key", "", "Idempotency-Key for a scoped command, reuse only for the same submission")
+	cmd.Flags().BoolVarP(&headers, "include", "i", false, "Show status, request and submission IDs, replay, location, ETag, event and content type")
+	cmd.Flags().BoolVar(&wait, "wait", false, "Wait for an order, example or operation receipt without repeating the submission")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second, "Maximum time to poll for the receipt with --wait")
 	return cmd
 }
@@ -101,7 +116,7 @@ func (a *localAPI) display(text string) string {
 
 func (a *localAPI) showHeaders(cmd *cobra.Command, r localResponse) {
 	cmd.Println(a.display(r.status))
-	for _, key := range []string{"X-Request-ID", "Location", "ETag", "Hatch-Event", "Content-Type"} {
+	for _, key := range []string{"X-Request-ID", "Hatch-Submission-ID", "Idempotency-Replayed", "Location", "ETag", "Hatch-Event", "Content-Type"} {
 		if value := r.header.Get(key); value != "" {
 			cmd.Printf("%s: %s\n", key, a.display(value))
 		}

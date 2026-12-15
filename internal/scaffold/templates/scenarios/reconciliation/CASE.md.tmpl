@@ -1,0 +1,52 @@
+# Reconcile invoices and receipts
+
+A fictional ceramics supplier imports invoice and receipt events from separate systems. A customer’s deposit can arrive before the invoice, a file can arrive twice, and a correction can reopen a settled invoice. This service tracks how much is still due. It never moves money or contacts an external system.
+
+## Follow one account
+
+Use a fresh scope such as `kiln-east`. Submit each command to `POST /accounts/{scope}/commands` with a fresh `Idempotency-Key`. Reuse that key only to retry the same HTTP submission. Check `GET /operations/{id}` for the business result before sending the next step. Read the updated account at `GET /accounts/{scope}`.
+
+Start by recording an early deposit.
+
+```json
+{"action":"record_receipt","invoice_ref":"INV-1042","receipt_ref":"RCPT-801","currency":"EUR","amount_cents":3000}
+```
+
+The result is `receipt_held`. The account has 3,000 pending cents and a zero balance. Issue the matching invoice.
+
+```json
+{"action":"issue_invoice","invoice_ref":"INV-1042","currency":"EUR","amount_cents":12000}
+```
+
+The result is `invoice_matched`. The invoice is now `partial` with 9,000 cents due. The deposit cannot settle another invoice.
+
+## Business rules
+
+| Action | Required details | Effect |
+| --- | --- | --- |
+| `issue_invoice` | Invoice reference, currency and amount | Issue once. Apply all pending receipts for that reference together. Reject if their sum exceeds the invoice. |
+| `record_receipt` | Invoice reference, receipt reference, currency and amount | Hold an early receipt or apply it to the outstanding balance. Reject overpayment. |
+| `reverse_receipt` | Original receipt details and a new reversal reference | Undo the full receipt once. Release pending funds or reopen the invoice. Preserve both references for replay. |
+
+The first accepted command fixes the account currency to EUR, GBP or USD. References are case-sensitive within an account, with separate namespaces for invoices, receipts and reversals. Repeating an accepted reference with identical details returns `duplicate` even under a new HTTP key. Replaying a reversed receipt never restores it. Conflicting details, a second reversal under a different reference, and unknown reversal targets are rejected without changing the account. A rejected business reference can be corrected and resubmitted under a fresh HTTP key.
+
+## Check the full exercise
+
+Run the supplied exercise on an empty account. Its 15 submissions produce 11 applied results including three duplicates, and four rejections. An undersized invoice, conflicting receipt, currency mismatch and one-cent overpayment all leave balances intact. The exercise reverses `RCPT-802` with `REV-91` and replaces it with `RCPT-803`.
+
+| Invoice | Status | Invoiced cents | Applied cents | Pending cents | Due cents |
+| --- | --- | ---: | ---: | ---: | ---: |
+| INV-1042 | settled | 12,000 | 12,000 | 0 | 0 |
+| INV-1043 | partial | 4,800 | 1,800 | 0 | 3,000 |
+| INV-1044 | awaiting_invoice | 0 | 0 | 500 | 0 |
+| **Account** | **EUR** | **16,800** | **13,800** | **500** | **3,000** |
+
+`balance_cents` equals `invoiced_cents` minus `applied_cents`. Each invoice’s `received_cents` sums its active receipts. Only receipts for issued invoices count as applied. The tests reconstruct these totals after each JSON save and reload.
+
+## Boundaries and extensions
+
+The example keeps one bounded snapshot per scope. Use positive whole cents up to 100,000,000 per command and per pending invoice. Invoiced and pending totals each have a 1,000,000,000-cent limit. An account holds up to 64 invoices including pending placeholders and 256 receipt references including reversed ones. Reversals remain available at capacity. Reversing the last pending receipt removes the empty placeholder.
+
+Before each decision, the worker checks that reversal references point back to the original receipts. It rebuilds the received amounts and verifies the invoice statuses and account totals. A mismatch returns `ErrInvalidState` and leaves the command pending. Restore a consistent account snapshot from trusted records before retrying.
+
+A scope groups records inside one local bearer-protected application. It provides no tenant isolation. For a larger service, add account-level authorization, durable reference indexes, an append-only audit log and a tested retention policy. Specify allocation and correction rules before introducing split receipts, partial reversals or currency conversions.

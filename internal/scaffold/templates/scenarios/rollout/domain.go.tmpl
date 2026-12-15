@@ -1,0 +1,321 @@
+// Package domain models a single staged release. It does not change traffic.
+package domain
+
+import (
+	"errors"
+	"regexp"
+	"slices"
+)
+
+// ErrInvalidState signals a storage or migration fault. Leave the journal
+// command pending until the saved projection has been repaired.
+var ErrInvalidState = errors.New("invalid saved rollout state")
+
+// Optional fields use pointers to distinguish omitted values from explicit
+// zeroes. A telemetry producer must send an error count, even when it is zero.
+type Command struct {
+	Action   string  `json:"action"`
+	Baseline *string `json:"baseline,omitempty"`
+	Release  *string `json:"release,omitempty"`
+	Actor    *string `json:"actor,omitempty"`
+	Percent  *int    `json:"percent,omitempty"`
+	Sequence *int    `json:"sequence,omitempty"`
+	Requests *int    `json:"requests,omitempty"`
+	Errors   *int    `json:"errors,omitempty"`
+}
+
+var label = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,47}$`)
+var gates = [...]struct{ percent, minimum int }{{5, 200}, {25, 500}, {50, 1000}, {100, 2000}}
+
+const (
+	maxBatches = 64
+	window     = 8
+	minBatch   = 100
+	maxBatch   = 100000
+)
+
+func validLabel(v *string) bool { return v != nil && label.MatchString(*v) }
+func validPercent(v *int) bool {
+	if v != nil {
+		for _, gate := range gates {
+			if *v == gate.percent {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Validate checks only command shape. Approval, ordering and budget decisions
+// depend on persisted state and belong in Apply.
+func (c Command) Validate() error {
+	switch c.Action {
+	case "plan":
+		if !validLabel(c.Baseline) || !validLabel(c.Release) || *c.Baseline == *c.Release {
+			return errors.New("provide distinct baseline and release labels")
+		}
+		c.Baseline, c.Release = nil, nil
+	case "approve", "start", "promote", "rollback":
+	case "observe":
+		if c.Sequence == nil || *c.Sequence < 1 || *c.Sequence > maxBatches {
+			return errors.New("sequence must be between 1 and 64")
+		}
+		if c.Requests == nil || *c.Requests < minBatch || *c.Requests > maxBatch || c.Errors == nil || *c.Errors < 0 || *c.Errors > *c.Requests {
+			return errors.New("provide 100 to 100000 requests and an error count within that total")
+		}
+		c.Sequence, c.Requests, c.Errors = nil, nil, nil
+	default:
+		return errors.New("unknown rollout action")
+	}
+	if c.Action == "plan" || c.Action == "approve" || c.Action == "rollback" {
+		if !validLabel(c.Actor) {
+			return errors.New("provide a valid actor label")
+		}
+		c.Actor = nil
+	}
+	if c.Action == "observe" || c.Action == "promote" || c.Action == "rollback" {
+		if !validPercent(c.Percent) {
+			return errors.New("percent must be 5, 25, 50 or 100")
+		}
+		c.Percent = nil
+	}
+	if c != (Command{Action: c.Action}) {
+		return errors.New("unexpected fields for rollout action")
+	}
+	return nil
+}
+
+type Batch struct {
+	Requests int `json:"requests"`
+	Errors   int `json:"errors"`
+}
+
+type Stage struct {
+	Percent         int           `json:"percent"`
+	MinimumRequests int           `json:"minimum_requests"`
+	AppliedThrough  int           `json:"applied_through"`
+	Requests        int           `json:"requests"`
+	Errors          int           `json:"errors"`
+	Pending         map[int]Batch `json:"pending,omitempty"`
+}
+
+// State retains completed gates and their evidence. TrafficPercent always
+// denotes the candidate's current share, including zero after a rollback.
+type State struct {
+	Status         string   `json:"status,omitempty"`
+	Baseline       string   `json:"baseline,omitempty"`
+	Release        string   `json:"release,omitempty"`
+	Author         string   `json:"author,omitempty"`
+	Reviewers      []string `json:"reviewers,omitempty"`
+	TrafficPercent int      `json:"traffic_percent"`
+	Stages         []Stage  `json:"stages,omitempty"`
+	RollbackReason string   `json:"rollback_reason,omitempty"`
+	RolledBackBy   string   `json:"rolled_back_by,omitempty"`
+}
+
+// Validate checks the saved review history, gate order and telemetry bounds.
+// In particular, never accept a stored minimum that relaxes a promotion gate.
+func (s State) Validate() error {
+	if s.Status != "rolled_back" && (s.RollbackReason != "" || s.RolledBackBy != "") {
+		return ErrInvalidState
+	}
+	if s.Status == "" {
+		if s.Author != "" || s.Baseline != "" || s.Release != "" || len(s.Reviewers) != 0 || len(s.Stages) != 0 || s.TrafficPercent != 0 {
+			return ErrInvalidState
+		}
+		return nil
+	}
+	if !label.MatchString(s.Author) || !label.MatchString(s.Baseline) || !label.MatchString(s.Release) || s.Baseline == s.Release || len(s.Reviewers) > 2 {
+		return ErrInvalidState
+	}
+	for i, reviewer := range s.Reviewers {
+		if !label.MatchString(reviewer) || reviewer == s.Author || slices.Contains(s.Reviewers[:i], reviewer) {
+			return ErrInvalidState
+		}
+	}
+	if s.Status == "in_review" || s.Status == "approved" {
+		if (s.Status == "approved") != (len(s.Reviewers) == 2) || len(s.Stages) != 0 || s.TrafficPercent != 0 {
+			return ErrInvalidState
+		}
+		return nil
+	}
+	if len(s.Reviewers) != 2 || len(s.Stages) == 0 || len(s.Stages) > len(gates) {
+		return ErrInvalidState
+	}
+	last := len(s.Stages) - 1
+	automatic := s.RollbackReason == "error_budget_exceeded"
+	switch s.Status {
+	case "running":
+		if s.TrafficPercent != gates[last].percent {
+			return ErrInvalidState
+		}
+	case "completed":
+		if s.TrafficPercent != 100 || len(s.Stages) != len(gates) {
+			return ErrInvalidState
+		}
+	case "rolled_back":
+		if s.TrafficPercent != 0 {
+			return ErrInvalidState
+		}
+		if automatic {
+			if s.RolledBackBy != "" {
+				return ErrInvalidState
+			}
+		} else if s.RollbackReason != "operator_requested" || !label.MatchString(s.RolledBackBy) {
+			return ErrInvalidState
+		}
+	default:
+		return ErrInvalidState
+	}
+	for i, stage := range s.Stages {
+		if !stage.valid(i, automatic && i == last) {
+			return ErrInvalidState
+		}
+		if (i < last || s.Status == "completed") && (len(stage.Pending) > 0 || stage.AppliedThrough < 2 || stage.Requests < stage.MinimumRequests) {
+			return ErrInvalidState
+		}
+	}
+	return nil
+}
+
+func (s Stage) valid(index int, breached bool) bool {
+	if s.Percent != gates[index].percent || s.MinimumRequests != gates[index].minimum ||
+		s.AppliedThrough < 0 || s.AppliedThrough > maxBatches ||
+		s.Requests < s.AppliedThrough*minBatch || s.Requests > s.AppliedThrough*maxBatch ||
+		s.Errors < 0 || s.Errors > s.Requests || (s.Errors > s.Requests/100) != breached {
+		return false
+	}
+	for seq, b := range s.Pending {
+		if seq <= s.AppliedThrough || seq > maxBatches || seq > s.AppliedThrough+window ||
+			b.Requests < minBatch || b.Requests > maxBatch || b.Errors < 0 || b.Errors > b.Requests {
+			return false
+		}
+		// A breach interrupts a flush immediately, even if another buffered
+		// batch is contiguous. A healthy stage would have consumed it.
+		if !breached && seq == s.AppliedThrough+1 {
+			return false
+		}
+	}
+	return true
+}
+
+// Apply rejects a command before mutating state. The caller serializes
+// commands per scope and persists the resulting snapshot on success.
+func (s *State) Apply(c Command) (string, error) {
+	if err := s.Validate(); err != nil {
+		return "", err
+	}
+	if err := c.Validate(); err != nil {
+		return "", err
+	}
+	switch s.Status {
+	case "":
+		if c.Action != "plan" {
+			return "", errors.New("plan the release first")
+		}
+		*s = State{Status: "in_review", Baseline: *c.Baseline, Release: *c.Release, Author: *c.Actor}
+		return "planned", nil
+	case "in_review":
+		if c.Action != "approve" {
+			return "", errors.New("two independent approvals are required")
+		}
+		if *c.Actor == s.Author || slices.Contains(s.Reviewers, *c.Actor) {
+			return "", errors.New("choose a reviewer other than the author or a prior reviewer")
+		}
+		s.Reviewers = append(s.Reviewers, *c.Actor)
+		if len(s.Reviewers) == 2 {
+			s.Status = "approved"
+			return "reviews_complete", nil
+		}
+		return "approval_recorded", nil
+	case "approved":
+		if c.Action != "start" {
+			return "", errors.New("start the approved release first")
+		}
+		s.Status = "running"
+		s.nextStage()
+		return "canary_started", nil
+	case "completed", "rolled_back":
+		return "", errors.New("rollout is closed")
+	case "running":
+		if c.Percent == nil || *c.Percent != s.TrafficPercent {
+			return "", errors.New("command must address the active traffic percentage")
+		}
+	default:
+		return "", errors.New("invalid rollout status")
+	}
+	stage := &s.Stages[len(s.Stages)-1]
+	switch c.Action {
+	case "rollback":
+		s.RolledBackBy = *c.Actor
+		return s.rollback("operator_requested"), nil
+	case "observe":
+		return s.observe(stage, *c.Sequence, Batch{Requests: *c.Requests, Errors: *c.Errors})
+	case "promote":
+		if len(stage.Pending) > 0 {
+			return "", errors.New("fill telemetry gaps before promotion")
+		}
+		if stage.AppliedThrough < 2 || stage.Requests < stage.MinimumRequests {
+			return "", errors.New("more telemetry is required before promotion")
+		}
+		if len(s.Stages) == len(gates) {
+			s.Status = "completed"
+			return "rollout_completed", nil
+		}
+		s.nextStage()
+		return "promoted", nil
+	}
+	return "", errors.New("action unavailable during rollout")
+}
+
+func (s *State) nextStage() {
+	gate := gates[len(s.Stages)]
+	s.TrafficPercent = gate.percent
+	s.Stages = append(s.Stages, Stage{Percent: gate.percent, MinimumRequests: gate.minimum})
+}
+
+func (s *State) rollback(reason string) string {
+	s.Status, s.RollbackReason, s.TrafficPercent = "rolled_back", reason, 0
+	return "rolled_back"
+}
+
+// Evaluate each contiguous prefix separately. A healthy later batch must
+// never hide a breach in an earlier batch released by the same command.
+func (s *State) observe(stage *Stage, seq int, batch Batch) (string, error) {
+	if seq <= stage.AppliedThrough {
+		return "", errors.New("batch was already applied")
+	}
+	if seq > stage.AppliedThrough+window {
+		return "", errors.New("batch exceeds the reorder window")
+	}
+	if _, ok := stage.Pending[seq]; ok {
+		return "", errors.New("batch is already buffered")
+	}
+	if stage.Pending == nil {
+		stage.Pending = make(map[int]Batch)
+	}
+	stage.Pending[seq] = batch
+	if seq != stage.AppliedThrough+1 {
+		return "batch_buffered", nil
+	}
+	for {
+		next := stage.AppliedThrough + 1
+		b, ok := stage.Pending[next]
+		if !ok {
+			break
+		}
+		delete(stage.Pending, next)
+		if len(stage.Pending) == 0 {
+			stage.Pending = nil
+		}
+		stage.AppliedThrough = next
+		stage.Requests += b.Requests
+		stage.Errors += b.Errors
+		// At most one failed request per hundred. Integer division keeps
+		// the exact boundary inclusive, even for non-multiples of 100.
+		if stage.Errors > stage.Requests/100 {
+			return s.rollback("error_budget_exceeded"), nil
+		}
+	}
+	return "batch_applied", nil
+}
