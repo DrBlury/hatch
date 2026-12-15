@@ -42,7 +42,7 @@ func (m *mongoStore) List(ctx context.Context, after string, limit int) ([]Recor
 	if err != nil {
 		return nil, err
 	}
-	defer cursor.Close(ctx)
+	// All closes the cursor even when decoding fails.
 	page := make([]Record, 0, limit)
 	err = cursor.All(ctx, &page)
 	return page, err

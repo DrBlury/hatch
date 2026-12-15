@@ -55,7 +55,7 @@ npx playwright install chromium firefox webkit
 HATCH_TEST_BROWSER=chromium,firefox,webkit npm test
 ```
 
-The default engine is Chromium. The suite builds Hatch, generates a service, creates a fresh browser context for each screen size, runs dashboard and API interactions and rejects external asset requests. On macOS keep the normal login home. The suite skips WebKit when the default user keychain is unavailable.
+The default engine is Chromium. CI runs all three engines in the official Playwright image. When upgrading Playwright, update the matching image tag and digest in [ci.yml](.github/workflows/ci.yml) with the lockfile. The suite builds Hatch, generates a service, creates a fresh browser context for each screen size, runs dashboard and API interactions and rejects external asset requests. On macOS keep the normal login home. The suite skips WebKit when the default user keychain is unavailable.
 
 ### Packaging
 

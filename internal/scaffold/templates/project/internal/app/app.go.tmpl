@@ -60,11 +60,15 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 	if err != nil {
 		return err
 	}
-	defer listener.Close()
 	{{end}}
 	service, err := events.Build(ctx, &cfg.Protoflow, logger, logic, outbox)
 	if err != nil {
+		{{if .WithAPIWeaver}}
+		// Serve takes ownership of the listener only after a successful build.
+		return errors.Join(err, listener.Close())
+		{{else}}
 		return err
+		{{end}}
 	}
 	{{if .WithAPIWeaver}}
 	listenErr := make(chan error, 1)

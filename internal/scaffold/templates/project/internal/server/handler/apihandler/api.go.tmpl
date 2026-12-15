@@ -65,12 +65,12 @@ func (h *APIHandler) Submit(w http.ResponseWriter, r *http.Request) {
 	{{if .Orders}}
 	var input usecase.Order
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		http.Error(w, "invalid order", 400)
+		http.Error(w, "invalid order", http.StatusBadRequest)
 		return
 	}
 	input.ID = id
 	if _, err := usecase.Price(input); err != nil {
-		http.Error(w, "invalid order", 400)
+		http.Error(w, "invalid order", http.StatusBadRequest)
 		return
 	}
 	err := h.AppLogic.Publish(r.Context(), "orders.created", input)
@@ -80,7 +80,7 @@ func (h *APIHandler) Submit(w http.ResponseWriter, r *http.Request) {
 		Description string `json:"description"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || strings.TrimSpace(input.Name) == "" {
-		http.Error(w, "name is required", 400)
+		http.Error(w, "name is required", http.StatusBadRequest)
 		return
 	}
 	err := h.AppLogic.Publish(r.Context(), "example.input", map[string]string{"id": id, "name": input.Name, "message": input.Description})

@@ -90,7 +90,7 @@ func (s *httpSubscriber) Subscribe(ctx context.Context, topic string) (<-chan *m
 		case <-r.Context().Done():
 			return
 		case <-ctx.Done():
-			http.Error(w, "stopping", 503)
+			http.Error(w, "stopping", http.StatusServiceUnavailable)
 			return
 		}
 		select {
@@ -101,7 +101,7 @@ func (s *httpSubscriber) Subscribe(ctx context.Context, topic string) (<-chan *m
 		case <-r.Context().Done():
 			return
 		case <-ctx.Done():
-			http.Error(w, "stopping", 503)
+			http.Error(w, "stopping", http.StatusServiceUnavailable)
 		}
 	})
 	return out, nil

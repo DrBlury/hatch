@@ -4,7 +4,9 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	{{if or .WithDatabase .WithAPIWeaver}}
 	"time"
+	{{end}}
 
 	"{{.Module}}/internal/serviceconfig"
 	{{if .WithOTEL}}
@@ -18,20 +20,23 @@ func setupLogger(ctx context.Context, c *serviceconfig.Config, version string) (
 	if c.Format == "text" || c.Format == "pretty" {
 		handler = slog.NewTextHandler(os.Stdout, options)
 	}
-	shutdown := func() error { return nil }
 	{{if .WithOTEL}}
 	handler, shutdown, err := logging.Start(ctx, c, version, handler)
 	if err != nil {
 		return nil, nil, err
 	}
+	{{else}}
+	shutdown := func() error { return nil }
 	{{end}}
 	logger := slog.New(handler).With("service", c.Name)
 	slog.SetDefault(logger)
 	return logger, shutdown, nil
 }
 
+{{if or .WithDatabase .WithAPIWeaver}}
 func cleanup(fn func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	return fn(ctx)
 }
+{{end}}

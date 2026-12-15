@@ -67,6 +67,10 @@ jobs:
     name: Generated dashboard and API explorer
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Keep the preinstalled browser revisions in sync with tests/browser/package-lock.json.
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+      options: --shm-size=1g
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -78,8 +82,6 @@ jobs:
           cache: npm
           cache-dependency-path: tests/browser/package-lock.json
       - run: npm ci --ignore-scripts
-        working-directory: tests/browser
-      - run: npx playwright install --with-deps chromium firefox webkit
         working-directory: tests/browser
       - run: npm test
         working-directory: tests/browser

@@ -46,16 +46,29 @@ func (t *trace) Subscribe(ctx context.Context, topic string) (<-chan *message.Me
 	return stream, err
 }
 
-func (t *trace) Publish(topic string, messages ...*message.Message) error {
+// Handler logs and event traces share a writer, which may be a bytes.Buffer.
+func (t *trace) Write(p []byte) (int, error) {
 	t.mu.Lock()
+	defer t.mu.Unlock()
+	n, err := t.out.Write(p)
+	if err != nil {
+		t.failure = errors.Join(t.failure, err)
+	}
+	return n, err
+}
+
+func (t *trace) Publish(topic string, messages ...*message.Message) error {
 	for _, m := range messages {
+		format := "  → %s   %q\n"
 		if json.Valid(m.Payload) {
-			fmt.Fprintf(t.out, "  → %s   %s\n", topic, m.Payload)
-		} else {
-			fmt.Fprintf(t.out, "  → %s   %q\n", topic, m.Payload)
+			format = "  → %s   %s\n"
+		}
+		// A broken trace destination should fail the command without making
+		// Watermill redeliver the handler's output.
+		if _, err := fmt.Fprintf(t, format, topic, m.Payload); err != nil {
+			break
 		}
 	}
-	t.mu.Unlock()
 	return t.GoChannel.Publish(topic, messages...)
 }
 
@@ -74,15 +87,15 @@ func (t *trace) capture(next message.HandlerFunc) message.HandlerFunc {
 	}
 }
 
-func Run(parent context.Context, topic string, payload []byte, cloudEvent bool, out io.Writer) error {
+func Run(parent context.Context, topic string, payload []byte, cloudEvent bool, out io.Writer) (result error) {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	bus := &trace{
 		GoChannel: gochannel.NewGoChannel(gochannel.Config{BlockPublishUntilSubscriberAck: true}, watermill.NopLogger{}),
 		logic:     usecase.NewAppLogic(nil), consumers: map[string]bool{}, out: out,
 	}
-	defer bus.Close()
-	logger := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	defer func() { result = errors.Join(result, bus.Close()) }()
+	logger := slog.New(slog.NewTextHandler(bus, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	svc, err := protoflow.TryNewService(&protoflow.Config{PubSubSystem: "channel"}, protoflow.NewSlogServiceLogger(logger), ctx, protoflow.ServiceDependencies{
 		TransportFactory: bus, DisableDefaultMiddlewares: true, Validator: events.Validator{},
 		Middlewares: []protoflow.MiddlewareRegistration{
@@ -124,5 +137,7 @@ func Run(parent context.Context, topic string, payload []byte, cloudEvent bool, 
 	if stopped := <-done; stopped != nil && !errors.Is(stopped, context.Canceled) {
 		err = errors.Join(err, stopped)
 	}
+	bus.mu.Lock()
+	defer bus.mu.Unlock()
 	return errors.Join(err, bus.failure)
 }

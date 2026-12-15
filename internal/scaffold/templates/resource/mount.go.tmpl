@@ -10,7 +10,7 @@ import (
 )
 
 func (h *APIHandler) mount{{.Upper}}(mux *http.ServeMux) {
-	var store resource.Store = resource.NewMemory()
+	store := resource.NewMemory()
 	{{if .Project.WithDatabase}}
 	if db, ok := h.AppLogic.Store.(*database.Database); ok {
 		store = resource.NewMongo(db.DB.Collection("records_{{.Lower}}"))
