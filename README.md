@@ -1,79 +1,52 @@
-# Hatch
+# ![Hatch](assets/banner.jpg)
 
-[![CI](https://github.com/drblury/hatch/actions/workflows/ci.yml/badge.svg)](https://github.com/drblury/hatch/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/drblury/hatch/branch/main/graph/badge.svg)](https://codecov.io/gh/drblury/hatch)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/drblury/hatch?filename=go.mod)](https://go.dev/)
 [![License](https://img.shields.io/github/license/drblury/hatch)](LICENSE)
-[![Go Report Card](https://goreportcard.com/badge/github.com/drblury/hatch)](https://goreportcard.com/report/github.com/drblury/hatch)
 
-A beautiful, interactive CLI tool for Protoflow - built with [Charm](https://charm.sh) components for an exceptional developer experience.
+**Create an event-driven Go service from your terminal.** Hatch guides you through transport selection and generates a [Protoflow](https://github.com/DrBlury/protoflow) project with configuration, telemetry and a place for your handlers.
 
-**Hatch** scaffolds production-ready event-driven services with:
-- 🏗️ **Complete project structure** - App orchestration, use cases, events, database support
-- 📊 **OpenTelemetry integration** - Tracing, metrics, and structured logging out of the box
-- 🔧 **Viper configuration** - Environment-driven config with sensible defaults
-- 🎯 **Best practices** - Pre-commit hooks, Taskfile automation, comprehensive documentation
-- 🚀 **Multiple transports** - Kafka, RabbitMQ, NATS, AWS, HTTP, and more
+[Quick start](#quick-start) · [Commands](#commands) · [Generated files](#what-gets-generated) · [Development](#development)
 
-## Features
+## From a directory to a handler
 
-- 🎨 **Beautiful UI**: Built with Charm's Bubble Tea and Lip Gloss for a delightful terminal experience
-- 🚀 **Project Scaffolding**: `hatch init` - Generate new Protoflow projects instantly
-- 📝 **Handler Generation**: `hatch handler add` - Create type-safe handlers with boilerplate
-- ✅ **Configuration Validation**: `hatch validate` - Validate configs before runtime
-- 🎯 **Interactive Prompts**: Charm's survey components for guided workflows
+| Command | Result |
+| --- | --- |
+| `hatch init orders` | Create a service using an in-memory channel. Run `hatch init` without a name for the interactive setup. |
+| `hatch add OrderCreated --type json --consume orders.created` | Generate a handler from inside the project directory. |
+| `hatch validate .env` | Check the configuration before starting the service. |
 
 ## Installation
 
-### From Source
+Install the CLI with Go 1.25.4. The current Sonic dependency fails to compile with Go 1.27.4.
+
+```bash
+GOTOOLCHAIN=go1.25.4 go install github.com/drblury/hatch/cmd/hatch@latest
+hatch --help
+```
+
+### From source
 
 ```bash
 git clone https://github.com/drblury/hatch.git
 cd hatch
-go install ./cmd/hatch
-```
-
-### Via Go Install
-
-```bash
-go install github.com/drblury/hatch/cmd/hatch@latest
-```
-
-### Via Homebrew (Coming Soon)
-
-```bash
-brew install hatch
+GOTOOLCHAIN=go1.25.4 go install ./cmd/hatch
 ```
 
 ## Quick Start
 
-### Initialize a New Project
+Start with the in-memory transport so you can explore the project without a broker.
 
 ```bash
-hatch init my-service
-```
-
-This will create a production-ready project with:
-
-- **Application Structure**: `main.go` with build metadata, `internal/app` for lifecycle management
-- **Business Logic**: `internal/usecase` package for clean architecture
-- **Event Handling**: `internal/events` with middleware, validation, and retries
-- **Database Support**: `internal/database` with MongoDB integration and health checks
-- **Observability**: `pkg/logging` with OTEL tracing, metrics, and structured logging
-- **Configuration**: Viper-based config with `.env.example` template
-- **Development Tools**: Pre-commit hooks, Taskfile, comprehensive documentation
-
-### Add a Handler
-
-```bash
-hatch handler add OrderCreated --type proto --consume orders.created
-```
-
-### Validate Configuration
-
-```bash
+hatch init orders --transport channel
+cd orders
+hatch add OrderCreated --type json --consume orders.created
 hatch validate .env
 ```
+
+Open `handlers/ordercreated.go` and define the fields of `OrderCreatedInput` and `OrderCreatedOutput`. The generated registration connects the handler to `orders.created`. For Protobuf, use `--type proto` and replace the type placeholders with your generated message type.
+
+> **Template compatibility**
+> `hatch validate` checks configuration only. The current scaffold references an unavailable OpenTelemetry metrics exporter version and older Protoflow validator and outbox interfaces. Resolve these before building the full service.
 
 ## Commands
 
@@ -92,37 +65,9 @@ Scaffold a new Protoflow service project.
 hatch init my-service --transport kafka
 ```
 
-### `hatch handler add <name>`
+### `hatch add <name>`
 
 Generate boilerplate for a new handler.
-
-## Releases
-
-Releases are automatically created when a git tag is pushed. The CI pipeline uses [GoReleaser](https://goreleaser.com) to build binaries for multiple platforms and create GitHub releases.
-
-### Creating a Release
-
-1. Update version numbers and changelog
-2. Commit your changes
-3. Create and push a git tag:
-   ```bash
-   git tag -a v1.0.0 -m "Release v1.0.0"
-   git push origin v1.0.0
-   ```
-
-The GitHub Actions workflow will automatically:
-- Build binaries for Linux, macOS, and Windows (amd64 and arm64)
-- Create a GitHub release with release notes
-- Upload all binaries and checksums
-- Generate Homebrew formula (if configured)
-
-### Manual Release
-
-You can also trigger a release manually via GitHub Actions:
-1. Go to Actions → Release workflow
-2. Click "Run workflow"
-3. Enter the tag name (e.g., `v1.0.0`)
-4. Click "Run workflow"
 
 **Options:**
 - `--type <proto|json|cloudevents>` - Handler type (default: proto)
@@ -132,7 +77,7 @@ You can also trigger a release manually via GitHub Actions:
 
 **Example:**
 ```bash
-hatch handler add ProcessPayment \
+hatch add ProcessPayment \
   --type json \
   --consume payments.process \
   --publish payments.completed
@@ -144,7 +89,6 @@ Validate Protoflow configuration without running the service.
 
 **Options:**
 - `--config <file>` - Configuration file path (default: .env)
-- `--transport <name>` - Validate transport-specific config
 - `--verbose` - Show detailed validation results
 
 **Example:**
@@ -153,22 +97,27 @@ hatch validate .env
 hatch validate --config .env --verbose
 ```
 
+## What Gets Generated
+
+The generated project includes these components.
+
+- **App Orchestration** (`internal/app`) - Lifecycle management, graceful shutdown, initialization
+- **Use Case Layer** (`internal/usecase`) - Business logic separation from handlers
+- **Event Handling** (`internal/events`) - Event service setup with middleware, validation, retries
+- **Database Support** (`internal/database`) - MongoDB integration with health checks
+- **Observability** (`pkg/logging`) - Structured logging, OTEL tracing & metrics (stubs ready for implementation)
+- **Configuration** - Viper-based config with environment variable support
+- **Development Tools** - Pre-commit hooks, Taskfile, comprehensive `.env.example`
+
 ## Architecture
 
-Built with [Charm](https://charm.sh) libraries:
-
-- **[Bubble Tea](https://github.com/charmbracelet/bubbletea)** - TUI framework for interactive CLI
-- **[Lip Gloss](https://github.com/charmbracelet/lipgloss)** - Styling and layout
-- **[Spinner](https://github.com/charmbracelet/spinner)** - Loading indicators
-- **[Table](https://github.com/charmbracelet/table)** - Beautiful tables
-- **[Progress](https://github.com/charmbracelet/progress)** - Progress bars
-- **[Bubbles](https://github.com/charmbracelet/bubbles)** - Reusable Bubble Tea components
+[Bubble Tea](https://github.com/charmbracelet/bubbletea) manages the interactive setup. [Bubbles](https://github.com/charmbracelet/bubbles) provides terminal components and [Lip Gloss](https://github.com/charmbracelet/lipgloss) styles them. The generator lives in [internal/scaffold](internal/scaffold), separate from the [CLI commands](internal/commands).
 
 ## Development
 
 ### Prerequisites
 
-- Go 1.21+
+- Go 1.25.4
 - Protoflow library (for validation)
 
 ### Building
@@ -194,7 +143,7 @@ go test -v ./...
 
 ### Generated Project Structure
 
-When you run `hatch init`, you get a complete production-ready structure:
+When you run `hatch init`, Hatch creates the following project structure.
 
 ```
 my-service/
@@ -252,6 +201,10 @@ go tool cover -func=coverage.out
 go tool cover -html=coverage.out -o coverage.html
 ```
 
+## Releases
+
+The [GoReleaser configuration](.goreleaser.yml) targets Linux, macOS and Windows on amd64 and arm64. To try the current code, use the [source installation](#from-source).
+
 ## Contributing
 
 Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
@@ -266,18 +219,6 @@ Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for gui
 ## License
 
 MIT License - see [LICENSE](LICENSE) file.
-
-## What Gets Generated
-
-The CLI generates a production-ready event-driven service with:
-
-- **App Orchestration** (`internal/app`) - Lifecycle management, graceful shutdown, initialization
-- **Use Case Layer** (`internal/usecase`) - Business logic separation from handlers
-- **Event Handling** (`internal/events`) - Event service setup with middleware, validation, retries
-- **Database Support** (`internal/database`) - MongoDB integration with health checks
-- **Observability** (`pkg/logging`) - Structured logging, OTEL tracing & metrics (stubs ready for implementation)
-- **Configuration** - Viper-based config with environment variable support
-- **Development Tools** - Pre-commit hooks, Taskfile, comprehensive `.env.example`
 
 ## Related Projects
 
