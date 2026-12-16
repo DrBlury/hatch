@@ -174,7 +174,7 @@ Open [`hatch dlq -i`](docs/QUEUES.md) inside a running SQL queue service. Press 
 
 [Try the recovery lab](docs/RECOVERY.md). Fail the stock branch while audit succeeds, restart the service and replay only the failed delivery. Check the original message and correlation IDs after recovery.
 
-Stop containers with `hatch down`. Your volumes stay intact. To work on Go code, run `hatch dev --deps`. Press `t` to review an available request, `Tab` for local URLs, `/` to filter logs and `q` to stop. Save an edit to rebuild. A compile error leaves the previous service running.
+Stop containers with `hatch down`. Your volumes stay intact. To work on Go code, run `hatch dev --deps`. Press `o` to open the local API explorer when enabled, `t` to review an available request, `Tab` for local URLs, `/` to filter logs and `q` to stop. Save an edit to rebuild. A compile error leaves the previous service running.
 
 ## Share with a team
 

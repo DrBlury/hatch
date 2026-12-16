@@ -63,7 +63,7 @@ You can also pass a bare record ID. Hatch uses `/orders` or `/examples` accordin
 
 ## Explore in the browser
 
-Use the addresses shown by `hatch config`. Select **POST /orders** in the API explorer. On a protected service enter the local API token in the masked field. Sending a request here makes a real write. These screenshots use a disposable `storefront` on loopback with the local profile, `--with-simulator` and `--auth none`. The backend profile requires the application token.
+In the running dev console press `o` or open the API explorer address shown by `hatch config`. Check the project name and select **POST /orders**. On a protected service paste just the value of `HATCH_API_TOKEN` from its `.env` in **Bearer token**. Sending a request here makes a real write. These screenshots use a disposable `storefront` on loopback with the local profile, `--with-simulator` and `--auth none`. The backend profile requires the application token.
 
 ![An order accepted in the embedded API explorer with the submission ID and receipt location](../assets/http.png)
 

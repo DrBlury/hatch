@@ -48,6 +48,74 @@ func expectConsole(t *testing.T, d *devScreen, parts ...string) {
 	}
 }
 
+func TestConsoleOpensCurrentExplorer(t *testing.T) {
+	d := consoleSample(t, nil)
+	if consoleKey(d, "o") != nil {
+		t.Fatal("shortcut offered without an explorer")
+	}
+	checks, opens := 0, 0
+	ready, fail := true, false
+	explorer := &dev.Explorer{
+		Ready: func(context.Context) bool { checks++; return ready },
+		Open: func() error {
+			if fail {
+				return errors.New("private process details")
+			}
+			opens++
+			return nil
+		},
+	}
+	run := dev.Event{State: "running", Explorer: explorer}
+	d.Update(run)
+	expectConsole(t, d, "o API explorer")
+	consoleKey(d, "/")
+	if consoleKey(d, "o") != nil || d.filter != "o" {
+		t.Fatal("intercepted filter")
+	}
+	consoleKey(d, "esc")
+	d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o"), Paste: true})
+	if d.checking {
+		t.Fatal("pasted a browser command")
+	}
+	consoleKey(d, "tab")
+	expectConsole(t, d, "Open the local API explorer")
+	check := consoleKey(d, "o")
+	if check == nil || consoleKey(d, "o") != nil || opens != 0 {
+		t.Fatal("expected one check")
+	}
+	d.Update(check())
+	expectConsole(t, d, "Opening the API explorer")
+	if checks != 1 || opens != 1 {
+		t.Fatal("wrong number of checks or opens")
+	}
+	ready = false
+	d.Update(consoleKey(d, "o")())
+	expectConsole(t, d, "Check the service and port")
+	ready, fail = true, true
+	d.Update(consoleKey(d, "o")())
+	expectConsole(t, d, "Use tab")
+	if strings.Contains(d.View(), "private") {
+		t.Fatal("raw launcher error exposed")
+	}
+	fail = false
+	late := consoleKey(d, "o")()
+	d.Update(dev.Event{State: "building"})
+	d.Update(late)
+	if opens != 1 || consoleKey(d, "o") != nil {
+		t.Fatal("used a stale explorer")
+	}
+	d.Update(run)
+	d.width, d.height = 32, 12
+	expectConsole(t, d, "o API")
+	d.Update(tea.WindowSizeMsg{Width: 80, Height: 22})
+	late = consoleKey(d, "o")()
+	consoleKey(d, "r")
+	d.Update(late)
+	if opens != 1 {
+		t.Fatal("opened during manual restart")
+	}
+}
+
 func TestConsoleFirstRequest(t *testing.T) {
 	calls := 0
 	sample := &dev.Example{Method: "POST", Address: "127.0.0.1:8080", Path: "/x", Body: `{"units":1}`, Send: func(context.Context) dev.Outcome {

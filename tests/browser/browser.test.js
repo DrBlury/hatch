@@ -311,6 +311,14 @@ async function explorer(p, api, width, token, hatch, cwd, web, reader) {
     await wait(code);
   };
   await p.locator("#workspace").waitFor();
+  // The console uses these two markers to distinguish this project's explorer.
+  assert.equal(await p.title(), (await p.locator("#project").innerText()) + " · API explorer");
+  assert.ok(await p.locator("html[data-hatch]").count());
+  const onScreen = async selector =>
+    assert.ok(await p.locator(selector).evaluate(el => {
+      const area = el.getBoundingClientRect();
+      return area.height > 0 && area.top >= 0 && area.bottom <= innerHeight;
+    }), selector + " is off screen after submit");
   assert.equal(JSON.parse(await p.locator("#body").inputValue()).quantity, 3);
   const input = p.locator("#token");
   assert.equal(await input.getAttribute("type"), "password");
@@ -318,6 +326,9 @@ async function explorer(p, api, width, token, hatch, cwd, web, reader) {
   assert.match(await p.locator("#feedback").innerText(), /HATCH_API_TOKEN/);
   await input.fill("wrong-token");
   await send(401);
+  await onScreen("#token");
+  await onScreen("#feedback");
+  assert.equal(await p.evaluate(() => document.activeElement.id), "token");
   const rejection = JSON.parse(await p.locator("#output").innerText());
   assert.equal(rejection.status, 401);
   assert.ok(rejection.traceId && (await p.locator("#headers").innerText()).includes(rejection.traceId));
@@ -327,7 +338,12 @@ async function explorer(p, api, width, token, hatch, cwd, web, reader) {
   await p.waitForFunction(() => window.copiedExample?.includes("$HATCH_API_TOKEN"));
   const copied = await p.evaluate(() => window.copiedExample);
   assert.ok(!copied.includes(token), "curl example exposed the secret");
+  await p.locator("#send").evaluate(el => el.scrollIntoView({block: "end"}));
   await send(202);
+  await onScreen("#status");
+  await onScreen("#follow");
+  await onScreen("#open-flow");
+  assert.equal(await p.evaluate(() => document.activeElement.id), "response-title");
   const headers = await p.locator("#headers").innerText();
   const requestID = headers.match(/X-Request-ID ([0-9A-Z]{26})/)?.[1];
   assert.ok(requestID, "no request ID on accepted order");
@@ -390,6 +406,8 @@ async function explorer(p, api, width, token, hatch, cwd, web, reader) {
   await p.locator("#body").fill('{"');
   await p.locator("#send").click();
   assert.match(await p.locator("#feedback").innerText(), /valid JSON/);
+  await onScreen("#feedback");
+  assert.equal(await p.evaluate(() => document.activeElement.id), "body");
   await p.locator("#body").fill("{}");
   await send(400);
   await p.locator("#reset").click();

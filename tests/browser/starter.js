@@ -340,6 +340,7 @@ export async function testStarter(t, browser, hatch, pagePath) {
   assert.equal(await l("#run-ports").innerText(), "hatch setup --auto-ports");
   await l("details:has(#run-ports) summary").click();
   assert.match(await l(".q-first").innerText(), /HTTP 201/);
+  assert.match(await l(".q-first").innerText(), /o\s+Open the API explorer.*log.*HATCH_API_TOKEN/);
   assert.ok(await l("#run-test").isHidden());
   await l("details:has(#run-test) summary").click();
   assert.ok(await l("#run-test").isVisible());

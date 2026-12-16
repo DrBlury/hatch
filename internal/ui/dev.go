@@ -18,6 +18,9 @@ type devLine struct{ stamp, level, message string }
 type devScreen struct {
 	ctx                          context.Context
 	example                      *dev.Example
+	explorer                     *dev.Explorer
+	checking                     bool
+	explorerNote                 string
 	panel                        *requestPanel
 	title, info, state           string
 	links                        []dev.Link
@@ -34,6 +37,10 @@ type devScreen struct {
 }
 type devDone struct{}
 type devTick struct{}
+type explorerCheck struct {
+	target *dev.Explorer
+	ready  bool
+}
 
 // Develop owns the child process for the entire terminal session. Stop the
 // child and wait for cleanup even if the terminal goes away unexpectedly.
@@ -137,6 +144,21 @@ func (d *devScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case devDone:
 		d.closeRequest()
 		return d, tea.Quit
+	case explorerCheck:
+		// A rebuild, quit or new request can supersede an in-flight check.
+		if d.explorer != key.target || !d.checking {
+			return d, nil
+		}
+		d.checking = false
+		switch {
+		case !key.ready:
+			d.explorerNote = "Check the service and port · tab links · o retry"
+		case key.target.Open() != nil:
+			d.explorerNote = "Use tab for the API explorer address"
+		default:
+			d.explorerNote = "Opening the API explorer · tab for the address"
+		}
+		return d, nil
 	case flowReply:
 		return d, d.updateFlow(key)
 	case requestResult:
@@ -156,7 +178,11 @@ func (d *devScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if key.State != "" {
 			d.closeRequest()
 			d.example = nil
+			d.explorer, d.checking, d.explorerNote = nil, false, ""
 			d.state = key.State
+			if key.State == "running" {
+				d.explorer = key.Explorer
+			}
 			if key.State == "running" && key.Example != nil && key.Example.Send != nil {
 				d.example = key.Example
 			}
@@ -179,13 +205,25 @@ func (d *devScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return d, nil
 		}
 		if k == "ctrl+c" {
+			d.checking = false
 			d.closeRequest()
 			return d, tea.Quit
 		}
 		if d.panel != nil {
 			return d, d.requestKey(k)
 		}
+		if !d.searching && k == "o" && d.explorer != nil && d.state == "running" {
+			if d.checking {
+				return d, nil
+			}
+			target, ctx := d.explorer, d.ctx
+			d.checking = true
+			d.explorerNote = "Checking the local API explorer…"
+			return d, func() tea.Msg { return explorerCheck{target: target, ready: target.Ready(ctx)} }
+		}
+		d.explorerNote = ""
 		if !d.searching && k == "t" && d.example != nil && d.state == "running" {
+			d.checking = false
 			d.panel = &requestPanel{example: d.example}
 			return d, nil
 		}
@@ -235,8 +273,10 @@ func (d *devScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch k {
 		case "q":
+			d.checking = false
 			return d, tea.Quit
 		case "r":
+			d.explorer, d.checking = nil, false
 			d.example = nil
 			select {
 			case d.restart <- struct{}{}:
@@ -296,7 +336,11 @@ func (d *devScreen) View() string {
 	} else if d.state != "running" {
 		status = warn.Render("● " + d.state)
 	}
-	lines := []string{pair(accent.Render("◢██◤  Hatch")+faint.Render("  /  ")+strong.Render(plain(d.title)), status, w), muted.Render(trim(plain(d.info), w)), faint.Render(strings.Repeat("─", w))}
+	detail := muted.Render(trim(plain(d.info), w))
+	if d.explorerNote != "" {
+		detail = accent.Render(trim(d.explorerNote, w))
+	}
+	lines := []string{pair(accent.Render("◢██◤  Hatch")+faint.Render("  /  ")+strong.Render(plain(d.title)), status, w), detail, faint.Render(strings.Repeat("─", w))}
 	if d.showLinks {
 		list := d.linkLines()
 		start := min(d.linkOffset, max(0, len(list)-n))
@@ -357,8 +401,15 @@ func (d *devScreen) View() string {
 }
 
 func (d *devScreen) requestHint(hint string) string {
+	test, open := "t test request   ", "o API explorer   "
+	if d.width < 52 {
+		test, open = "t test  ", "o API  "
+	}
+	if d.explorer != nil {
+		hint = open + hint
+	}
 	if d.example != nil {
-		return "t test request   " + hint
+		hint = test + hint
 	}
 	return hint
 }
@@ -378,6 +429,9 @@ func (d *devScreen) linkLines() []string {
 	lines = append(lines, "", strong.Render("Console controls"), "")
 	if d.example != nil {
 		lines = append(lines, accent.Render(pad("t", 14))+"Review a local request before sending")
+	}
+	if d.explorer != nil {
+		lines = append(lines, accent.Render(pad("o", 14))+"Open the local API explorer")
 	}
 	for _, shortcut := range [][2]string{
 		{"p or space", "Pause or resume the view"},

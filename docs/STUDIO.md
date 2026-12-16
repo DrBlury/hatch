@@ -19,7 +19,7 @@ Run this from the directory where you want the new folder. Use **Hatch Studio** 
 go run github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216120049-cb4ae1710903 dev
 ```
 
-4. When you see **running**, press `t` to review a sample in that terminal. Press `Enter` to send it once or `Esc` to cancel. A successful record creation returns HTTP 201. For a webhook expect HTTP 202. Use `f` to [follow a publication](CHARM_INTEGRATION.md#test-a-request), `Tab` for addresses and `q` to stop. If the shortcut is missing, expand **Use a second terminal instead** after download. If you disabled HTTP, the suggested `try` command runs in isolation.
+4. When you see **running**, press `o` to [edit your own request in the API explorer](CHARM_INTEGRATION.md#use-your-own-request). For a quick test in the terminal instead, press `t` to review a sample. Press `Enter` to send it once or `Esc` to cancel. A successful record creation returns HTTP 201. For a webhook expect HTTP 202. Use `f` to [follow a publication](CHARM_INTEGRATION.md#test-a-request), `Tab` for addresses and `q` to stop. If the shortcut is missing, expand **Use a second terminal instead** after download. If you disabled HTTP, the suggested `try` command runs in isolation.
 
 If an installed CLI reports an unknown field in `hatch.yaml`, leave the file intact. Clear **Use my installed Hatch** and copy the Go command again. Use the same version for the test request and port setup.
 
@@ -185,7 +185,7 @@ Open the [shipping contract](../tests/browser/testdata/shipping.yaml) using **Us
 ```
 
 4. Change the second quantity to `0`. **Check JSON** identifies `items[1].quantity`. Choose **Go to item 2** to select the incorrect number. Type `1` and check again. The generated project uses synthetic values in its own examples.
-5. Download and run the project. Open the **API explorer** and use the local API key. Edit the shipping method, address and SKU directly. Select **Add item** for a second line. Uncheck **Include** to omit `fragile` on that line. Send once and check for HTTP 202. Choose **Open Live flow**. [Unlock the selected request](TRACE.md#follow-from-the-browser) with the separate read key. Check the input and both destinations for `processed` events.
+5. Download and run the project. Press `o` to open the **API explorer**. Check the service name and paste the value of `HATCH_API_TOKEN` from the local `.env` into **Bearer token**. Edit the shipping method, address and SKU directly. Select **Add item** for a second line. Uncheck **Include** to omit `fragile` on that line. Send once and check for HTTP 202. Choose **Open Live flow**. [Unlock the selected request](TRACE.md#follow-from-the-browser) with the separate read key. Check the input and both destinations for `processed` events.
 
 You can also paste the JSON above on the first screen. Hatch learns field types from the items and marks `fragile` optional because only the first item has it. A sample alone cannot establish that `quantity` must be positive, which service levels are allowed or how many items the handler accepts. Supply those rules in an OpenAPI file to retain them.
 

@@ -69,6 +69,8 @@ hatch up
 hatch config --json
 ```
 
+New projects created with `hatch init` check for available ports on first setup. Use `hatch init shop --auto-ports=false` for fixed defaults. A saved recipe keeps its own policy when replayed with `--from`. Existing local ports stay put until you request a change.
+
 `--auto-ports` keeps available defaults and selects free loopback ports for conflicts. Explicit `--port` values stay fixed. Ports are probed, then released before startup. Another process can still claim one. Stop your stack before reallocating ports so your own services do not appear busy. Hatch updates matching generated connection strings and preserves hand-edited addresses. Check custom URLs separately.
 
 If a project you created earlier fails to start alongside another one, keep the other service running. In this project's folder, stop its console with `q` and use `hatch down` if you started containers here. Choose [**Find available ports** in Studio](STUDIO.md#work-alongside-a-service-that-is-already-running), use **Port conflicts** in `hatch setup -i` or run the following commands.

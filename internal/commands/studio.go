@@ -53,7 +53,7 @@ func studioCmd() *cobra.Command {
 			cmd.Println("  " + site.URL())
 			cmd.Println("  Private local session  ·  Press Ctrl+C to close")
 			if !noOpen && ui.AutoLaunch() {
-				if err := openStudio(site.URL()); err != nil {
+				if err := openLocalPage(site.URL()); err != nil {
 					cmd.Println("  Open the private link above in your browser.")
 				}
 			}
@@ -78,8 +78,9 @@ func studioCmd() *cobra.Command {
 	return cmd
 }
 
-// No shell interpolation. The only possible URL is the locally generated invitation.
-func openStudio(url string) error {
+// Only pass a local Studio invitation or a loopback explorer URL built by
+// this command. Never use an address supplied by an HTTP response.
+func openLocalPage(url string) error {
 	var c *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":

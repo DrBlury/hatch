@@ -15,7 +15,9 @@ hatch dev{{if .HasServices}} --deps{{end}}
 
 `hatch setup` prepares a fresh clone. It keeps existing credentials on repeat runs. The dev console rebuilds on edits and keeps the previous process during a failed build. Press `Tab` for addresses, `/` to filter logs, `r` to rebuild or `q` to stop. {{if .HasServices}}Run `hatch down` afterwards to stop the dependencies.{{end}}
 
-Prefer containers for the whole stack? Run `hatch up` in place of `hatch dev{{if .HasServices}} --deps{{end}}`. Use `hatch status --wait 30s` to check listeners{{if .WithInfraEndpoints}} and readiness{{end}}.
+{{if and .WithAPIWeaver .WithInfraEndpoints}}When the console shows **running**, press `o` to open the API explorer. Check that the page says **{{.ProjectName}}**. {{if .Bearer}}In **Bearer token**, paste just the value after `HATCH_API_TOKEN=` from this folder’s `.env`. {{end}}Change the example in **Fields** or **JSON**. Choose **Send request** once, then read **Response**. **Edit request** keeps your draft. If the shortcut is missing, press `Tab` for the local addresses.
+
+{{end}}Prefer containers for the whole stack? Run `hatch up` in place of `hatch dev{{if .HasServices}} --deps{{end}}`. Use `hatch status --wait 30s` to check listeners{{if .WithInfraEndpoints}} and readiness{{end}}.
 
 {{if .ParcelContract}}### Work with a typed scan
 

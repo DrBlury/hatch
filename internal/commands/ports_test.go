@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/drblury/hatch/internal/scaffold"
 	"github.com/drblury/hatch/internal/serviceconfig"
 )
 
@@ -37,6 +38,29 @@ func TestDockerPortGuidance(t *testing.T) {
 			if !strings.Contains(hint, want) || strings.Contains(hint, "IGNORE-ME") {
 				t.Errorf("wrong recovery for %s", tc.output)
 			}
+		}
+	}
+}
+
+func TestNewServicesChooseFreePorts(t *testing.T) {
+	t.Chdir(t.TempDir())
+	// One fixed port displaces a default without needing to bind a global
+	// test port. Only the local environment may record the replacement.
+	runCLI(t, "init", "beside", "--template", "catalog", "--port", "dashboard=8080", "--skip-tidy")
+	data, err := serviceconfig.ReadEnv("beside/.env")
+	if err != nil || data["WEBUI_PORT"] != "8080" || data["APP_SERVER_PORT"] == "8080" || data["APP_SERVER_PORT"] == "" {
+		t.Fatal("expected a free API port and a fixed dashboard port")
+	}
+	project, err := scaffold.LoadProject("beside/hatch.yaml")
+	if err != nil || !project.Runtime.AutoPorts || len(project.Runtime.Ports) != 1 || project.Runtime.Ports["dashboard"] != 8080 {
+		t.Fatal("local port leaked into the recipe")
+	}
+	runCLI(t, "init", "fixed", "--template", "api", "--auto-ports=false", "--skip-tidy")
+	runCLI(t, "init", "same", "--from", "fixed/hatch.yaml", "--skip-tidy")
+	for _, dir := range []string{"fixed", "same"} {
+		p, err := scaffold.LoadProject(dir + "/hatch.yaml")
+		if err != nil || p.Runtime.AutoPorts {
+			t.Fatal("disabled allocation was not preserved")
 		}
 	}
 }

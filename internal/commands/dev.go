@@ -22,7 +22,7 @@ func devCmd() *cobra.Command {
 	var plain, watch, deps bool
 	cmd := &cobra.Command{
 		Use: "dev", Short: "Run the service and rebuild when source files change", Args: cobra.NoArgs,
-		Long: "Build and run the current project. A failed compilation keeps the previous service running. Use --deps to start brokers, databases and tools first. They stay running until hatch down. A go.work in this project enables local modules and watches APIWeaver and Protoflow edits. Set GOWORK=off to test pinned versions. In an interactive console press t to review a local request when available. Enter sends it once. After a publication, press f to follow the request with dashboard read access.",
+		Long: "Build and run the current project. A failed compilation keeps the previous service running. Use --deps to start brokers, databases and tools first. They stay running until hatch down. A go.work in this project enables local modules and watches APIWeaver and Protoflow edits. Set GOWORK=off to test pinned versions. In an interactive console, press o to open the project's API explorer or t to review a local request when available. Enter sends it once. After a publication, press f to follow the request with dashboard read access.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir, err := findProjectRoot()
 			if err != nil {
@@ -82,6 +82,7 @@ func developProject(cmd *cobra.Command, dir string, deps, watch, plain bool) err
 		next := dev.Launch{Links: devLinks(project, c, values)}
 		if interactive {
 			next.Example = devExample(project, c)
+			next.Explorer = devExplorer(cmd.Context(), dir, project, c, openLocalPage)
 		}
 		return next, nil
 	}}
@@ -102,6 +103,11 @@ func developProject(cmd *cobra.Command, dir string, deps, watch, plain bool) err
 	return dev.Run(cmd.Context(), opts, func(e dev.Event) {
 		if e.State != "" {
 			cmd.PrintErrln("hatch  ·  " + e.State + "  ·  " + e.Line)
+			if e.State == "running" {
+				for _, link := range e.Links {
+					cmd.PrintErrln("  " + link.Name + "  " + link.URL)
+				}
+			}
 			return
 		}
 		if e.IsError {

@@ -39,11 +39,13 @@ hatch try orders.created --data '{"id":"demo","sku":"clay","quantity":3,"unit_pr
 
 The local run prints `orders.created` and `orders.priced` with a total of 3,897 cents. Both registered Go handlers run. The temporary transport and receipt store are discarded afterward. A handler you write can still make external calls, so use `try` only in a module you trust.
 
-Start `hatch dev` and open the [API explorer](http://localhost:8080/info/openapi.html). Select **POST /orders**, send the example and choose **Open receipt**. The explorer retries a pending receipt for a few seconds. With read access enabled, choose [Open Live flow](TRACE.md#follow-from-the-browser) for observed deliveries. Check that the request ID matches, then use **Events** to see how `orders.created` becomes `orders.priced`. The [order walkthrough](WORKFLOW.md) covers the same flow from the CLI.
+Start `hatch dev`. When you see **running**, press `o` to [open your API explorer](CHARM_INTEGRATION.md#use-your-own-request), or press `Tab` for the current address. Check the project name. If asked for **Bearer token**, paste the value after `HATCH_API_TOKEN=` in this folder’s `.env`.
+
+Select **POST /orders**. Set your own SKU and quantity or keep the example. Press **Send request** once. HTTP 202 means the order was accepted. Choose **Open receipt** to check the result. The explorer retries a pending receipt for a few seconds. With read access enabled, choose [Open Live flow](TRACE.md#follow-from-the-browser) for observed deliveries. Check that the request ID matches, then use **Events** to see how `orders.created` becomes `orders.priced`. The [order walkthrough](WORKFLOW.md) covers the same flow from the CLI.
 
 ![The embedded API explorer after submitting an order](../assets/http.png)
 
-The explorer reads the service's own [OpenAPI document](http://localhost:8080/info/openapi.json). It supports local requests, path parameters, JSON bodies, ETags, response inspection and copying or saving Go, curl, Python and Node.js requests with placeholders. Include actual request data only after reviewing it. No client assets are fetched from a CDN. Changes made from this page affect the running service.
+The explorer reads this service’s own contract. Use **OpenAPI JSON** in the header to inspect it. It supports local requests, path parameters, JSON bodies, ETags, response inspection and copying or saving Go, curl, Python and Node.js requests with placeholders. Include actual request data only after reviewing it. No client assets are fetched from a CDN. Changes made from this page affect the running service.
 
 For a long first request, use the method and path in your generated README with `--sample`. For example, `hatch request POST /orders --sample -i` sends the orders starter’s synthetic JSON once. The flag checks the current project’s first example and rejects a different method or path. Use `--data` for your own body.
 
@@ -67,13 +69,14 @@ Run `hatch init` for the [terminal wizard](CHARM_INTEGRATION.md) or use flags fo
 | `--kv` | Add `memory`, `bbolt`, `redis`, `valkey`, `memcached` or `nats`. Select `none` to omit it. |
 | `--with-kv-api` | Mount GET, PUT and DELETE at `/kv/{key}`. Enabled for `cache`. |
 | `--tools` | Include a comma-separated selection from `hatch integrations`. |
+| `--port api=8210` | Pin this port. New projects find free alternatives for busy defaults. Use `--auto-ports=false` to disable that behavior. |
 | `--with-otel` | Include OTLP/HTTP exporters for traces, metrics and logs. |
 | `--with-webui`, `--with-metrics` | Enable the dashboard and Prometheus listener by default. |
 | `--operations read`, `--operations replay` | Enable protected [message inspection or SQL replay](SETUP.md#follow-messages-and-handle-dead-letters) with separate keys. |
 | `--github owner/repo` | Create and push a [new repository](GITHUB.md). Use `--dry-run` to preview offline. |
 | `--profile` | Start with `local`, `backend` or `full`. Override individual components with flags. |
 | `--auth`, `--secret` | Select `bearer` or `none` and generate app keys by name. |
-| `--auto-ports`, `--port`, `--set` | Handle conflicts, assign host ports and set runtime defaults. |
+| `--set` | Choose runtime defaults such as `--set level=debug,timeout=20s`. |
 | `--dev`, `--up`, `--deps` | Choose a startup mode after writing the project. |
 | `--from` | Read a saved recipe. An explicit name, module, transport or feature flag overrides its value. |
 | `--dry-run` | Validate and print the generation plan without writing files or resolving modules. |
@@ -83,7 +86,7 @@ Hatch refuses to replace an existing directory. If you want another variation, u
 
 ## Add storage and tools
 
-The [integration guide](INTEGRATIONS.md) explains the adapters, ports and setup. Here is a small persistent cache that needs no Docker services. Use a separate directory and stop any earlier example using the same ports.
+The [integration guide](INTEGRATIONS.md) explains the adapters, ports and setup. Here is a small persistent cache that needs no Docker services. Use a separate directory. Hatch can [find available ports](STUDIO.md#work-alongside-a-service-that-is-already-running) alongside other applications.
 
 ```sh
 hatch init pocket --template cache --kv bbolt
@@ -91,12 +94,11 @@ cd pocket
 hatch dev
 ```
 
-In a second terminal, save a key and read it. Stop and start the application within a minute to verify persistence. Once the key expires, GET returns 404.
+In a second terminal in `pocket`, save a key and read it. Stop and start the application within a minute to verify persistence. Once the key expires, GET returns 404.
 
 ```sh
-curl -i -X PUT http://localhost:8080/kv/greeting \
-  -H 'Content-Type: application/json' -d '{"value":"hello","ttl_seconds":60}'
-curl -i http://localhost:8080/kv/greeting
+hatch request PUT /kv/greeting -i --data '{"value":"hello","ttl_seconds":60}'
+hatch request GET /kv/greeting -i
 ```
 
 ## Connect handlers
@@ -133,15 +135,14 @@ Try the dedicated starter from a new directory.
 ```sh
 hatch init inventory --template catalog
 cd inventory
-go run .
+hatch dev
 ```
 
-In another terminal, create a product.
+In a second terminal in `inventory`, create a product.
 
 ```sh
-curl -i http://localhost:8080/products \
-  -H 'Content-Type: application/json' \
-  -d '{"sku":"clay","title":"Sculpting clay","price_cents":1299}'
+hatch request POST /products -i \
+  --data '{"sku":"clay","title":"Sculpting clay","price_cents":1299}'
 ```
 
 Use the returned `Location` for individual requests. An item has a server-generated `id`, a numeric `revision` and a `data` object containing the submitted fields.

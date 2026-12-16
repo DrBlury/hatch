@@ -22,6 +22,14 @@ import (
 
 type Link struct{ Name, URL string }
 
+// Explorer points to the API documentation of one native build. Check the
+// server in the background. Only open a browser for a still-current build.
+type Explorer struct {
+	Address string
+	Ready   func(context.Context) bool
+	Open    func() error
+}
+
 // Example is the synthetic request offered for this build only. Credentials
 // stay inside Send. Never include a response body or transport error in Outcome.
 type Example struct {
@@ -36,16 +44,18 @@ type Outcome struct {
 	Published bool
 }
 type Launch struct {
-	Links   []Link
-	Example *Example
+	Links    []Link
+	Explorer *Explorer
+	Example  *Example
 }
 
 type Event struct {
-	Links   []Link
-	Example *Example
-	State   string
-	Line    string
-	IsError bool
+	Links    []Link
+	Explorer *Explorer
+	Example  *Example
+	State    string
+	Line     string
+	IsError  bool
 }
 
 type Options struct {
@@ -186,8 +196,24 @@ func available(ctx context.Context, address string) bool {
 	return listener.Close() == nil
 }
 
-// An asynchronous submit can still be queued when the child exits. Keep
-// its key scoped to this process even before the UI sees the stop event.
+// A browser command can still be queued when the child exits.
+func (p *process) liveExplorer(target *Explorer) *Explorer {
+	if target == nil {
+		return nil
+	}
+	view := *target
+	view.Open = func() error {
+		select {
+		case <-p.done:
+			return errors.New("service stopped")
+		default:
+			return target.Open()
+		}
+	}
+	return &view
+}
+
+// Scope the key to this process even before the UI sees the stop event.
 func (p *process) whileRunning(sample *Example) *Example {
 	if sample == nil || sample.Send == nil {
 		return nil
@@ -277,6 +303,9 @@ func Run(ctx context.Context, o Options, send func(Event)) (result error) {
 		}
 		// During a rebuild this check must happen after stopping the previous
 		// process. Never offer to send credentials to an occupied listener.
+		if next.Explorer != nil && !available(ctx, next.Explorer.Address) {
+			next.Explorer = nil
+		}
 		if next.Example != nil && !available(ctx, next.Example.Address) {
 			next.Example = nil
 		} else if sample := next.Example; sample != nil && sample.Read != nil && !available(ctx, sample.Dashboard) {
@@ -288,7 +317,7 @@ func Run(ctx context.Context, o Options, send func(Event)) (result error) {
 		}
 		generation++
 		done = current.done
-		emit(Event{State: "running", Line: fmt.Sprintf("Build %d   ·   %s   ·   PID %d", generation, time.Since(start).Round(time.Millisecond), current.cmd.Process.Pid), Links: next.Links, Example: current.whileRunning(next.Example)})
+		emit(Event{State: "running", Line: fmt.Sprintf("Build %d   ·   %s   ·   PID %d", generation, time.Since(start).Round(time.Millisecond), current.cmd.Process.Pid), Links: next.Links, Explorer: current.liveExplorer(next.Explorer), Example: current.whileRunning(next.Example)})
 		return nil
 	}
 	var ticker *time.Ticker

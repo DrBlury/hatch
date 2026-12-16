@@ -13,6 +13,19 @@ import (
 	"time"
 )
 
+func TestExplorerBelongsToOneProcess(t *testing.T) {
+	p := &process{done: make(chan struct{})}
+	calls := 0
+	link := p.liveExplorer(&Explorer{Open: func() error { calls++; return nil }})
+	if e := link.Open(); e != nil || calls != 1 {
+		t.Fatal("active process cannot open its explorer")
+	}
+	close(p.done)
+	if e := link.Open(); e == nil || calls != 1 {
+		t.Fatal("opened a link after process exit")
+	}
+}
+
 func TestExampleBelongsToOneProcess(t *testing.T) {
 	ctx := t.Context()
 	var lc net.ListenConfig

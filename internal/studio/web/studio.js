@@ -1051,10 +1051,11 @@ import { compareBundles } from "./compare.js";
     const api = p.secrets?.some((k) => k.Key === "HATCH_API_TOKEN");
     return `<section class="service-links" aria-label="Local service links">
        <h3>Open once your service is running</h3>
+       ${explorer ? `<p class="hint">Press <kbd>o</kbd> in the dev console to open the API explorer on its current port. Check for <b>${esc(p.name)}</b> before entering any key.</p>` : ""}
        ${card(explorer, "terminal", "API explorer", api ? "Use HATCH_API_TOKEN from .env in the Bearer token field." : "Open an operation and send a request.")}
        ${card(from.dashboard, "route", live ? "Live flow" : "Handler dashboard", live ? "Use PROTOFLOW_OPERATIONS_READ_TOKEN from .env to follow deliveries." : "View handler activity.")}
        ${card(from.events, "stack", "Event explorer", "Inspect published and consumed messages without a key.")}
-       <p class="hint">Links use local .env ports. If you override them in your terminal, run <code>hatch config</code> for current addresses.</p>
+       <p class="hint">These links use .env ports. Press <kbd>Tab</kbd> in the dev console for current addresses.</p>
     </section>`;
   }
   function runInstructions(p, fromParent) {

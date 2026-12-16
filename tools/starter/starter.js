@@ -141,7 +141,9 @@ function save(draft, plan) {
  ${
    first && api
      ? `<div class="q-first"><h3>Try it in the same terminal</h3>
- <p>When you see <b>running</b>, press <kbd>t</kbd> to review a sample. <kbd>Enter</kbd> sends it once using your local key. <kbd>Esc</kbd> cancels.</p>
+ <p>When you see <b>running</b>, choose one way to test.</p>
+ <p><kbd>t</kbd> Review a sample here. <kbd>Enter</kbd> sends it once using your local key. <kbd>Esc</kbd> cancels.</p>
+ <p><kbd>o</kbd> Open the API explorer to edit the fields yourself. Check for <b>${esc(plan.name)}</b> before using the <code>HATCH_API_TOKEN</code> value from <code>.env</code>.</p>
  <p>${draft.resources.length ? "HTTP 201 means a record was created." : "HTTP 202 means the message was accepted. Processing can still fail."} Press <kbd>f</kbd> to follow the message when available.</p></div>
  <details class="q-extra"><summary>Use a second terminal instead</summary>
  <p>In the same folder, run this once while the service is running. It sends another request if you already used the console.</p>${command("Send a request", "run-test")}</details>`
@@ -156,7 +158,7 @@ function save(draft, plan) {
  <p>Hatch keeps existing keys and updates busy ports in <code>.env</code>. If your terminal overrides a port, change or unset that variable first.</p></details>
  <div id="copy-message" role="status"></div>
  <details class="q-extra"><summary>Where do I go next?</summary>
- <p>Use <kbd>Tab</kbd> in the dev console to find your local addresses. ${api ? "In the API explorer, use HATCH_API_TOKEN from .env for application requests. In Live flow, use PROTOFLOW_OPERATIONS_READ_TOKEN from the same file to follow a recent request." : "Use PROTOFLOW_OPERATIONS_READ_TOKEN from .env in the dashboard. The default worker uses an in-process channel."}</p>
+ <p>Use <kbd>Tab</kbd> in the dev console to find your local addresses. ${api ? "In Live flow, use PROTOFLOW_OPERATIONS_READ_TOKEN from .env to follow a recent request." : "Use PROTOFLOW_OPERATIONS_READ_TOKEN from .env in the dashboard. The default worker uses an in-process channel."}</p>
  <p>Start editing in <code>internal/usecase</code>. See <code>README.md</code> for local settings and tests. The ZIP includes <code>go.sum</code> and a GitHub Actions workflow.</p>
  <p>Inside a separate Go workspace, add the module to that workspace or use <code>GOWORK=off</code> for standalone commands.</p></details>`,
   );

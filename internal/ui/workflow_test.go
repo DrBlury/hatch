@@ -26,6 +26,19 @@ func launcher(t *testing.T, current *scaffold.Project) *wizard {
 	return m
 }
 
+func TestNewWizardProjectsChooseFreePorts(t *testing.T) {
+	for _, path := range []string{"init", "browse", "discover"} {
+		m := launcher(t, nil)
+		if err := m.chooseHome(path); err != nil {
+			t.Fatal(err)
+		}
+		m.chooseStarter("catalog")
+		if !m.project.Runtime.AutoPorts {
+			t.Fatalf("new project from %s would reuse busy ports", path)
+		}
+	}
+}
+
 func TestReservedModuleReview(t *testing.T) {
 	m := launcher(t, nil)
 	typeText(m, "/integration")

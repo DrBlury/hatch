@@ -304,6 +304,7 @@ func (m *wizard) chooseHome(id string) error {
 		m.begin(id, []step{recipes})
 	case "init", "browse", "discover":
 		m.project, _ = scaffold.Preset("worker")
+		m.project.Runtime.AutoPorts = true
 		switch id {
 		case "init":
 			m.begin(id, projectSteps)

@@ -42,6 +42,7 @@ func NewInitCmd() *cobra.Command {
 	f.BoolVar(&up, "up", false, "Build and start the full Docker Compose stack after creation")
 	f.BoolVar(&deps, "deps", false, "Start only the local dependencies for native development")
 	runtimeFlags(cmd, &opts)
+	f.Lookup("auto-ports").Usage = "Find available ports on first setup (on for new projects, follows the recipe with --from)"
 	complete(cmd, "profile", scaffold.IDs(scaffold.Profiles))
 	complete(cmd, "auth", []string{"none", "bearer"})
 	f.StringVar(&starter, "template", "worker", "Starter ("+strings.Join(scaffold.StarterNames(), ", ")+")")
@@ -118,8 +119,12 @@ func NewInitCmd() *cobra.Command {
 		if f.Changed("auth") {
 			p.Runtime.Auth = auth
 		}
+		// Choose free defaults for new services only. Omitting auto_ports
+		// from a saved recipe has always meant to keep its fixed defaults.
 		if f.Changed("auto-ports") {
 			p.Runtime.AutoPorts = opts.AutoPorts
+		} else if from.path == "" {
+			p.Runtime.AutoPorts = true
 		}
 		if f.Changed("secret") {
 			p.Runtime.Secrets = secrets

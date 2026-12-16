@@ -103,6 +103,7 @@ Run `hatch dev --deps` to start dependencies and the service together. If depend
 | Key | Action |
 | --- | --- |
 | `t` | Review a local test request when available |
+| `o` | Open the running project’s API explorer when enabled |
 | `Tab` or `?` | Show configured local addresses and shortcuts |
 | `/` then `Enter` | Filter by log level, message or displayed fields |
 | `e` | Toggle warnings and errors |
@@ -116,6 +117,14 @@ Run `hatch dev --deps` to start dependencies and the service together. If depend
 The small activity graph counts incoming log lines. The dashboard linked in `hatch config` measures actual handler throughput. The address list reflects the latest build's configuration. Use `/readyz` on services with probes to check dependencies.
 
 Hatch builds a replacement binary before stopping the previous one. Failed compilation or configuration checks leave the last good process running. A startup failure after replacement appears in the log. Correct the problem and save, or press `r` to retry. In-memory data resets on a successful restart. On Windows the development runner terminates the child directly. Compose dependencies stay up until `hatch stack down`.
+
+### Use your own request
+
+Start `hatch dev` and wait for **running**. Press `o` to open the generated API explorer on the current port. Hatch checks the name of the local documentation page without sending a key or application data. When the contract identifies your first sample route, the explorer selects that operation. Opening the page sends no business request.
+
+Check the project name and the method and path. On a protected route, copy only the value after `HATCH_API_TOKEN=` in this service’s private `.env`. Use **Fields** to change one value or **JSON** to paste your own body. Select **Send request** once and read **Response**. HTTP 202 signals acceptance. Use **Open receipt** or **Open Live flow** when offered to check what happened next.
+
+If the page does not open, press `Tab`. The **API explorer** address is available for services with the API and documentation enabled. A saved port can belong to another project. Check the service name before pasting a key. [Move to a free port](STUDIO.md#work-alongside-a-service-that-is-already-running) if needed.
 
 ### Test a request
 
