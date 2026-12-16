@@ -682,6 +682,13 @@ async function resolveBusyPort(t, hatch, dir, p, allow, ready, click, tag) {
       busy,
     );
     assert.ok(!(await p.locator("#local-auto").isChecked()));
+    // Another developer or a Compose test can start a broker during this
+    // review. Pin the non-API fields so only our listener can affect the plan.
+    const fixed = p.locator('input[id^="local-ports-"]:not(#local-ports-api)');
+    assert.ok((await fixed.count()) >= 4);
+    for (const field of await fixed.all()) {
+      await field.fill(await field.getAttribute("placeholder"));
+    }
     await p.locator("#local-auto").check();
     const changes = p
       .locator("#changes .port-changes li")
@@ -723,6 +730,11 @@ async function resolveBusyPort(t, hatch, dir, p, allow, ready, click, tag) {
     const after = await readFile(file, "utf8");
     const moved = String(JSON.parse(cmd("config", "--json")).ports.api);
     assert.notEqual(moved, busy);
+    assert.ok(
+      after ===
+        before.replace("APP_SERVER_PORT=" + busy, "APP_SERVER_PORT=" + moved),
+      "settings outside the reviewed port changed",
+    );
     assert.ok(Object.keys(generatedKeys(before)).length >= 5);
     assert.ok(
       JSON.stringify(generatedKeys(before)) ===

@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -35,11 +36,20 @@ func TestBackendProfile(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Chdir(dir)
-	// Never adopt the caller's Compose project, even in a developer's shell.
-	t.Setenv("COMPOSE_PROJECT_NAME", "")
-	if err := os.Unsetenv("COMPOSE_PROJECT_NAME"); err != nil {
-		t.Fatal(err)
+	// Building the image leaves time for another project to bind the same
+	// defaults. Keep the ports stable across restarts without sharing them
+	// with a concurrent browser test or inheriting a developer's overrides.
+	for _, key := range []string{"COMPOSE_PROJECT_NAME", "APP_SERVER_PORT", "WEBUI_PORT", "METRICS_PORT", "HATCH_NATS_PORT", "HATCH_DB_PORT", "HATCH_KV_PORT"} {
+		if _, ok := os.LookupEnv(key); ok {
+			t.Setenv(key, "")
+			if err := os.Unsetenv(key); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
+	numbers := loopbackPorts(t, 6)
+	bindings := fmt.Sprintf("api=%d,dashboard=%d,metrics=%d,broker=%d,db=%d,kv=%d",
+		numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5])
 	service := filepath.Join(dir, "storefront")
 	t.Cleanup(func() {
 		v, err := serviceconfig.ReadEnv(filepath.Join(service, ".env"))
@@ -59,7 +69,7 @@ func TestBackendProfile(t *testing.T) {
 			t.Errorf("clean up %s: %v", id, err)
 		}
 	})
-	created := runCLI(t, "init", "storefront", "--profile", "backend", "--secret", "SESSION_KEY", "--with-kv-api", "--set", "nats-stream=SALES,nats-group=receipts,nats-ack-wait=45s,nats-max-deliver=7",
+	created := runCLI(t, "init", "storefront", "--profile", "backend", "--port", bindings, "--secret", "SESSION_KEY", "--with-kv-api", "--set", "nats-stream=SALES,nats-group=receipts,nats-ack-wait=45s,nats-max-deliver=7",
 		"--set", "bind=::1,metrics-bind=::1,cors=http://localhost:5173 http://127.0.0.1:5173", "--up")
 	t.Chdir(service)
 	p, err := scaffold.LoadProject(scaffold.Manifest)

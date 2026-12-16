@@ -20,11 +20,18 @@ import (
 	"time"
 )
 
-// Reserve distinct loopback ports for the service and its monitoring endpoints.
+// Choose distinct loopback ports for the service and its monitoring endpoints.
 func ports(t *testing.T) []int {
 	t.Helper()
+	return loopbackPorts(t, 3)
+}
+
+// Hold all listeners until the last port has been picked. The service must
+// still be started promptly after the ports are released.
+func loopbackPorts(t *testing.T, count int) []int {
+	t.Helper()
 	var result []int
-	for range 3 {
+	for range count {
 		l, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)

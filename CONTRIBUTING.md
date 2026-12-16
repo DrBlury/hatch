@@ -38,6 +38,12 @@ Start with a caller and a request that work outside Hatch. Include a request the
 - Compare **Check JSON** with the generated handler using the same body, including a missing field, a boundary value and one value outside the boundary. Match acceptance separately from the response schema. For a sample without a specification, check what the guide cannot infer. [Set the missing limits manually](docs/STUDIO.md#match-a-client-without-an-openapi-file) and repeat the negative cases. For example, a webhook can accept a quote request and return 202 even when the caller expects a 200 response with a price.
 - In the [dev console](docs/CHARM_INTEGRATION.md#test-a-request), check a cancel, a single send, repeated Enter and a rebuild. Follow a publication as a reader. Verify no new POST is made when refreshing events. Run [the browser tests](tests/browser/browser.test.js) against the offline and local editors.
 
+## Test alongside another service
+
+Leave one disposable project running. Start a second one in its own directory and check that Studio’s links, `hatch config` and the actual listeners agree. Repeat with both projects created before either starts. If they share a port, follow the [busy port instructions](docs/STUDIO.md#work-alongside-a-service-that-is-already-running) in the second project. Confirm that the first project still answers and both sets of keys are unchanged.
+
+Use distinct loopback ports for automated integration tests. A build or image pull can take long enough for an unrelated process to claim a free default. Give each Compose test a separate project name and check the name before cleanup. Never stop a developer’s stack to make room for a test.
+
 ## Change a contract
 
 1. Reproduce the problem with a small recipe in a temporary directory. Capture a regression in the layer that owns it. Exercise both the preview and the written project. A dry run must leave the tree untouched.
