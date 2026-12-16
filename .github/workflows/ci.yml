@@ -58,6 +58,9 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: "1.26.x"
+      - name: Prepare the public Docker builder
+        if: runner.environment == 'github-hosted'
+        run: bash tests/ci-images.sh
       - name: Test live transports, MongoDB and SQL command recovery
         env:
           HATCH_TEST_COMPOSE: ${{ github.event_name == 'workflow_dispatch' && 'all' || 'sqlite,nats,nats-jetstream,rabbitmq,http' }}
@@ -72,6 +75,9 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: "1.26.x"
+      - name: Prepare the public Docker builder
+        if: runner.environment == 'github-hosted'
+        run: bash tests/ci-images.sh
       - name: Test live storage, expiry, concurrent edits and recovery
         env:
           HATCH_TEST_STORES: ${{ github.event_name == 'pull_request' && 'sqlite,postgres' || 'all' }}
@@ -86,6 +92,9 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: "1.26.x"
+      - name: Prepare the public Docker builder
+        if: runner.environment == 'github-hosted'
+        run: bash tests/ci-images.sh
       - name: Install verified kind, Helm and kubectl clients
         run: bash tests/kubernetes/clients.sh
       - name: Verify pod loss, retries, atomic fan-out and ordered inventory

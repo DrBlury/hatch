@@ -51,7 +51,15 @@ tasks:
     env:
       HATCH_TEST_STORES: '{{default "all" .STORES}}'
     cmds:
-      - go test -count=1 -v -timeout=40m -run '^TestStorageStacks$' ./internal/commands
+      - go test -count=1 -v -timeout=40m -run '^Test(StorageStacks|SharedDeliveryStack)$' ./internal/commands
+  recovery:
+    desc: Exercise 250 orders, pod loss and custom services in a disposable kind cluster
+    cmds:
+      - python3 -B tests/kubernetes/run.py --orders 250 --kills 2 --cases
+  recovery:full:
+    desc: Test 10000 orders, KEDA, a frozen node and PostgreSQL promotion in disposable clusters
+    cmds:
+      - python3 -B tests/kubernetes/run.py --orders 10000 --kills 5 --cases --keda --node-stall --failover
   test-coverage:
     desc: Write coverage.out and coverage.html
     cmds:
