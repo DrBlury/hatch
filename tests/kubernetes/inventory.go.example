@@ -1,0 +1,65 @@
+// Sample replacement for handlers/inventory.go in the reservations project.
+// The caller, URL and token are configured independently of the event body.
+// The receiving orders API uses a different database from reservations.
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/drblury/protoflow"
+	"github.com/drblury/protoflow/transport/postgres"
+	"reservations/internal/delivery"
+)
+
+type InventoryInput struct {
+	Action string `json:"action"`
+	Record struct {
+		ID   string `json:"id"`
+		Data struct {
+			Dock     string `json:"dock"`
+			Packages uint32 `json:"packages"`
+		} `json:"data"`
+	} `json:"record"`
+}
+type InventoryOutput map[string]json.RawMessage
+
+func RegisterInventory(svc *protoflow.Service) error {
+	return protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*InventoryInput, *InventoryOutput]{
+		Name: "inventory", ConsumeQueue: "stock", Handler: handleInventory,
+	})
+}
+
+func handleInventory(ctx context.Context, evt protoflow.JSONMessageContext[*InventoryInput]) ([]protoflow.JSONMessageOutput[*InventoryOutput], error) {
+	change := evt.Payload
+	if change == nil || change.Record.ID == "" {
+		return nil, protoflow.ErrUnprocessable
+	}
+	if change.Action != "created" || change.Record.Data.Dock != "express" {
+		return nil, nil
+	}
+	tx, ok := postgres.Tx(ctx)
+	if !ok {
+		return nil, errors.New("order forwarding requires a transactional worker")
+	}
+	// Send a deterministic subset, never the incoming auth header or callback URL.
+	request := struct {
+		SKU       string `json:"sku"`
+		Quantity  uint32 `json:"quantity"`
+		UnitPrice int    `json:"unit_price_cents"`
+	}{"reserved-box", change.Record.Data.Packages, 725}
+	receipt, err := delivery.Configured(ctx, "reservations/shop/order", request)
+	if err != nil {
+		return nil, err
+	}
+	if receipt.SubmissionID == "" {
+		return nil, errors.New("expected an orders receipt")
+	}
+	// The receiver can already have committed. If this local statement fails
+	// the replacement worker calls the receiver with the original key.
+	var confirmed int
+	err = tx.QueryRowContext(ctx, `INSERT INTO shop_confirmations(reservation,submission,replayed)
+ VALUES ($1,$2,$3) RETURNING 1`, change.Record.ID, receipt.SubmissionID, receipt.Replayed).Scan(&confirmed)
+	return nil, err
+}
