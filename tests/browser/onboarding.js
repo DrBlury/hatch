@@ -107,6 +107,22 @@ export async function guidedStart(p, click, ready, capture) {
   assert.equal(await l("#f-required-0-1").isChecked(), false);
   assert.equal(await l("#f-required-1").isChecked(), false);
   await review();
+  assert.match(await l("#q-checks").innerText(), /Both examples fit/);
+  await choose("back");
+  // The second list item omits gift. Requiring it would reject that client.
+  await l("#f-in-0 > summary").click();
+  await l("#f-required-0-1").check();
+  await review();
+  assert.match(await l("#q-checks").innerText(), /Example 2 conflicts/);
+  assert.match(
+    await l("#q-checks").innerText(),
+    /extras\[1\]\.gift is required/,
+  );
+  await l("#q-fix-import").click();
+  await l("#f-required-0-1:focus").waitFor();
+  await l("#f-required-0-1").uncheck();
+  await review();
+  assert.match(await l("#q-checks").innerText(), /Both examples fit/);
   assert.doesNotMatch(
     await l("#quick").innerText(),
     /private-synthetic|synthetic-other/,
@@ -213,6 +229,7 @@ export async function guidedStart(p, click, ready, capture) {
   );
   await review();
   assert.match(await l(".q-review").innerText(), /HTTP 202/);
+  assert.match(await l("#q-checks").innerText(), /Your example fits/);
   assert.doesNotMatch(await l("#quick").innerText(), /private-synthetic/);
   await choose("back");
   await choose("restore");

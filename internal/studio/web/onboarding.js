@@ -114,7 +114,7 @@ function limits({ min = "", max = "", type, nonblank, choices }) {
 function* descendants(fields, prefix = "", idPrefix = "") {
   for (const [i, f] of fields.entries()) {
     const id = idPrefix + i,
-      path = prefix + f.name;
+      path = prefix + f.name.trim();
     yield { f, id, path };
     if (f.fields)
       yield* descendants(
@@ -292,6 +292,7 @@ export function onboarding({
     plan,
     busy = false,
     shapeBackup,
+    recheck,
     comparison,
     direct = false,
     selectedShapes;
@@ -579,12 +580,13 @@ export function onboarding({
   function bodyCheck() {
     return `<details id="q-try" class="q-extra">
       <summary>Check a JSON body</summary>
-      <p class="sub" id="q-try-note">Try a body your app accepts, then one it rejects. Use test data without secrets. This stays in the tab and sends no request.</p>
+      <p class="sub" id="q-try-note">Edit the generated sample or paste a test body without secrets. Try one your app accepts and one it rejects. Both checks run in this tab.</p>
       <label class="label" for="q-body">Request body</label>
       <div class="q-body-field"><textarea id="q-body" rows="${structured(state.fields) ? 12 : 6}" spellcheck="false" autocomplete="off" aria-describedby="q-try-note">${esc(bodySample())}</textarea></div>
       <div class="q-try-actions">${btn("check", "Check JSON", "ghost")}${btn("reset-body", "Restore sample", "link")}</div>
       <div id="q-verdict">
         <div role="status" aria-live="polite" aria-atomic="true" tabindex="-1" id="q-feedback"></div>
+        <button id="q-check-related" type="button" class="link" aria-controls="q-checks" hidden></button>
         <button id="q-mismatch" type="button" class="link" aria-controls="q-adjust" aria-expanded="false" hidden></button>
         ${btn("finish", "Finish comparison", "link", 'id="q-finish" hidden')}
       </div>
@@ -707,15 +709,86 @@ export function onboarding({
         expectValid: !valid,
         path: choice()?.path ?? null,
       };
-      step = 1;
-      draw(false);
-      if (id === "size") revealControl($("q-limit"));
-      else if (id === "add")
-        revealControl(root.querySelector('[data-quick="add"]'));
-      else {
-        const rule = id === selected?.id ? issue.rule : "min";
-        revealControl($("f-" + rule + "-" + id) || $("f-required-" + id));
+      editRule(id, id === selected?.id ? issue.rule : "min");
+    };
+  }
+  function editRule(id, rule) {
+    step = 1;
+    draw(false);
+    const field =
+      id === "size"
+        ? $("q-limit")
+        : id === "add"
+          ? root.querySelector('[data-quick="add"]')
+          : $("f-" + rule + "-" + id) || $("f-required-" + id);
+    revealControl(field);
+    // Replacing a numeric bound should take one keystroke. Avoid selecting
+    // the whole list when the user may want to add one more allowed value.
+    if (field.matches("#q-limit, [id^=f-min-], [id^=f-max-]"))
+      field.setSelectionRange(0, field.value.length);
+  }
+
+  // Check positive examples independently of a manual comparison. A rule
+  // chosen for a rejected test can also exclude a previously valid input.
+  // Never put either example in state, plan, markup or a service request.
+  function checkImports() {
+    const box = $("q-checks");
+    if (!box || !recheck || state.kind === "worker") return;
+    const checks = recheck(
+      state.fields,
+      Number(draft.runtime.settings["body-limit"] || 1048576),
+    );
+    const first = checks.findIndex(Boolean);
+    const issue = checks[first];
+    const both = checks.length === 2;
+    const title = issue
+      ? both && checks.every(Boolean)
+        ? "Both examples conflict with these rules"
+        : (both ? "Example " + (first + 1) : "Your example") +
+          " conflicts with a rule"
+      : both
+        ? "Both examples fit these rules"
+        : "Your example fits these rules";
+    const text = issue
+      ? (checks.every(Boolean) && both ? "Example 1 · " : "") + issue.message
+      : "Checked the JSON fields and body size in this tab.";
+    box.hidden = false;
+    $("q-intro").hidden = true;
+    box.classList.toggle("q-conflict", !!issue);
+    const forget = both ? "Forget examples" : "Forget example";
+    const path = issue?.path?.replace(/\[\d+\]/g, "[]");
+    const id = ["add", "size"].includes(issue?.rule)
+      ? issue.rule
+      : issue?.rule &&
+        Array.from(descendants(state.fields)).find((f) => f.path === path)?.id;
+    box.innerHTML = `<div><strong class="${issue ? "q-revise" : "q-pass"}">${esc(title)}</strong>
+      <p id="q-import-reason">${esc(text)}</p></div>
+      <div class="q-import-actions">
+       ${id ? '<button type="button" class="ghost" id="q-fix-import" aria-describedby="q-import-reason">' + (id === "add" ? "Review fields" : "Edit rule") + icon("right") + "</button>" : ""}
+       <button type="button" class="link" id="q-forget-import">${forget}</button>
+      </div>`;
+    if (id) $("q-fix-import").onclick = () => editRule(id, issue.rule);
+    // A manual retest scrolls to the verdict near the bottom of the page.
+    // Keep an imported conflict reachable there even when that test passes.
+    const related = $("q-check-related");
+    if (issue && related) {
+      related.textContent = title + " ↑";
+      related.onclick = () => {
+        ($("q-fix-import") || box).focus({ preventScroll: true });
+        box.scrollIntoView({ block: "center" });
+      };
+    }
+    $("q-forget-import").onclick = () => {
+      recheck = null;
+      if (related) {
+        related.hidden = true;
+        related.onclick = null;
+        related.textContent = "";
       }
+      box.replaceChildren();
+      box.hidden = true;
+      $("q-intro").hidden = false;
+      $("q-heading").focus();
     };
   }
   function revealControl(input) {
@@ -750,6 +823,7 @@ export function onboarding({
   function clearTest() {
     comparison = null;
     $("q-feedback").replaceChildren();
+    $("q-check-related").hidden = true;
     $("q-mismatch").hidden = $("q-adjust").hidden = $("q-finish").hidden = true;
     $("q-mismatch").setAttribute("aria-expanded", "false");
     $("q-mismatch").onclick =
@@ -811,6 +885,8 @@ export function onboarding({
       }
     }
     offerComparison(source, errors);
+    const related = $("q-check-related");
+    related.hidden = !related.textContent;
     if (comparison) feedback.focus({ preventScroll: true });
     $("q-verdict").scrollIntoView({ block: "nearest" });
   }
@@ -819,7 +895,8 @@ export function onboarding({
       worker = state.kind === "worker",
       records = state.kind === "records";
     const http = draft.features.api;
-    return `<p class="q-desc">Check what the service will do. You can try it locally before connecting any external systems.</p>
+    return `<p class="q-desc" id="q-intro">Check what the service will do. You can try it locally before connecting any external systems.</p>
+   <div id="q-checks" role="status" tabindex="-1" hidden></div>
    <div class="panel q-review">
    <h2>${icon("folder")}${portable ? esc(draft.name) + ".zip" : esc(catalog.folder) + "/" + esc(draft.name) + "/"}</h2>
    <p class="sub">${portable ? `${plan.files.length} files including the Go module, dependency checksums and tests. The first run downloads dependencies and creates local credentials.` : `Create ${plan.files.length} files in a new directory. ${state.offline ? "Install Go dependencies later." : "Hatch will download Go dependencies as needed."}`}</p>
@@ -890,6 +967,7 @@ export function onboarding({
    </aside>`;
     summary();
     document.title = titles[step] + (portable ? " · Hatch" : " · Hatch Studio");
+    if (step === 2) checkImports();
     if (step === 2 && comparison && $("q-body")) {
       $("q-try").open = true;
       $("q-body").value = comparison.body;
@@ -1148,7 +1226,7 @@ export function onboarding({
     <button class="link" id="q-choose" type="button">${icon("folder")}Open file</button>
     <input type="file" id="q-file" accept=".json,.yml,.yaml,.http,.rest,.curl,.txt,application/json,application/yaml,text/yaml" hidden></div>
     <textarea id="q-source" aria-describedby="q-privacy" spellcheck="false" autocomplete="off" placeholder='{"machine":"Press 7","hours":2,"urgent":false}'></textarea>
-    <p class="hint" id="q-privacy">Only field rules, including text choices, and the path go into the plan. Sample values stay in this tab. Hatch never sends the request.</p>
+    <p class="hint" id="q-privacy">Hatch rechecks example bodies in this tab without sending them. You can clear them at review. Only field rules, including text choices, and the path go into the plan.</p>
     <button class="link" id="q-add-example" type="button" aria-controls="q-second" hidden>${icon("plus")}Add a second example</button>
     <div id="q-second" hidden>
       <div class="q-file"><label class="label" for="q-another">Second request body</label>
@@ -1175,8 +1253,10 @@ export function onboarding({
       another = $("q-another"),
       error = $("q-failed"),
       inspect = $("q-inspect");
+    let pendingCheck;
     function reset() {
       revision++;
+      pendingCheck = null;
       add.hidden = !second.hidden || !canCompareSamples(source.value);
       $("q-text-lists")?.remove();
       selectedShapes = null;
@@ -1219,6 +1299,7 @@ export function onboarding({
       "close",
       () => {
         revision++;
+        pendingCheck = null;
         source.value = "";
         another.value = "";
         file.value = "";
@@ -1286,6 +1367,7 @@ export function onboarding({
         );
       $("q-use").onclick = () => {
         comparison = null;
+        recheck = pendingCheck;
         shapeBackup = {
           fromStart,
           direct,
@@ -1333,6 +1415,9 @@ export function onboarding({
         selectedShapes = readShape(source.value, {
           second: another.value,
           textLists,
+          onCheck: (check) => {
+            pendingCheck = check;
+          },
         });
       } catch (err) {
         if (err instanceof EmptyLists) {
@@ -1527,7 +1612,7 @@ export function onboarding({
     )
       return report(result);
     if (apply) {
-      comparison = null;
+      recheck = comparison = null;
       return created(draft, result);
     }
     const limit = draft.runtime.settings["body-limit"];
@@ -1621,6 +1706,7 @@ export function onboarding({
       )
         state.fields = defaults(id).fields;
       state.kind = id;
+      if (id === "worker") recheck = null;
       draw(false);
       root
         .querySelector('[data-quick="goal:' + id + '"]')
@@ -1649,7 +1735,7 @@ export function onboarding({
     else if (action === "start-request") pickFields(true);
     else if (action === "import") pickFields();
     else if (action === "restore") {
-      comparison = null;
+      recheck = comparison = null;
       Object.assign(state, shapeBackup.previous);
       direct = shapeBackup.direct;
       if (shapeBackup.fromStart) step = 0;
@@ -1692,7 +1778,7 @@ export function onboarding({
   });
 
   function show(active) {
-    if (!active) comparison = null;
+    if (!active) recheck = comparison = null;
     $("main").classList.toggle("guided", active);
     if (portable) {
       root.hidden = !active;
@@ -1715,7 +1801,7 @@ export function onboarding({
         state = defaults("records");
         step = 0;
         direct = false;
-        comparison = shapeBackup = plan = draft = null;
+        recheck = comparison = shapeBackup = plan = draft = null;
       }
       show(true);
       draw();

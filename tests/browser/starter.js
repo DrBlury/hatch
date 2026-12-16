@@ -243,6 +243,42 @@ export async function testStarter(t, browser, hatch, pagePath) {
     await l("#quick").innerText(),
     /private-test-value|test.invalid/,
   );
+  // A generated test can pass even though a client example fails. Check the
+  // imported bodies before download without putting either in the page.
+  await l('[data-row="0"] summary').click();
+  await l("#f-min-0").fill("10");
+  await choose("next");
+  await l("#q-fix-import").waitFor();
+  assert.match(await l("#q-checks").innerText(), /Example 2 conflicts/);
+  assert.match(await l("#q-checks").innerText(), /start needs at least 10/);
+  assert.doesNotMatch(
+    await l("#quick").innerText(),
+    /private-test-value|test.invalid/,
+  );
+  await width();
+  await l("#q-try summary").click();
+  await choose("check");
+  assert.match(await l("#q-feedback").innerText(), /matches/);
+  await l("#q-check-related")
+    .filter({ hasText: "Example 2 conflicts" })
+    .click();
+  await l("#q-fix-import:focus").waitFor();
+  await l("#q-fix-import").press("Enter");
+  await l("#f-min-0:focus").waitFor();
+  await l("#f-min-0").press("9");
+  assert.equal(await l("#f-min-0").inputValue(), "9");
+  await choose("next");
+  await l("#q-checks").filter({ hasText: "Both examples fit" }).waitFor();
+  await l("#q-try summary").click();
+  await choose("check");
+  assert.equal(await l("#q-check-related").isHidden(), true);
+  await l("#q-forget-import").click();
+  assert.equal(await l("#q-checks").isHidden(), true);
+  await choose("back");
+  await choose("next");
+  await l("#q-next").filter({ hasText: "Download ZIP" }).waitFor();
+  assert.equal(await l("#q-checks").isHidden(), true);
+  await choose("back");
   await choose("restore");
   await choose("start-request");
   await l("#q-source").fill('{"operator":"private-test-value"}');
@@ -274,6 +310,7 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await l("#q-use").click();
   await choose("next");
   await l("#q-next").filter({ hasText: "Download ZIP" }).waitFor();
+  assert.equal(await l("#q-checks").isHidden(), true);
   assert.equal(
     await l("#quick pre").textContent(),
     "hatch request POST /reports -i --sample",
@@ -340,7 +377,10 @@ export async function testStarter(t, browser, hatch, pagePath) {
   assert.equal(await l("#run-ports").innerText(), "hatch setup --auto-ports");
   await l("details:has(#run-ports) summary").click();
   assert.match(await l(".q-first").innerText(), /HTTP 201/);
-  assert.match(await l(".q-first").innerText(), /o\s+Open the API explorer.*log.*HATCH_API_TOKEN/);
+  assert.match(
+    await l(".q-first").innerText(),
+    /o\s+Open the API explorer.*log.*HATCH_API_TOKEN/,
+  );
   assert.ok(await l("#run-test").isHidden());
   await l("details:has(#run-test) summary").click();
   assert.ok(await l("#run-test").isVisible());

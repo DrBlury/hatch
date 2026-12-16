@@ -12,6 +12,59 @@ import {
   checkName,
   choiceError,
 } from "../../internal/studio/web/blueprint.js";
+test("Only checked JSON bodies contribute to the optional in-tab recheck", () => {
+  const body = '{"title":"synthetic-private","items":[{"quantity":2}]}  ';
+  const second = '{"title":"例","items":[{"quantity":9}]}';
+  for (const raw of [
+    body,
+    "POST /in HTTP/1.1\r\nHost: host.invalid\r\n\r\n" + body,
+    "curl https://host.invalid/in --json '" + body + "'",
+  ]) {
+    let check;
+    const [shape] = readShape(raw, {
+      second,
+      onCheck: (fn) => {
+        check = fn;
+      },
+    });
+    assert.doesNotMatch(
+      JSON.stringify(shape),
+      /synthetic-private|host.invalid/,
+    );
+    const size = Buffer.byteLength(body);
+    const rules = structuredClone(shape.fields);
+    assert.deepEqual(check(rules, size), [undefined, undefined]);
+    assert.equal(check(rules, size - 1)[0].rule, "size");
+    rules[1].fields[0].max = "8";
+    const results = check(rules, size);
+    assert.equal(results[0], undefined);
+    assert.equal(results[1].path, "items[0].quantity");
+    assert.equal(results[1].rule, "max");
+    assert.doesNotMatch(
+      JSON.stringify(results),
+      /synthetic-private|host.invalid/,
+    );
+    rules[1].fields[0].max = "9";
+    assert.deepEqual(check(rules, size), [undefined, undefined]);
+  }
+  let registered = 0;
+  const onCheck = () => registered++;
+  for (const raw of ['{"a":1,"a":2}', '{"a":null}', '{"a":[]}']) {
+    assert.throws(() => readShape(raw, { onCheck }));
+  }
+  assert.throws(() =>
+    readShape(body, { onCheck, second: '{"token":"redacted"}' }),
+  );
+  assert.throws(() =>
+    readShape("curl /in -H 'Cookie: x' --json '" + body + "'", { onCheck }),
+  );
+  readShape(
+    '{"openapi":"3.1.0","paths":{"/in":{"post":{"requestBody":{"content":{"application/json":{"schema":{"type":"object","properties":{"a":{"type":"integer"}}}}}}}}}}',
+    { onCheck },
+  );
+  assert.equal(registered, 0);
+});
+
 test("Only a recognizable request paste opens the first-step editor", () => {
   for (const name of [
     "Repair desk",

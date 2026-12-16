@@ -201,7 +201,15 @@ export class EmptyLists extends Error {
   }
 }
 
-function sample(data, { second, textLists }) {
+// The optional checker lives in the tab apart from the editable shape.
+// Give it only the JSON bodies, never the URL, headers or a source file.
+// Reuse the manual checker's byte counting, whitespace and field rules.
+function exampleCheck(bodies) {
+  return (fields, limit) =>
+    bodies.map((body) => inspectBody(body, fields, limit)[0]);
+}
+
+function sample(body, { second, textLists, onCheck }, data = decode(body)) {
   const records = [data];
   if (second) {
     try {
@@ -220,6 +228,7 @@ function sample(data, { second, textLists }) {
   const budget = { remaining: 64, empty: [] };
   const fields = observations(records, budget);
   if (budget.empty.length && !textLists) throw new EmptyLists(budget.empty);
+  onCheck?.(exampleCheck(second ? [body, second] : [body]));
   return {
     fields,
     path: "",
@@ -838,12 +847,12 @@ function httpShape(text, options) {
     );
   const path = postPath(line[1]);
   for (const header of lines) checkHeader(header);
-  const body = source.slice(separator.index + separator[0].length).trim();
-  if (!body.startsWith("{") || /^(?:###|POST[ \t])/im.test(body))
+  const body = source.slice(separator.index + separator[0].length);
+  if (!body.trimStart().startsWith("{") || /^(?:###|POST[ \t])/im.test(body))
     fail(
       "Copy one POST at a time with its JSON body. Leave out file references and other requests.",
     );
-  return [{ ...sample(decode(body), options), path }];
+  return [{ ...sample(body, options), path }];
 }
 function curlShape(source, options) {
   const args = commandWords(source);
@@ -904,13 +913,16 @@ function curlShape(source, options) {
     path = postPath(address);
   }
   if (!body || !path) limits();
-  return [{ ...sample(decode(body), options), path }];
+  return [{ ...sample(body, options), path }];
 }
 
 // This is a starting shape for a separate service, not an OpenAPI conversion.
 // Return selectable results only. Drop the source document immediately.
-export function readShape(text, { second = "", textLists = false } = {}) {
-  const options = { second, textLists };
+export function readShape(
+  text,
+  { second = "", textLists = false, onCheck } = {},
+) {
+  const options = { second, textLists, onCheck };
   if (new TextEncoder().encode(text + second).length > 512 * 1024)
     fail(
       second
@@ -925,7 +937,7 @@ export function readShape(text, { second = "", textLists = false } = {}) {
   }
   const data = decode(text);
   if (!Object.hasOwn(data, "openapi") && !(data.swagger && data.paths))
-    return [sample(data, options)];
+    return [sample(text, options, data)];
   if (second) fail("Remove the second request to review an OpenAPI file.");
   if (
     typeof data.openapi !== "string" ||

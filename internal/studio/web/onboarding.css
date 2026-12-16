@@ -568,6 +568,7 @@ details.q-limits[open] summary {
 #q-feedback li + li {
   margin-top: 6px;
 }
+#q-check-related,
 #q-mismatch,
 #q-finish,
 #q-rechecking button {
@@ -576,8 +577,48 @@ details.q-limits[open] summary {
   white-space: normal;
   text-align: left;
 }
+#q-check-related {
+  display: block;
+  color: var(--warn);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  margin-top: 6px;
+}
 #q-finish {
   display: block;
+}
+#q-checks:not([hidden]),
+.q-import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+#q-checks {
+  margin: 14px 0;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+}
+#q-checks strong {
+  font-size: 15px;
+}
+#q-checks p {
+  margin: 2px 0 0;
+  color: var(--quiet);
+}
+#q-checks.q-conflict {
+  border-inline-start: 3px solid var(--warn);
+  border-radius: 6px 12px 12px 6px;
+  background: var(--wash);
+  padding: 14px 16px;
+}
+#q-checks button {
+  min-height: 38px;
+}
+#q-checks .link {
+  padding-inline: 0;
 }
 #q-verdict,
 #q-adjust {

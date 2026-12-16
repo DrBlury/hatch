@@ -34,7 +34,7 @@ hatch studio
 | Process a POST in the background | Receive a webhook | Keep the default path or [reuse a request](docs/STUDIO.md#use-a-request-from-your-app) from JSON, a POST or OpenAPI. |
 | Consume and forward events | Process messages | Enter one topic or several separated by commas. Each can receive JSON from a local HTTP client. |
 
-**[Check a request your app rejects](docs/STUDIO.md#when-the-preview-disagrees-with-your-app)** before connecting a caller. If the preview accepts it, choose **My app rejects this** to change a rule and retest the same body.
+Hatch rechecks your example bodies when you review the service. **[Try one your app rejects](docs/STUDIO.md#when-the-preview-disagrees-with-your-app)** as well. If the preview accepts it, choose **My app rejects this** to edit a rule. The next review shows whether that edit broke an earlier example.
 
 In local Studio choose **Review service** and **Create service**. Start `hatch dev` in the new folder. When the [console](docs/CHARM_INTEGRATION.md#test-a-request) says **running**, press `t` to review a sample, then `Enter` to send it once. After a published message, press `f` to see the handlers for this request. The console uses the local keys for you.
 

@@ -79,6 +79,10 @@ Content-Type: application/json
 
 Choose **Use these fields**. Review the types and bounds and add or remove fields. **Undo** restores your previous list and path. In **Topics · HTTP limit · Go settings**, optionally enter a message topic and destinations such as `audit.write, schedule.check`. Each destination receives its own copy.
 
+**Check the imported requests.** On **Review your service**, Hatch automatically checks the one or two example bodies you supplied against the current fields and HTTP size limit. If **Example 2 conflicts with a rule** appears, choose **Edit rule**. Hatch opens the field and selects the numeric limit when there is one. Enter the correct limit and review again. A conflict is a warning. A request you intend to reject can still help you design the service.
+
+The examples stay in this tab. Choose **Forget example** or **Forget examples** to clear them while keeping the fields. Undoing or replacing an import also drops the earlier examples. An OpenAPI file supplies rules instead of test bodies.
+
 **Try your input.** On **Review your service**, open **Check a JSON body**. Edit the synthetic body or paste one test record. **Check JSON** explains missing and extra fields, types and bounds. **Go to field** selects a value without reformatting the rest of the text. If a field is missing, the cursor moves just inside the closing brace. **Restore sample** puts back the generated values. The test stays in the browser. Downloading, creating a service or sending a sample from the console uses the reviewed configuration, with fresh synthetic values.
 
 A large synthetic POST can exceed a terminal’s paste limit. In that case the copyable command uses `--sample` to rebuild the body from `hatch.yaml`. The console still shows the entire body before submission. Run the command from the matching service folder.
@@ -111,6 +115,13 @@ A sample can show the type of a field. It cannot tell Hatch the smallest order y
 4. If Hatch rejects a body your app accepts, use **My app accepts this**. For a required field, review the **Required** check box. For a limit, review the highlighted bound. Choose **Maximum request size** for a limit on the complete body.
 
 **Finish comparison** restores a generated sample. **Forget test** drops the pending check while you edit the service. Typing a different body starts a fresh check. The test stays in this tab. The rules you enter become part of the service.
+
+A successful manual check can still conflict with one of your imported requests. Look below the verdict for a link to the conflicting rule. For example, suppose a quote API accepts quantities up to 10,000. Import one order for two units and a second for 10,000. Check a third order for 10,001 units. If you enter `9999` as the maximum, the third order fails as expected, but so does the second. Follow the link and change the limit to `10000`. **Review and retest** checks all three without another paste.
+
+<p>
+  <img src="../assets/studio-conflict.png" width="270" alt="The second example conflicts with a quantity limit of 9999">
+  <img src="../assets/studio-retest.png" width="270" alt="The test for 10001 is rejected and the warning for the second example remains in view">
+</p>
 
 A matching preview only covers the supported JSON checks. Confirm the status code, response body, authentication and side effects with a running service. [See how the shipping rules work](#match-a-client-without-an-openapi-file).
 
