@@ -125,6 +125,8 @@ A successful manual check can still conflict with one of your imported requests.
   <img src="../assets/studio-retest.png" width="270" alt="The test for 10001 is rejected and the warning for the second example remains in view">
 </p>
 
+[Keep your own requests as Go tests](CLIENT_REQUESTS.md) to catch changes to the accepted JSON and the body limit in CI. The optional test runs in the extracted service before you set up credentials or start the server.
+
 A matching preview only covers the supported JSON checks. Confirm the status code, response body, authentication and side effects with a running service. [See how the shipping rules work](#match-a-client-without-an-openapi-file).
 
 ### Save data from a form

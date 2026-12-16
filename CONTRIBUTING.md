@@ -47,6 +47,8 @@ Use distinct loopback ports for automated integration tests. A build or image pu
 
 ## Change a contract
 
+Start with a client request that should work and one that should fail. [Keep those checks](docs/CLIENT_REQUESTS.md) with the generated service. Run `go test -count=1 ./examples` to compile the optional test against a generated webhook and a second module with two POST paths. Exercise the live handler separately for response and delivery changes.
+
 1. Reproduce the problem with a small recipe in a temporary directory. Capture a regression in the layer that owns it. Exercise both the preview and the written project. A dry run must leave the tree untouched.
 2. Keep the generated request schema, response status, error body and example consistent. For an event publisher, test the actual bytes emitted and a consumer that decodes them. Check the original request ID, resource ID and message ID separately.
 3. Exercise `hatch contracts`, `hatch events --check` and, for APIs, `hatch api export`. Test a malformed file and a stale service. Verify that a failed check cannot create sample data or overwrite work. Preserve manual edits outside managed regions.
