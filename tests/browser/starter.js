@@ -10,6 +10,9 @@ import { unzipSync } from "fflate";
 import { load } from "js-yaml";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { starterModule } from "./build-starter.js";
+
+const go = "go run " + starterModule;
 
 const env = { ...process.env, GOWORK: "off" };
 async function compare(hatch, dir, file, recipe) {
@@ -162,6 +165,20 @@ export async function testStarter(t, browser, hatch, pagePath) {
   assert.equal(await l("#quick input:visible").count(), 1);
   await choose("help");
   await l("#launch-studio").waitFor();
+  assert.match(
+    starterModule,
+    /^github\.com\/drblury\/hatch\/cmd\/hatch@v\d+\.\d+\.\d+(?:-\d{14}-[a-f0-9]{12})?$/,
+  );
+  const guide = await readFile(
+    new URL("../../docs/STUDIO.md", import.meta.url),
+    "utf8",
+  );
+  assert.ok(guide.includes(go + " dev"), "Studio docs use a different CLI");
+  assert.equal(await l("#launch-studio").textContent(), go + " studio");
+  assert.ok(
+    (await readFile(pagePath, "utf8")).includes("<pre>" + go + " studio</pre>"),
+  );
+  await width();
   await l("#dismiss").click();
   await choose("start-request");
   await l("#q-find-request summary").click();
@@ -267,14 +284,46 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await width();
   let recipe = await download("recipe", "hatch.yaml");
   let file = await download("next", "log.zip");
+  // A soft wrap on a phone must not introduce a newline into the terminal.
+  // Exercise both copy paths without reading or changing the system clipboard.
+  const copy = l('[data-copy="run-local"]');
+  await p.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (value) => {
+          window.copiedForTest = value;
+        },
+      },
+    });
+  });
+  await copy.click();
+  await l("#copy-message").filter({ hasText: "Copied" }).waitFor();
+  assert.equal(await p.evaluate(() => window.copiedForTest), go + " dev");
+  await p.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined });
+  });
+  await copy.click();
+  await l("#copy-message").filter({ hasText: "Text selected" }).waitFor();
+  assert.equal(await p.evaluate(() => getSelection().toString()), go + " dev");
+  await p.evaluate(() => {
+    getSelection().removeAllRanges();
+    delete navigator.clipboard;
+    delete window.copiedForTest;
+  });
   assert.ok(await l("#run-ports").isHidden());
   await l("details:has(#run-ports) summary").click();
-  assert.equal(
-    await l("#run-ports").innerText(),
-    "go run github.com/drblury/hatch/cmd/hatch@main setup --auto-ports",
-  );
+  assert.equal(await l("#run-ports").innerText(), go + " setup --auto-ports");
   await width();
+  assert.ok(await l("#runner-hint").isHidden());
+  assert.equal(await l("#run-local").textContent(), go + " dev");
+  assert.ok(
+    (await l("#run-test").textContent()).startsWith(
+      go + " request POST /log -i ",
+    ),
+  );
   await l("#installed").check();
+  assert.ok(await l("#runner-hint").isVisible());
   assert.equal(await l("#run-local").textContent(), "hatch dev");
   assert.equal(await l("#run-ports").innerText(), "hatch setup --auto-ports");
   await l("details:has(#run-ports) summary").click();
@@ -285,6 +334,14 @@ export async function testStarter(t, browser, hatch, pagePath) {
   const first = await l("#run-test").textContent();
   assert.match(first, /hatch request POST \/log -i/);
   assert.ok((await compare(hatch, dir, file, recipe)).includes(first));
+  await l("#installed").uncheck();
+  assert.equal(await l("#run-local").textContent(), go + " dev");
+  assert.equal(
+    await l("#run-test").textContent(),
+    first.replace(/^hatch /, go + " "),
+  );
+  assert.equal(await l("#run-ports").textContent(), go + " setup --auto-ports");
+  assert.ok(await l("#runner-hint").isHidden());
   await width();
   await l("#close").click();
   await choose("back");
@@ -369,10 +426,7 @@ export async function testStarter(t, browser, hatch, pagePath) {
   );
   assert.equal(project.module, "example.org/airport/delays");
   assert.equal(project.endpoints[0].path, "/v1/delays");
-  assert.match(
-    await l("#run-local").textContent(),
-    /go run github\.com\/drblury\/hatch\/cmd\/hatch@main dev/,
-  );
+  assert.equal(await l("#run-local").textContent(), go + " dev");
   await compare(hatch, dir, file, recipe);
   await l("#close").click();
 
@@ -496,6 +550,17 @@ export async function testStarter(t, browser, hatch, pagePath) {
   assert.equal(fields[2].fields[2].required, true);
   file = await download("next", "shipments-intake.zip");
   await compare(hatch, dir, file, recipe);
+  assert.equal(await l("#run-local").textContent(), go + " dev");
+  // Exercise the published CLI with the downloaded recipe, independently
+  // of the current checkout. Older releases cannot decode nested fields.
+  if (browser.browserType().name() === "chromium") {
+    execFileSync("go", ["run", starterModule, "validate"], {
+      cwd: join(dir, "shipments-intake"),
+      env,
+      timeout: 240_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  }
   await l("#close").click();
 
   await p.reload();

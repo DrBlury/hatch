@@ -13,13 +13,15 @@ Run this from the directory where you want the new folder. Use **Hatch Studio** 
 
 1. Open [Hatch Starter](https://csr.sh/hatch). Choose **Save and edit records**, give the service a name and leave the suggested `title` field in place. Or [use a request from your app](#use-a-request-from-your-app). Choose **Review service** and check the route and storage.
 2. **Download ZIP** gives you a new folder containing Go source, tests, `go.mod`, `go.sum`, a GitHub Actions workflow and a README. Extract it and open the directory that contains `go.mod`. You need Go 1.26+ to run the service. Keeping records on disk requires CGO and a C compiler. Uncheck **Keep records after restart** in step two for an in-memory service.
-3. Start the development console. If you have Hatch installed, `hatch dev` works too.
+3. Copy **Start the service** from the download window. It uses a specific version of Hatch that understands this project, even when your Go proxy has cached an earlier build. If you have a compatible CLI, **Use my installed Hatch** switches the commands to `hatch dev` and related shortcuts.
 
 ```sh
-go run github.com/drblury/hatch/cmd/hatch@main dev
+go run github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216104951-aee1e3d58737 dev
 ```
 
 4. When you see **running**, press `t` to review a sample in that terminal. Press `Enter` to send it once or `Esc` to cancel. A successful record creation returns HTTP 201. For a webhook expect HTTP 202. Use `f` to [follow a publication](CHARM_INTEGRATION.md#test-a-request), `Tab` for addresses and `q` to stop. If the shortcut is missing, expand **Use a second terminal instead** after download. If you disabled HTTP, the suggested `try` command runs in isolation.
+
+If an installed CLI reports an unknown field in `hatch.yaml`, leave the file intact. Clear **Use my installed Hatch** and copy the Go command again. Use the same version for the test request and port setup.
 
 The editor loads first. On a slow connection you can already choose fields and topics while the generator downloads. If you request a review early, wait for the preview or choose **Keep editing**. Your input stays in the current tab.
 

@@ -9,7 +9,7 @@ import {
 
 const $ = (id) => document.getElementById(id);
 installControls();
-const go = "go run github.com/drblury/hatch/cmd/hatch@main";
+const go = "go run " + STARTER_MODULE;
 const unavailable =
   "This browser couldn’t run the local generator. Use a recent browser with WebAssembly or open How to run for local Studio.";
 // The form is usable while the browser is still parsing the embedded engine.
@@ -134,7 +134,8 @@ function save(draft, plan) {
   dialog(
     "Run " + plan.name,
     `<p>Extract <b>${esc(plan.name)}.zip</b>. Open a terminal in the folder with <code>go.mod</code>. Use Go 1.26+${plan.cgo ? ", CGO and a C compiler" : ""}.</p>
- <label id="runner" class="q-check"><input id="installed" type="checkbox">I have Hatch installed</label>
+ <label id="runner" class="q-check"><input id="installed" type="checkbox" aria-describedby="runner-hint">Use my installed Hatch</label>
+ <p class="hint" id="runner-hint" hidden>If your CLI doesn’t recognize a field, uncheck this box for the matching Go command.</p>
  ${command("Start the service", "run-local")}
  <p>Hatch picks free ports and saves keys in <code>.env</code>. Keep it private. Press <kbd>q</kbd> to stop.</p>
  ${
@@ -160,7 +161,9 @@ function save(draft, plan) {
  <p>Inside a separate Go workspace, add the module to that workspace or use <code>GOWORK=off</code> for standalone commands.</p></details>`,
   );
   const commands = () => {
-    const cli = $("installed").checked ? "hatch" : go;
+    const installed = $("installed").checked;
+    $("runner-hint").hidden = !installed;
+    const cli = installed ? "hatch" : go;
     $("run-local").textContent = cli + " dev";
     $("run-ports").textContent = cli + " setup --auto-ports";
     if (first) $("run-test").textContent = first.replace(/^hatch /, cli + " ");

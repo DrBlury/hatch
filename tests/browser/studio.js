@@ -20,6 +20,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createServer } from "node:net";
+import { servicePorts } from "./ports.js";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -96,26 +97,27 @@ async function startDispatch(t, hatch, dir, webPage, allow, keys, tag) {
     dir,
     process.platform === "win32" ? "service.exe" : "service",
   );
-  const cfg = JSON.parse(
-    execFileSync(hatch, ["config", "--json"], {
-      cwd: dir,
-      env,
-      encoding: "utf8",
-    }),
-  );
-  const api = "http://127.0.0.1:" + cfg.ports.api,
-    web = "http://127.0.0.1:" + cfg.ports.dashboard;
-  allow.add(web);
-  allow.add(api);
   execFileSync(hatch, ["contracts"], { cwd: dir, env });
   execFileSync("go", ["build", "-mod=readonly", "-o", exe, "."], {
     cwd: dir,
     env,
   });
-  const app = child(exe, [], dir);
+  // This project was created before the other Studio exercises. Use ports
+  // chosen at launch instead of sending its test keys to an earlier address.
+  const [httpPort, dashboardPort] = await servicePorts();
+  const api = "http://127.0.0.1:" + httpPort;
+  const web = "http://127.0.0.1:" + dashboardPort;
+  allow.add(web);
+  allow.add(api);
+  const app = child(exe, [], dir, {
+    APP_SERVER_PORT: String(httpPort),
+    WEBUI_PORT: String(dashboardPort),
+    METRICS_ENABLED: "false",
+  });
   t.after(app.close);
   await waitFor(async () => {
     if (app.p.exitCode !== null) throw Error("generated service exited");
+    if (!app.output().includes("Application API starting")) return false;
     try {
       const r = await fetch(api + "/readyz", {
         signal: AbortSignal.timeout(1000),
@@ -585,6 +587,7 @@ async function runCompanion(t, p, hatch, dir, allow) {
   try {
     await waitFor(async () => {
       if (running.p.exitCode !== null) throw Error("companion exited");
+      if (!running.output().includes("Application API starting")) return false;
       return fetch(api + "/readyz", { signal: AbortSignal.timeout(1000) }).then(
         async (r) => {
           await r.text();

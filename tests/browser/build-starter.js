@@ -9,6 +9,12 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 
+// A copied command must keep reading this page's recipes even when a proxy
+// has cached an earlier main, or a team reopens the HTML months later.
+// Update after publishing CLI support for any new recipe syntax.
+export const starterModule =
+  "github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216104951-aee1e3d58737";
+
 const root = resolve(import.meta.dirname, "../..");
 const app = join(root, "tools/starter");
 const web = join(root, "internal/studio/web");
@@ -108,6 +114,7 @@ export async function buildStarter(destination) {
       write: false,
       define: {
         STARTER_WORKER: JSON.stringify(worker),
+        STARTER_MODULE: JSON.stringify(starterModule),
         RESERVED_MODULES: JSON.stringify(
           (await read(root, "internal/scaffold/reserved-modules.txt"))
             .trim()
@@ -128,6 +135,7 @@ export async function buildStarter(destination) {
       throw Error("Invalid inline content");
     const values = {
       APP: js,
+      CLI: starterModule,
       CSS: css,
       WASM: packed.toString("base64"),
       NOTICES: await notices(goroot),

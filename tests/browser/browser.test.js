@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { createServer } from "node:net";
+import { servicePorts } from "./ports.js";
 import { createServer as createHTTPServer } from "node:http";
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
@@ -30,21 +30,6 @@ function canLaunchWebKit() {
     );
   } catch {
     return false;
-  }
-}
-
-async function ports() {
-  const reserved = [];
-  try {
-    for (let i = 0; i < 2; ++i) {
-      const socket = createServer();
-      reserved.push(socket);
-      socket.listen(0, "127.0.0.1");
-      await once(socket, "listening");
-    }
-    return reserved.map((s) => s.address().port);
-  } finally {
-    reserved.forEach((s) => s.close());
   }
 }
 
@@ -89,7 +74,7 @@ async function startService(t, inventory = false) {
   assert.ok(token, "missing local API token");
   const reader = (await readFile(join(cwd, ".env"), "utf8")).match(/^PROTOFLOW_OPERATIONS_READ_TOKEN=([a-f0-9]{64})$/m)?.[1];
   assert.ok(reader && reader !== token, "missing independent flow key");
-  const [api, web] = await ports();
+  const [api, web] = await servicePorts();
   const client = createHTTPServer((_req, res) => {
     res.writeHead(200, { "Content-Type": "text/html" });
     res.end("<!doctype html><title>Local client</title>");
