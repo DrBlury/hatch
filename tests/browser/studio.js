@@ -218,6 +218,9 @@ async function checkStudioChoices(p, click, ready) {
   await p.locator("#d-scaling").selectOption("queue");
   await ready();
   assert.match(await p.locator("#d-pool-size").textContent(), /1–8 workers · up to 80/);
+  await p.locator("#d-pool summary").click();
+  await p.locator("#d-budget").fill("64");
+  assert.equal(await p.locator("#d-budget-flag").innerText(), "--set worker.scaling.maxReplicas=4");
   await click("step:2");
   await p.locator("#routes-0-deliver_http").check();
   await ready();
@@ -255,6 +258,9 @@ async function checkStudioChoices(p, click, ready) {
   await click("step:1");
   assert.ok(await p.locator("#d-traffic").isHidden());
   assert.match(await p.locator("#d-pool-size").textContent(), /0 workers · up to 16/);
+  await p.locator("#d-pool summary").click();
+  await p.locator("#d-budget").fill("16");
+  assert.equal(await p.locator("#d-budget-flag").innerText(), "--set connections.application=2,connections.queue=3");
   assert.match(await p.locator("#d-target-hint").innerText(), /stays queued/);
   await click("step:4");
   await ready();

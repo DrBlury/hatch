@@ -82,6 +82,17 @@ flowchart LR
 
 The guarantee is **at-least-once attempts and at most one committed set of participating SQL effects per retained identity**. Successful completion still requires working handlers, durable storage and recovery of any dead letters. A fresh message UUID is new work. Use a unique domain identifier at the business layer too, for example a payment provider's charge ID. Correlation IDs are for tracing.
 
+### When a worker freezes
+
+A lease can expire while an open SQL transaction still holds the inbox entry or a business row. Waiting for the old process to release its locks can block a replacement indefinitely. In a shared or Kubernetes service PostgreSQL enforces two [transaction-local limits](https://github.com/DrBlury/protoflow/blob/main/docs/transactional-workers.md#a-frozen-worker-can-still-hold-locks) for API admissions, transactional handlers, the relay and command admission.
+
+| Helm value | Local setting | Default | Why it matters |
+| --- | --- | --- | --- |
+| `transactions.statementSeconds` | `PROTOFLOW_POSTGRES_STATEMENT_SECONDS` | 15 | One statement, including lock waits. A query that hangs aborts. Return its error so work can retry. |
+| `transactions.idleSeconds` | `PROTOFLOW_POSTGRES_IDLE_SECONDS` | 15 | Waiting for the next statement in a transaction. If a node stops responding, the database terminates that session and releases its locks. |
+
+Use whole seconds from 1 to 86,400. A stricter server limit still applies. These settings do not cap a series of short statements, stop application code, or protect calls outside the transaction. Apply separate deadlines and pass the supplied context. Keep outbound calls shorter than the idle period. For long work, commit small durable steps. Raising a limit can delay takeover and exceed the 35-second drain window. Use `hatch validate --verbose` for local settings and inspect the deployed chart values separately.
+
 ### Put your code inside the transaction
 
 Use the handler's context and `github.com/drblury/protoflow/transport/postgres`. For example, an inventory operation against a table you own can use this pattern.
@@ -152,6 +163,17 @@ Each new database transaction checks its connection before entering your code. R
 
 The default two APIs and three workers can open **40** application and queue connections in total. At eight workers the budget reaches **80**. Reserve up to another 16 for a surge pod in each deployment, plus room for terminating pods, the scaler, monitoring, maintenance and failover. Worker-only and API-only layouts have smaller budgets. Changed Helm values override these estimates. Reduce the cap or pools before exhausting the database.
 
+**Fit a smaller database.** In the builder expand **Database capacity** or use these offline commands from a generated Kubernetes project.
+
+```sh
+hatch cluster --budget 64
+hatch cluster --budget 64 --json
+```
+
+Enter the connections you can allocate to running and surge pods **after** reserving space for terminating pods, the scaler, other clients, maintenance and failover. With two APIs and fixed workers, 56 covers the default five pods and two surge pods. With the default KEDA cap the same service needs 96 at peak with surge. A budget of 64 yields `--set worker.scaling.maxReplicas=4` for that autoscaled chart. This ceiling still permits one warm worker or zero in idle mode.
+
+The estimate keeps the default pools when possible. For tighter budgets it tries the minimum pools of two application and three queue connections per pod. That leaves one concurrent queue transaction per pod. It protects two replica slots per active deployment at peak. If even that will not fit, `fits` is false and no override is offered. A proposal with a smaller pool or worker cap deserves a load test. Review the `--set` fragment with your normal Helm arguments. The calculator only models the original chart defaults. It neither edits the recipe nor inspects custom Helm values, PostgreSQL or your cluster.
+
 The [KEDA PostgreSQL scaler](https://keda.sh/docs/2.21/scalers/postgresql/) uses the chart's `_inputs.tpl` query. It counts due pending rows including active claims for **registered inputs only**. Delayed retries count when due. Dead letters never trigger scale-up. After changing handlers review that query. Hatch refreshes the generated version during edits if it is unmodified. Keep custom queries in sync with the real subscribers. A worker-only deployment at zero needs another way to monitor dead letters and a way to start a pod for operator access.
 
 Fixed deployments with multiple replicas have a disruption budget of one available pod. Rolling updates use zero unavailable and one surge. Host and zone spreading are preferences. Neither guarantees surviving a node or zone failure. For stricter availability set your own placement, capacity and disruption policies. Keep consumers compatible with messages written by both versions throughout the rollout.
@@ -193,4 +215,4 @@ The inbox has no automatic expiry. Keep entries, cached results and command hist
 
 ## Reproduce the failure tests
 
-Use [the recovery harness](../tests/kubernetes/README.md). It builds fresh images, starts an isolated kind cluster, stops containers at verified transaction boundaries and compares receipts, IDs and aggregate changes. It also exercises planned shutdown, database pod replacement with retained storage, read-only connections, real HTTPS retries between services and optional KEDA scaling. With KEDA enabled, unrelated or future messages must leave idle workers at zero. A new burst must start workers and settle the expected totals. Switching the same deployment to warm scaling must keep one worker and add more under load. This single-node exercise does not establish a production throughput target, multi-zone failover, backup quality or exactly-once behavior from an arbitrary external provider.
+Use [the recovery harness](../tests/kubernetes/README.md). It builds fresh images, starts an isolated kind cluster, stops containers at verified transaction boundaries and compares receipts, IDs and aggregate changes. It also exercises planned shutdown, database pod replacement with retained storage, read-only connections, real HTTPS retries between services and optional KEDA scaling. With KEDA enabled, unrelated or future messages must leave idle workers at zero. A new burst must start workers and settle the expected totals. Switching the same deployment to warm scaling must keep one worker and add more under load. Add `--node-stall` to pause an entire worker node with an open transaction in a second, two-node cluster. The replacement must finish on a different node before the first one resumes. Both nodes share a Docker host. These checks do not establish a production throughput target, multi-zone failover, backup quality or exactly-once behavior from an arbitrary external provider.

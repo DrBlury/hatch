@@ -288,6 +288,9 @@ func createWithGitHub(cmd *cobra.Command, p scaffold.Project, dry, skip bool, la
 		cmd.Println("  A single PostgreSQL transaction commits each handler's SQL and outgoing messages.")
 		if p.Kubernetes() {
 			cmd.Println("  deploy/README.md lists image, TLS and Secret requirements. No cluster is changed.")
+			if p.WithAPIWeaver || len(p.ConsumerTopics()) > 0 {
+				cmd.Println("  Try hatch cluster to review credentials and sizing. Use --budget N for a connection limit.")
+			}
 		}
 	}
 	if dry {

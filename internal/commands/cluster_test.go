@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,6 +30,20 @@ func TestClusterInputs(t *testing.T) {
 		}
 	}
 	verifyError("--init", "local.env")
+	verifyError("--budget", "0")
+	verifyError("--budget", "-3")
+	verifyError("--budget", "41", "--init", file)
+	verifyError("--budget", "64", "--for", "scaler")
+	var estimate scaffold.ConnectionBudget
+	if err := json.Unmarshal([]byte(runCLI(t, "cluster", "--budget", "48", "--json")), &estimate); err != nil || !estimate.Fits || estimate.HelmSet != "worker.replicas=2" || estimate.Required != 48 {
+		t.Fatal(err, estimate)
+	}
+	if out := runCLI(t, "cluster", "--budget", "29"); !strings.Contains(out, "at least 30") || strings.Contains(out, "--set") {
+		t.Fatal(out)
+	}
+	if out := runCLI(t, "cluster", "--budget", "35"); !strings.Contains(out, "--set connections.application=2,connections.queue=3") || strings.Contains(out, "leak-me") {
+		t.Fatal(out)
+	}
 	if _, err := os.Stat("local.env"); !os.IsNotExist(err) {
 		t.Fatal("wrote a secret in the repository")
 	}

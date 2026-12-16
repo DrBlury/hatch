@@ -195,6 +195,8 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 		}
 		c.AppPool = integer("HATCH_DB_MAX_OPEN", 3, 2, 128)
 		c.Protoflow.PostgresMaxOpenConns = integer("PROTOFLOW_POSTGRES_MAX_OPEN", 5, 3, 128)
+		c.Protoflow.PostgresTimeouts.Statement = time.Duration(integer("PROTOFLOW_POSTGRES_STATEMENT_SECONDS", 15, 1, 86400)) * time.Second
+		c.Protoflow.PostgresTimeouts.Idle = time.Duration(integer("PROTOFLOW_POSTGRES_IDLE_SECONDS", 15, 1, 86400)) * time.Second
 		if !slices.Contains([]string{"api", "worker", "all"}, c.Role) || (c.Role == "api" && !d.API) {
 			problem("HATCH_ROLE", "choose all, worker or api with a generated HTTP API")
 		}

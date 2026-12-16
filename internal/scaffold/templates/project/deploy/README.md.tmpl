@@ -14,7 +14,11 @@ Use a URL in this form, with percent-encoded credentials. Verify the hostname an
 postgres://app:REDACTED@db.example.org:5432/service?sslmode=verify-full
 ```
 
+**Stalled nodes.** Even after the queue lease expires a frozen worker can hold a database lock. In a transaction PostgreSQL limits one SQL statement, including a lock wait, to `transactions.statementSeconds`. After `transactions.idleSeconds` without another statement, PostgreSQL disconnects a client holding the transaction open. Both default to 15 seconds and accept 1 through 86400 whole seconds. A stricter database setting wins. Use deadlines for application code. Keep external calls shorter than the idle limit. Larger values can delay recovery and outlast graceful shutdown. Split slow operations into durable steps.
+
 Budget **8 connections per pod** by default. Allow for both deployments, scaling, rollout overlap, terminating pods, the scaler, monitoring, maintenance and failover. For instance, five pods need up to 40 application connections. Two surge pods can raise that to 56 before terminating pods are counted. The limits `connections.application` (3) and `connections.queue` (5) apply independently. The queue keeps two slots outside the handler limit for claims and acknowledgements. Reduce the autoscaler cap to fit your database and test its latency before increasing concurrency.
+
+For a concrete limit try `hatch cluster --budget 64`. Replace 64 with the number available to running and surge pods after reserving capacity for terminating pods, other clients, the scaler and maintenance. Hatch estimates the original chart and can suggest a Helm `--set` argument. It keeps two replica slots per deployment at peak. Minimum pools allow one queue transaction per pod. If no plan fits, review availability or reserve more capacity. Check the resulting manifests before applying any suggestion. This command never edits files or contacts the cluster.
 
 ## 2. Supply secrets outside the chart
 

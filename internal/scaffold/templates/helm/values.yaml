@@ -16,6 +16,12 @@ connections:
   application: 3
   queue: 5
 
+# PostgreSQL enforces these limits even when a worker's node is suspended.
+# Allow for the slowest statement and the longest gap between SQL calls.
+transactions:
+  statementSeconds: 15
+  idleSeconds: 15
+
 api:
   # Name of a kubernetes.io/tls Secret. Enables HTTPS on the internal API port.
   tlsSecret: ""

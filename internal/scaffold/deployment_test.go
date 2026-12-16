@@ -43,7 +43,7 @@ func TestDeploymentProfiles(t *testing.T) {
 			}
 			checkGeneratedGuides(t, f)
 			workload := string(f["deploy/helm/templates/workloads.yaml"])
-			for _, token := range []string{"readOnlyRootFilesystem: true", "automountServiceAccountToken: false", "allowPrivilegeEscalation: false", "runAsNonRoot: true", "type: RuntimeDefault", "terminationGracePeriodSeconds: 60", "HATCH_ROLE", "HATCH_IN_CLUSTER", "PROTOFLOW_OPERATIONS_READ_TOKEN", "DATABASE_URL", "startupProbe:", "readinessProbe:", "livenessProbe:", "topologySpreadConstraints:", "PodDisruptionBudget", "maxUnavailable: 0"} {
+			for _, token := range []string{"readOnlyRootFilesystem: true", "automountServiceAccountToken: false", "allowPrivilegeEscalation: false", "runAsNonRoot: true", "type: RuntimeDefault", "terminationGracePeriodSeconds: 60", "HATCH_ROLE", "HATCH_IN_CLUSTER", "PROTOFLOW_POSTGRES_STATEMENT_SECONDS", "PROTOFLOW_POSTGRES_IDLE_SECONDS", "PROTOFLOW_OPERATIONS_READ_TOKEN", "DATABASE_URL", "startupProbe:", "readinessProbe:", "livenessProbe:", "topologySpreadConstraints:", "PodDisruptionBudget", "maxUnavailable: 0"} {
 				if !strings.Contains(workload, token) {
 					t.Errorf("missing %s", token)
 				}

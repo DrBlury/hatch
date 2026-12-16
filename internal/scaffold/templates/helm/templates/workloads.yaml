@@ -131,6 +131,8 @@ spec:
             - { name: LOGGER, value: "json" }
             - { name: HATCH_DB_MAX_OPEN, value: {{ $.Values.connections.application | quote }} }
             - { name: PROTOFLOW_POSTGRES_MAX_OPEN, value: {{ $.Values.connections.queue | quote }} }
+            - { name: PROTOFLOW_POSTGRES_STATEMENT_SECONDS, value: {{ $.Values.transactions.statementSeconds | quote }} }
+            - { name: PROTOFLOW_POSTGRES_IDLE_SECONDS, value: {{ $.Values.transactions.idleSeconds | quote }} }
             - { name: LOGGER_LEVEL, value: [[printf "%q" (.Setting "level")]] }
             - { name: METRICS_BIND_HOST, value: "0.0.0.0" }
             - { name: PROTOFLOW_SQL_MAX_DELIVER, value: "[[.Setting "sql-max-deliver"]]" }

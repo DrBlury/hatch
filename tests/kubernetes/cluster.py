@@ -31,11 +31,12 @@ def until(what: str, check: Callable, timeout: int = 120, interval: float = 1):
 class Lab:
     """Never use a caller's kubeconfig. Never accept a cluster name via CLI."""
 
-    def __init__(self, path: pathlib.Path, name: str):
+    def __init__(self, path: pathlib.Path, name: str, *, two_nodes=False):
         if not re.fullmatch(r"hatch-recovery-[a-f0-9]{10}", name):
             raise ValueError("invalid test cluster name")
         self.root, self.name = path, name
         self.node = name + "-control-plane"
+        self.worker_node = name + "-worker" if two_nodes else None
         self.env = dict(os.environ, KUBECONFIG=str(path / "config"), KIND_EXPERIMENTAL_PROVIDER="docker",
                         HELM_CONFIG_HOME=str(path / "helm/config"), HELM_CACHE_HOME=str(path / "helm/cache"),
                         HELM_DATA_HOME=str(path / "helm/data"), GOWORK="off")
@@ -62,7 +63,10 @@ class Lab:
         if label != self.name:
             raise RuntimeError("expected a disposable kind control plane")
         names = self.run("kubectl", "--context", self.context, "get", "node", "-o", "name")
-        if names != "node/" + self.node:
+        expected = {"node/" + self.node}
+        if self.worker_node:
+            expected.add("node/" + self.worker_node)
+        if set(names.splitlines()) != expected:
             raise RuntimeError("unexpected Kubernetes cluster")
 
     def kube(self, *args, ns=NS, **kwargs):
@@ -194,15 +198,20 @@ class Lab:
 
 
 @contextlib.contextmanager
-def ephemeral():
+def ephemeral(*, two_nodes=False):
     with tempfile.TemporaryDirectory(prefix="hatch-recovery-") as directory:
-        lab = Lab(pathlib.Path(directory), "hatch-recovery-" + secrets.token_hex(5))
+        lab = Lab(pathlib.Path(directory), "hatch-recovery-" + secrets.token_hex(5), two_nodes=two_nodes)
         if lab.name in lab.run("kind", "get", "clusters").splitlines():
             raise RuntimeError("name already in use")
         print("Creating a disposable kind cluster", lab.name, flush=True)
         try:
+            flags, config = [], None
+            if two_nodes:
+                flags = ["--config", "-"]
+                config = json.dumps(dict(kind="Cluster", apiVersion="kind.x-k8s.io/v1alpha4",
+                                         nodes=[{"role": "control-plane"}, {"role": "worker"}]))
             lab.run("kind", "create", "cluster", "--name", lab.name, "--image", NODE, "--kubeconfig",
-                    lab.env["KUBECONFIG"], "--wait", "180s", timeout=600)
+                    lab.env["KUBECONFIG"], *flags, "--wait", "180s", data=config, timeout=600)
             lab.guard()
             yield lab
         finally:

@@ -25,10 +25,11 @@ import (
 func clusterCmd() *cobra.Command {
 	var initPath, checkPath, kind string
 	var machine bool
+	var available int32
 	cmd := &cobra.Command{
 		Use: "cluster", Aliases: []string{"k8s"}, Short: "Plan Kubernetes inputs and check private Secret files offline",
 		Long:    "Review the generated chart and its credential names. Create a new private env file outside this service or check one without connecting. The check cannot verify grants, network access, certificates or recipient behavior.",
-		Example: "  hatch cluster\n  hatch cluster --init ../service.env\n  hatch cluster --check ../service.env\n  hatch cluster --for scaler --init ../scaler.env",
+		Example: "  hatch cluster\n  hatch cluster --budget 64\n  hatch cluster --init ../service.env\n  hatch cluster --check ../service.env\n  hatch cluster --for scaler --init ../scaler.env",
 		Args:    cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
 			dir, p, err := currentProject()
 			if err != nil {
@@ -39,6 +40,9 @@ func clusterCmd() *cobra.Command {
 			}
 			if !p.WithAPIWeaver && len(p.ConsumerTopics()) == 0 {
 				return errors.New("add a handler before deploying, for example hatch add First --type json --consume events.in")
+			}
+			if cmd.Flags().Changed("budget") {
+				return printBudget(cmd, p, int(available), machine)
 			}
 			spec, err := clusterInputs(p, kind)
 			if err != nil {
@@ -83,6 +87,8 @@ func clusterCmd() *cobra.Command {
 				plan := p.ReplicaPlan()
 				cmd.Printf("\nChart defaults   ·   %s\n", plan.Summary())
 				cmd.Printf("Reserve %d more for rollout surge plus room for terminating pods, operations and any scaler.\n", plan.Surge)
+				cmd.Println("Use hatch cluster --budget N to fit a connection limit. Leave room for other clients.")
+				cmd.Println("The default 15s SQL and idle transaction limits help release locks held by frozen workers.")
 				cmd.Println("Use --init FILE outside the service to prepare this Secret. Keep credentials out of Git.")
 				if p.ScaleMode() != "fixed" {
 					cmd.Println("KEDA also needs a separate read-only login. See hatch cluster --for scaler.")
@@ -100,9 +106,39 @@ func clusterCmd() *cobra.Command {
 	f.StringVar(&initPath, "init", "", "Create a new file outside the service with fresh application keys")
 	f.StringVar(&checkPath, "check", "", "Check the exact entries for kubectl --from-env-file without showing their values")
 	f.BoolVar(&machine, "json", false, "Print a value-free summary as JSON")
-	cmd.MarkFlagsMutuallyExclusive("init", "check")
+	f.Int32Var(&available, "budget", 0, "Estimate Helm settings from PostgreSQL connections available to running and surge pods")
+	cmd.MarkFlagsMutuallyExclusive("init", "check", "budget")
+	cmd.MarkFlagsMutuallyExclusive("for", "budget")
 	complete(cmd, "for", []string{"service", "scaler", "recipient"})
 	return cmd
+}
+
+func printBudget(cmd *cobra.Command, p scaffold.Project, available int, machine bool) error {
+	if available < 1 {
+		return errors.New("use --budget with the positive number of database connections reserved for running and surge pods")
+	}
+	sizing := p.SizeConnections(available)
+	if machine {
+		return printJSON(cmd, sizing)
+	}
+	cmd.Printf("PostgreSQL   ·   %d available   ·   %d with chart defaults and surge\n", available, sizing.Default)
+	cmd.Println("Exclude terminating pods, the scaler, administration and other clients from the available count.")
+	switch {
+	case !sizing.Fits:
+		cmd.Printf("Allow at least %d connections to keep two slots per deployment and room for rollout. Request more capacity or review availability with your operator.\n", sizing.Minimum)
+	case sizing.HelmSet == "":
+		cmd.Println("The default pools and replica limits fit this budget.")
+	default:
+		cmd.Printf("Plan for %d connections including surge. Review this Helm override before deploying.\n  --set %s\n", sizing.Required, sizing.HelmSet)
+		if sizing.Queue == 3 {
+			cmd.Println("Smaller pools allow one queue transaction per pod at a time. Test throughput and latency.")
+		}
+		if sizing.Workers < p.ReplicaPlan().MaxWorkers {
+			cmd.Println("Fewer workers can increase queue wait time. Monitor the oldest pending message.")
+		}
+	}
+	cmd.Println("Estimate only. No cluster access, file edits or custom Helm values.")
+	return nil
 }
 
 type clusterSpec struct {

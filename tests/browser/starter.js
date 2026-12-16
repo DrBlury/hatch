@@ -763,10 +763,25 @@ export async function testStarter(t, browser, hatch, pagePath) {
   assert.match(await l("#q-pool-size").textContent(), /2 API pods · 3 workers · up to 40/);
   await l("#q-pool summary").click();
   assert.match(await l("#q-pool-note").innerText(), /Reserve 16 more/);
+  const budget = l("#q-budget");
+  await budget.fill("-3");
+  assert.equal(await budget.getAttribute("aria-invalid"), "true");
+  await budget.fill("29");
+  assert.match(await l("#q-budget-result").innerText(), /at least 30/);
+  assert.ok(await l("#q-budget-flag").isHidden());
+  await budget.fill("48");
+  await budget.press("Enter");
+  assert.equal(await l("#q-budget-flag").innerText(), "--set worker.replicas=2");
+  await budget.fill("56");
+  assert.match(await l("#q-budget-result").innerText(), /limits fit/);
+  assert.ok(await l("#q-budget-flag").isHidden());
+  await budget.fill("40");
   assert.match(await l("#q-scale-hint").innerText(), /three workers/i);
   await l("#q-scaling").selectOption("idle");
   assert.match(await l("#q-scale-hint").innerText(), /KEDA/);
   assert.match(await l("#q-pool-size").textContent(), /0–8 workers · up to 80/);
+  assert.equal(await l("#q-budget-flag").innerText(),
+    "--set connections.application=2,connections.queue=3,worker.scaling.maxReplicas=4");
   assert.ok(!(await l("#q-replay").isChecked()));
   await l("#q-replay").check();
   await l("#q-extra summary").click();
@@ -798,6 +813,7 @@ export async function testStarter(t, browser, hatch, pagePath) {
   const deployed = load(recipe.toString());
   assert.equal(deployed.target, "kubernetes");
   assert.equal(deployed.scaling, "idle");
+  assert.ok(!recipe.toString().includes("budget"));
   assert.equal(deployed.runtime.operations, "replay");
   assert.equal(deployed.transport, "postgres");
   const chart = unzipSync(file);
@@ -850,6 +866,9 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await l("#q-keyed").check();
   await l("#q-bridge").uncheck();
   assert.match(await l("#q-pool-size").textContent(), /0 API pods · 3 workers · up to 24/);
+  await l("#q-pool summary").click();
+  await budget.fill("24");
+  assert.equal(await l("#q-budget-flag").innerText(), "--set worker.replicas=2");
   await l("#q-bridge").check();
   await width();
   await choose("next");

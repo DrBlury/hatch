@@ -72,7 +72,7 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
  {{if .Scenario}}
  logic.Commands,err=journal.Open[domain.Command,domain.State](ctx,db.DB,journal.Config{
   Dialect: journal.{{if .PQ}}Postgres{{else}}SQLite{{end}},Topic:"{{.ScenarioTopic}}",
-  {{if .Distributed}}PostgresTransactions:true,{{end}}
+  {{if .Distributed}}PostgresTransactions:true,PostgresTimeouts:cfg.Protoflow.PostgresTimeouts,{{end}}
   OnError: func(error){logger.Warn("Command delivery deferred. Check the broker, database and pending operations.")},
  })
  if err!=nil{return err}

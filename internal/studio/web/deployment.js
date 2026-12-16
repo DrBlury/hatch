@@ -28,7 +28,68 @@ function poolEstimate(d) {
   const workers = maximum === 8 ? (mode === "idle" ? "0–8" : "1–8") : maximum;
   const connections = 8 * (api + maximum);
   const surge = 8 * (Number(!!api) + Number(!!maximum));
-  return [`${api} API pods · ${workers} workers · up to ${connections} connections`, `Each pod can open 3 application and 5 queue connections. Reserve ${surge} more for a rolling update, plus room for terminating pods, the scaler and administration. Adjust the pools or replica cap to fit your database.`];
+  return [`${api} API pods · ${workers} workers · up to ${connections} connections`, `Each pod can open 3 application and 5 queue connections. Reserve ${surge} more for a rolling update, plus room for terminating pods, the scaler and administration. Adjust the pools or replica cap to fit your database.`, { api, maximum, mode, surge }];
+}
+
+// The capacity check is private page state. Never add form scratch values
+// to the recipe, generated source, network preview or credential file.
+const budgets = new WeakMap();
+
+function sizeFor(limit, { api, maximum, mode, surge }) {
+  // Mirror Project.SizeConnections, including the minimum KEDA cap.
+  const base = api + surge / 8;
+  const minPods = base + Math.min(maximum, 2);
+  if (limit < minPods * 5)
+    return [`Allow at least ${minPods * 5} connections for two replica slots per deployment and room for rollout. Request more capacity or review availability with your operator.`];
+  const shrink = limit < minPods * 8;
+  const perPod = shrink ? 5 : 8;
+  const workers = Math.min(maximum, Math.floor(limit / perPod) - base);
+  const required = (base + workers) * perPod;
+  const values = [];
+  if (shrink) values.push("connections.application=2", "connections.queue=3");
+  if (workers < maximum)
+    values.push((mode === "fixed" ? "worker.replicas=" : "worker.scaling.maxReplicas=") + workers);
+  if (!values.length)
+    return [`The default pools and replica limits fit. Allow ${required} connections including surge.`];
+  return [
+    `This plan needs ${required} connections including surge. Review this Helm override. ` +
+    (shrink ? "Smaller pools allow one queue transaction per pod at a time. " : "") +
+    (workers < maximum ? "Fewer workers can increase queue wait time." : ""),
+    "--set " + values.join(","),
+  ];
+}
+
+function checkBudget(d, get, plan) {
+  const input = get("budget");
+  const hint = get("budget-result");
+  const code = get("budget-flag");
+  if (!input || !plan) return;
+  if (budgets.has(d)) input.value = budgets.get(d);
+  input.placeholder = "e.g. " + (8 * (plan.api + plan.maximum) + plan.surge);
+  const update = () => {
+    const raw = input.value.trim();
+    const valid = /^[1-9][0-9]*$/.test(raw) && Number(raw) <= 2147483647;
+    const [message, option] = !raw ? [""] : valid ? sizeFor(Number(raw), plan)
+      : ["Use a positive whole number of connections, for example 64."];
+    hint.textContent = message;
+    code.textContent = option || "";
+    code.hidden = !option;
+    if (raw && !valid) input.setAttribute("aria-invalid", "true");
+    else input.removeAttribute("aria-invalid");
+  };
+  input.oninput = (e) => {
+    e.stopPropagation();
+    budgets.set(d, input.value);
+    update();
+  };
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      update();
+    }
+  };
+  update();
 }
 
 export function deployControls(d, prefix, quick = false) {
@@ -49,6 +110,12 @@ export function deployControls(d, prefix, quick = false) {
     <details class="q-pool" id="${prefix}-pool" hidden>
       <summary>Database capacity <span id="${prefix}-pool-size"></span></summary>
       <p class="hint" id="${prefix}-pool-note"></p>
+      <div class="q-sizing">
+        <label for="${prefix}-budget">How many connections can this service use?</label>
+        <p id="${prefix}-budget-note">Optional. Count running and surge pods. Set aside connections for the other clients above first. This estimate won’t change your project.</p>
+        <input id="${prefix}-budget" type="text" inputmode="numeric" autocomplete="off" maxlength="10" aria-describedby="${prefix}-budget-note ${prefix}-budget-result">
+        <div role="status"><p id="${prefix}-budget-result"></p><code id="${prefix}-budget-flag" hidden></code></div>
+      </div>
     </details>
     ${quick ? `<div id="${prefix}-recovery" ${local ? "hidden" : ""}>
       <label class="q-check"><input id="${prefix}-replay" type="checkbox" ${d.replay ? "checked" : ""} aria-describedby="${prefix}-replay-note">Let operators retry failed messages</label>
@@ -72,10 +139,11 @@ export function explain(d, prefix, quick = false) {
     get("target-hint").textContent += d.features.api ? " Only the API will run. A published message stays queued until a consumer handles it. Add a handler to enable worker scaling." : " Add a handler or an API before installing the chart.";
   get("traffic").hidden = d.target !== "kubernetes" || (apiOnly(d) && (!d.scaling || d.scaling === "fixed"));
   get("scale-hint").textContent = capacity(d);
-  const [size, note] = poolEstimate(d);
+  const [size, note, plan] = poolEstimate(d);
   get("pool").hidden = !size || d.target !== "kubernetes";
   get("pool-size").textContent = size || "";
   get("pool-note").textContent = note || "";
+  if (d.target === "kubernetes") checkBudget(d, get, plan);
   if (quick) {
     get("recovery").hidden = !shared;
     get("replay-note").textContent = d.replay

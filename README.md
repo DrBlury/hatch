@@ -78,6 +78,8 @@ hatch request POST /orders --key checkout-4711 --wait -i \
 | `--target kubernetes` | Two APIs and three workers for orders, read-only operations, internal probes | Existing cluster, image, Secrets and external PostgreSQL |
 | `--scaling queue` or `--scaling idle` | Keep a worker warm for bursts or allow a cold start from zero | Kubernetes target, KEDA and a separate read-only database login |
 
+A worker can also freeze while a transaction is open. The [database-side time limits](docs/KUBERNETES.md#when-a-worker-freezes) help release its locks even if the pod cannot run cleanup. For a smaller database, expand **Database capacity** in the builder or try `hatch cluster --budget 64` to [size the chart](docs/KUBERNETES.md#sizing-and-shutdown) before deployment.
+
 [Build your own reservations API](docs/KUBERNETES.md#start-with-a-real-interface) · [Verify worker crashes and 10,000 orders](tests/kubernetes/README.md) · [Review the limits](docs/KUBERNETES.md#what-commits-together)
 
 ## Try a complete service

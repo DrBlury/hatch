@@ -1225,6 +1225,36 @@ details.q-limits[open] summary {
 .q-pool[open] .hint {
   margin-left: 15px;
 }
+.q-sizing {
+  margin: 15px 0 0 15px;
+  max-width: 46em;
+  color: var(--ink);
+  line-height: 1.55;
+}
+.q-sizing label {
+  display: block;
+  font-weight: 600;
+  font-size: 14px;
+}
+.q-sizing p {
+  margin: 6px 0;
+  color: var(--quiet);
+}
+.q-sizing input {
+  width: min(100%, 150px);
+  min-height: 42px;
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+.q-sizing code {
+  display: block;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 .q-targets label:has(input:disabled) {
   opacity: .63;
   cursor: default;

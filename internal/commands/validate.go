@@ -53,6 +53,7 @@ func NewValidateCmd() *cobra.Command {
 				if c.Role != "" {
 					cmd.Printf("  Process       %s  ·  transactional PostgreSQL\n", c.Role)
 					cmd.Printf("  Connections   %d application + %d queue per process\n", c.AppPool, p.PostgresMaxOpenConns)
+					cmd.Printf("  SQL limits    %s per statement, %s idle in a transaction\n", p.PostgresTimeouts.Statement, p.PostgresTimeouts.Idle)
 					if c.Role != "worker" && c.ServerPort > 0 {
 						cmd.Println("  Write retries   keep Idempotency-Key and the request body unchanged")
 					}

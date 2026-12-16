@@ -4,6 +4,7 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDistributedSettings(t *testing.T) {
@@ -17,7 +18,8 @@ func TestDistributedSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := cfg.Protoflow
-	if cfg.AppPool != 3 || q.PostgresMaxOpenConns != 5 || q.SQLMaxDeliver != 4 || q.PoisonQueue != "" || q.RetryMaxRetries != 0 ||
+	if cfg.AppPool != 3 || q.PostgresMaxOpenConns != 5 || q.PostgresTimeouts.Idle != 15*time.Second ||
+		q.PostgresTimeouts.Statement != 15*time.Second || q.SQLMaxDeliver != 4 || q.PoisonQueue != "" || q.RetryMaxRetries != 0 ||
 		cfg.DatabaseURL != q.PostgresURL || !strings.Contains(q.PostgresURL, "connect_timeout=5") || cfg.APIToken != "" || q.OperationsToken != "" {
 		t.Error("wrong replica defaults")
 	}
@@ -27,6 +29,8 @@ func TestDistributedSettings(t *testing.T) {
 		{"DATABASE_URL", values["DATABASE_URL"] + "&host=other"}, {"DATABASE_URL", values["DATABASE_URL"] + "&sslmode=require"},
 		{"DATABASE_URL", values["DATABASE_URL"] + "&connect_timeout=0"}, {"DATABASE_URL", values["DATABASE_URL"] + "&connect_timeout=61"},
 		{"POISON_QUEUE", "bypass"}, {"METRICS_ENABLED", "false"}, {"HATCH_DB_MAX_OPEN", "1"}, {"PROTOFLOW_POSTGRES_MAX_OPEN", "2"},
+		{"PROTOFLOW_POSTGRES_STATEMENT_SECONDS", "0"}, {"PROTOFLOW_POSTGRES_STATEMENT_SECONDS", "86401"},
+		{"PROTOFLOW_POSTGRES_IDLE_SECONDS", "-1"}, {"PROTOFLOW_POSTGRES_IDLE_SECONDS", "7m"},
 	}
 	for _, tc := range invalid {
 		clone := maps.Clone(values)
@@ -42,11 +46,14 @@ func TestDistributedSettings(t *testing.T) {
 	values["PROTOFLOW_OPERATIONS_TOKEN"] = strings.Repeat("b", 48)
 	values["HATCH_DB_MAX_OPEN"] = "6"
 	values["PROTOFLOW_POSTGRES_MAX_OPEN"] = "7"
+	values["PROTOFLOW_POSTGRES_STATEMENT_SECONDS"] = "12"
+	values["PROTOFLOW_POSTGRES_IDLE_SECONDS"] = "21"
 	cfg, err = parseValues(values, base, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.AppPool != 6 || cfg.Protoflow.PostgresMaxOpenConns != 7 || cfg.Protoflow.OperationsToken == "" || cfg.APIToken == "" {
+	if cfg.AppPool != 6 || cfg.Protoflow.PostgresMaxOpenConns != 7 || cfg.Protoflow.PostgresTimeouts.Idle != 21*time.Second ||
+		cfg.Protoflow.PostgresTimeouts.Statement != 12*time.Second || cfg.Protoflow.OperationsToken == "" || cfg.APIToken == "" {
 		t.Error("API settings lost")
 	}
 	delete(values, "HATCH_IN_CLUSTER")
