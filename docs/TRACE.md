@@ -1,5 +1,11 @@
 # Follow a request through a running service
 
+## Traces after a pod disappears
+
+The [shared and Kubernetes targets](KUBERNETES.md) use a rolling PostgreSQL window of approximately 65,536 activity rows when operations are enabled. Correlation filters apply before the 512-result limit. The pod appears as `instance` when available. Any replica can read retained activity after a restart. A failed attempt can disappear mid-flight without a completion entry. Confirm the actual outcome against the stored receipt or business state.
+
+For cluster access, forward the dashboard of an API replica with `kubectl -n "$NS" port-forward deployment/shop-api 8081:8081` for a release named `shop`. Use the private read token in the browser. The Hatch CLI uses the local checkout's configured credentials and addresses. Keep production credentials out of your development `.env`. Search by `Hatch-Submission-ID` after a replayed HTTP request. The latest request's `X-Request-ID` can differ.
+
 `hatch trace` shows what happened to a request after it published a message. It reads recent events from the local Protoflow dashboard. The command never submits work or replays a delivery.
 
 ## Follow from the browser
@@ -68,7 +74,7 @@ hatch trace req-123 -f --timeout 10s --json > trace.json &&
   jq -r '.items[] | select(.kind == "failed") | [.topic, .handler, .message_id] | @tsv' trace.json
 ```
 
-The export contains `captured_at` and `items`. Each item has `id`, `at`, `kind`, `handler`, `topic`, `message_id`, `correlation_id` and `duration_ms`. The numeric event sequence `id` is encoded as a string and is local to one process. Payloads, application headers and error text are excluded. Review identifiers before sharing a trace.
+The export contains `captured_at` and `items`. Each item has `id`, `at`, `kind`, `handler`, `topic`, `message_id`, `correlation_id` and `duration_ms`. The numeric event sequence `id` is encoded as a string. It is process-local for the normal in-memory window and shared for PostgreSQL activity. If present, `instance` identifies the emitting replica. Payloads, application headers and error text are excluded. Review identifiers before sharing a trace.
 
 The command exits successfully when it finds matching events, including failed attempts. A successful read with no matches produces an empty `items` array in JSON mode and a nonzero exit. Access errors, invalid responses and interrupted history also return nonzero. Diagnostics go to standard error.
 
@@ -80,7 +86,7 @@ If the service uses SQLite or PostgreSQL as its message transport, run [`hatch d
 
 ## When a trace is missing
 
-- Each Protoflow process keeps its last 512 completions across all requests. A restart clears the window. A busy service can displace an older trace. If follow mode loses the last event it saw, it stops so that two histories cannot be combined. Run a fresh query.
+- Outside the shared targets, each Protoflow process keeps its last 512 completions across all requests. A restart clears the window. A busy service can displace an older trace. If follow mode loses the last event it saw, it stops so that two histories cannot be combined. Run a fresh query.
 - Use a non-secret request ID of 1–256 ASCII letters, digits, dots, underscores, colons or hyphens, starting with a letter or digit. Try `--follow` when the worker is still receiving the first message.
 - Run `hatch status` to check the local service. A dashboard with operations disabled exposes counters only. New services can opt in with `--operations read`. For an older service see [Upgrading](UPGRADING.md).
 - The CLI uses the project's dashboard port on loopback, ignoring HTTP proxies and redirects. It prefers the configured reader credential. Only replay-enabled projects can use the operator credential when the reader is absent. A rejected reader credential stops the request. After rotating credentials, restart the service.

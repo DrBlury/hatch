@@ -1,6 +1,6 @@
 # Databases, key-value stores and local tools
 
-[Hatch](../README.md) treats the event transport, application storage and key-value store as separate choices. For example, you can publish messages over NATS JetStream, store receipts in PostgreSQL and use Redis for expiring keys. Run `hatch integrations` or open **Browse integrations** in the [terminal](CHARM_INTEGRATION.md).
+For local targets, [Hatch](../README.md) treats the event transport, application storage and key-value store as separate choices. For example, you can publish messages over NATS JetStream, store receipts in PostgreSQL and use Redis for expiring keys. Run `hatch integrations` or open **Browse integrations** in the [terminal](CHARM_INTEGRATION.md).
 
 ## Start with a working project
 
@@ -36,14 +36,14 @@ Append `--dry-run` to preview the Compose command. `hatch init` creates files by
 
 ## Application data
 
-`--database` selects the receipt store, the backend for [HTTP collections](GETTING_STARTED.md#work-with-stored-records) and, when persistent, the outgoing handler message log. `--transport` controls delivery. A PostgreSQL queue uses `POSTGRES_URL` independently of the records database.
+`--database` selects the receipt store, the backend for [HTTP collections](GETTING_STARTED.md#work-with-stored-records) and, when persistent, the outgoing handler message log. `--transport` controls delivery. With the local target a PostgreSQL queue uses `POSTGRES_URL` independently of the records database. The [shared and Kubernetes targets](KUBERNETES.md) require a single PostgreSQL `DATABASE_URL` for the inbox, queue and business changes. They use no separate broker container.
 
 | Option | Native configuration | Behavior |
 | --- | --- | --- |
 | `memory` | None | Process-local records. Receipt history holds 1,000 IDs. Each collection admits 1,000 records or 16 MiB. |
 | `optional` | `MONGO_URL` | Start in memory. Connect to MongoDB if the URL is present. Equivalent to the existing `--with-database` flag. |
 | `sqlite` | `DATABASE_URL=records.db` | Local SQLite file with WAL. Choose a different path for the event queue and bbolt. |
-| `postgres` | `DATABASE_URL=postgres://hatch@127.0.0.1:5432/hatch?sslmode=disable` | Uses host port 5433 when the event broker also uses PostgreSQL. |
+| `postgres` | `DATABASE_URL=postgres://hatch@127.0.0.1:5432/hatch?sslmode=disable` | Uses host port 5433 only when there is a separate PostgreSQL broker. |
 | `mysql` | `DATABASE_URL=mysql://hatch@127.0.0.1:3306/hatch` | MySQL 8.4 with InnoDB. The URL accepts a `tls` option. |
 | `mariadb` | Same URL format as MySQL | MariaDB 11.4 with MySQL-compatible client support. |
 | `cockroachdb` | `DATABASE_URL=postgres://root@127.0.0.1:26257/defaultdb?sslmode=disable` | One insecure local development node over the PostgreSQL protocol. |
@@ -55,7 +55,7 @@ Generated `.env.example` files document native settings. Hatch generates passwor
 
 ## Expiring keys
 
-`--kv` injects a `kv.Store` into `AppLogic.KV` with `Set`, `Get`, `Delete` and `Ping`. The store is private to service code unless you select `--with-kv-api` or the `cache` starter. `none` omits these files. Choosing the HTTP interface without specifying a store defaults to memory.
+`--kv` injects a `kv.Store` into `AppLogic.KV` with `Set`, `Get`, `Delete` and `Ping`. The store is private to service code unless you select `--with-kv-api` or the `cache` starter. `none` omits these files. Choosing the HTTP interface without specifying a store defaults to memory locally and Redis on shared targets. KV updates are independent from SQL and can repeat.
 
 | Option | Native `KV_URL` | Notes |
 | --- | --- | --- |

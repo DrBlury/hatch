@@ -1,5 +1,7 @@
 # Hand off a service contract
 
+Shared and Kubernetes services export the application contract with required `Idempotency-Key` headers on participating writes. A replayed recipe can regenerate deployment files. Review them independently. A contract ZIP cannot convey cluster Secrets, custom Helm edits or production data. See [deployment preparation](KUBERNETES.md#install-the-chart).
+
 Run `hatch bundle` inside a generated service. It applies the offline checks from `hatch contracts`, including handler wiring, event drift and HTTP publishers. It packages the current checked OpenAPI resources, including local edits. No service process, environment file, Go build, broker, Docker daemon or network connection is needed.
 
 **Downloaded a project from Hatch Starter?** Extract the project and open `hatch.yaml` in Studio to edit the plan. To make a contract ZIP, run `hatch bundle` from the extracted folder or choose **Contract ZIP** in Studio. Keep your project ZIP for the source code.
@@ -130,6 +132,8 @@ This creates a fresh design. Choose a name from `hatch examples` with `--from ex
 2. Check `base_url`. It uses the native loopback family and API port from the recipe. An IPv6 bind uses `http://[::1]:PORT`. Compose publishes to `127.0.0.1`. For containers, auto-assigned ports or local overrides, set it to the address shown by `hatch config` for the running service. Set `HATCH_API_TOKEN` privately in your Postman environment for protected HTTP requests. Dashboard credentials have a separate purpose.
 3. Set `path_scope` to a fresh warehouse such as `sample-01`. Open `POST /warehouses/{scope}/commands/validate` to check the sample without submitting it. Review requests individually before sending writes.
 4. For `POST /warehouses/{scope}/commands`, set `idempotency_key` to a new value for each distinct submission. Keep it unchanged when retrying the same body. Copy the returned operation ID into `path_id` to use `GET /operations/{id}`.
+
+For shared and Kubernetes services the collection assigns a separate `idempotency_key_<operation>` variable to each transactional write. Creating, updating and deleting an item each need their own key. Replace each sample value before sending a new logical write, even on the same route. A retry must reuse the key, body, path and preconditions. For example, retain the original `If-Match` on a retried update. The command journal continues to use `idempotency_key` within the command scope.
 
 The collection uses documented JSON examples when available. Edit incomplete examples, resource IDs, required parameter placeholders and any custom authorization scheme before use. It contains no scripts. Importing the collection does not start a service.
 

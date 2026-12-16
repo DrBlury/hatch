@@ -1,5 +1,7 @@
 # Hatch in the terminal
 
+**Choosing replicas.** In Quick start, Business scenarios or New service, choose a shared server or Kubernetes for work that needs to survive a restart. The terminal explains traffic patterns and shows the database connection budget. Fixed workers need no autoscaler. Automatic scaling needs KEDA. Inside a generated shared service choose **Add a handler**, JSON, one input and no output topics. The final choice offers an idempotent HTTPS recipient. Keep **Finish here** unless the recipient persists a deduplication key. Run `hatch cluster` in a Kubernetes service to review the next steps. [Check requirements and limits](KUBERNETES.md).
+
 Run `hatch` in an empty directory to create a Go service. Inside a generated module, the same command opens project actions. Start development, inspect the recipe, send a sample event, add a handler or collection, check the project or manage its Compose stack.
 
 ![Hatch launcher with an animated capsule and a choice of creating a service or exploring templates and integrations](../assets/terminal.png)

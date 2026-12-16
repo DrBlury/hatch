@@ -99,6 +99,12 @@ If a change spans repositories, validate the libraries independently before upda
 
 The full Go tests build generated modules, run sample payloads through all four message formats, exercise recipes, inspect live HTTP and monitoring results, and check telemetry delivery to a temporary OTLP/HTTP receiver. Tests that require POSIX signals skip that portion on Windows.
 
+### Kubernetes and recovery changes
+
+Keep the [feature guide](docs/FEATURES.md), command help, guided and advanced builders, generated instructions and [operator guide](docs/KUBERNETES.md) consistent. Check a custom service as well as examples. Test single and multiple topics, a disabled API, API-only and worker-only roles, shared settings, fixed and automatic scaling, switching back to local choices and secret-free exports.
+
+Run [the isolated cluster exercise](tests/kubernetes/README.md) for changes to admission, identity, queueing, delivery, transactions, charts, shutdown and probes. A receipt alone is insufficient. Verify additive changes, all outputs, independent replay and replacement pod IDs. Keep credential checks offline and never use a real cluster for fault injection. The push workflow uses a small batch. Run the full workflow on the feature branch for the 10,000-order and KEDA cases. Use the same reviewed Protoflow version in the CLI and all generated modules.
+
 ### Broker and storage tests
 
 Docker Compose v2 with BuildKit is required. The tests pull local development images and run isolated disposable stacks. They remove their own services, networks, volumes and locally built images on exit. The AWS test uses Moto.

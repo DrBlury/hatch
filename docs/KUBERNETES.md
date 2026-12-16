@@ -1,0 +1,196 @@
+# Run replaceable workers
+
+[Hatch](../README.md) · [Choose a stack](FEATURES.md) · [Run the fault tests](../tests/kubernetes/README.md) · [How Protoflow commits work](https://github.com/DrBlury/protoflow/blob/main/docs/transactional-workers.md)
+
+If a pod disappears during a write, the replacement needs two pieces of information. **What work is still owed? Which changes already committed?** The shared and Kubernetes targets keep both answers in the same PostgreSQL database as the application data. Any healthy replica with the same configuration can take over. The application pods need no persistent volume.
+
+## Choose a target
+
+| What do you need to survive? | Choose | What you operate |
+| --- | --- | --- |
+| A local demonstration or just records on this machine | `--target local` or a local profile | Choose storage and transport separately. SQLite records can survive while the in-process queue disappears. |
+| A restart, a lost response or competing processes | `--target shared` | PostgreSQL, the app and one or more worker processes. Compose supplies a development database. |
+| Pod deletion, rescheduling and rolling deployments | `--target kubernetes` | The same shared transactions plus a Helm chart. Bring a suitable cluster, registry, durable PostgreSQL and credentials. |
+
+Run `hatch studio`, start with your own JSON request and answer **Where will the service run?** For a first cluster use **Steady or unsure**. Choose **Bursts of work** if KEDA is already available and the first job must start promptly. Choose **Long quiet periods** only when a cold start is acceptable. Keep the read-only dashboard unless your operators have a replay procedure. The form shows connection requirements and the consequences of each choice.
+
+A target selects a delivery model. A [profile](SETUP.md) preselects local dependencies. Selecting PostgreSQL as both broker and application database in a local recipe still leaves two independent roles and connections. Select a shared target explicitly for atomic writes. Use the local target for independently operated Kafka, JetStream and other transports. Each needs its own delivery and recovery design.
+
+## Try it on your computer first
+
+This uses the orders starter, two handlers and a local PostgreSQL dependency. It neither contacts a Kubernetes cluster nor installs KEDA.
+
+```sh
+hatch init shop --target kubernetes
+cd shop
+hatch cluster
+hatch dev --deps
+```
+
+In a second terminal inside `shop`, run the following command twice without changing it.
+
+```sh
+hatch request POST /orders --key order-4711 --wait -i \
+  -d '{"sku":"clay","quantity":3,"unit_price_cents":1299}'
+```
+
+Expect the same receipt for **3,897 cents**, the same `Hatch-Submission-ID` and `Idempotency-Replayed: true` on the second response. Change the quantity with that key and expect 409. Stop the service and run it again with the same database. Repeat the original request. A new key means a **new order**. Use `hatch receipt` with the returned location if only the outcome is missing.
+
+Run `hatch config` for local addresses, `hatch validate --verbose` for the active role and pool sizes and `hatch contracts --live` to check the served contracts. `hatch down` stops the Compose stack and leaves the development volumes. Local test data and tokens never need to be copied into a cluster.
+
+## Start with a real interface
+
+This creates a reservation API from scratch. Change the fields to match the caller. For an existing request, you can also [import a redacted example](STUDIO.md#use-a-request-from-your-app). Choose the target before adding any optional integrations.
+
+```sh
+hatch init reservations --template minimal --with-api --target kubernetes
+cd reservations
+hatch api add-resource Reservation --path /reservations \
+  --properties 'dock:string:required:nonblank,packages:uint32:required:min=1' --publish booked
+hatch add Relay --type json --consume booked,amended --publish stock,audit
+hatch add Inventory --type json --consume stock
+hatch add Audit --type json --consume audit
+hatch contracts
+hatch dev --deps
+```
+
+```sh
+hatch request POST /reservations --key booking-01 -i -d '{"dock":"A","packages":5}'
+```
+
+Creating a reservation inserts the record, the saved response and a `booked` message together. `amended` is a second possible input, available for another publisher. The relay forwards each input to **both** destinations. The default destination handlers log until you give them business logic. A competing replica shares each input. A second independent subscription needs a different topic. All outputs of one attempt are enqueued together. Each downstream consumer completes in its own transaction and can finish independently.
+
+For a service with no public HTTP listener, use `--template worker` or add inputs to `minimal` without `--with-api`. Arrange a producer that writes to the same Protoflow queue. For separate service databases, use an authenticated interface such as [HTTPS delivery](#call-another-service). An unused output waits in PostgreSQL until someone consumes it. It cannot wake this service's workers unless registered here.
+
+## What commits together
+
+```mermaid
+flowchart LR
+  Client -->|same key on retry| API
+  API -->|commit admission| DB[(PostgreSQL)]
+  DB -->|lease input| Worker
+  Worker -->|commit inbox + business SQL + outputs| DB
+  Worker -.->|acknowledge after commit| DB
+  DB -->|retry expired lease| Replacement
+  Replacement -->|check inbox| DB
+```
+
+1. **Admission.** Authenticate, validate and send exactly one `Idempotency-Key` on writes marked in OpenAPI. Use 1–128 characters, starting with an ASCII letter or digit, then letters, digits, dot, underscore, colon or hyphen. Persist the key on the client **before** the first attempt. On a timeout or 503, retry the same method, request URI, content type, preconditions and body bytes with that key. Changing whitespace can change the fingerprint. A 409 requires investigating the original request. Avoid generating a new key just to clear the error.
+2. **Execution.** Each worker leases one input at a time per polling loop. The transactional inbox serializes attempts by topic and message UUID and checks the payload fingerprint. Return all outputs and propagate failures. The PostgreSQL queue is also the outbox. Committed rows become visible to pollers without a separate publish step.
+3. **Settlement.** A worker acknowledges only after commit. If it dies first, a lease can expire. A new worker executes the rolled-back attempt or skips the committed callback. The default lease is 30 seconds with renewal. Recovery can take longer if a database session holds a lock, a worker is unavailable or a retry is scheduled.
+4. **Outcome.** An HTTP 202 confirms admission. Check the receipt or authoritative state for completion. An event trace is diagnostic and may expire. Multiple workers can finish out of order. Use a [command scenario](SCENARIOS.md) for per-scope ordering, rejection handling and durable decisions.
+
+The guarantee is **at-least-once attempts and at most one committed set of participating SQL effects per retained identity**. Successful completion still requires working handlers, durable storage and recovery of any dead letters. A fresh message UUID is new work. Use a unique domain identifier at the business layer too, for example a payment provider's charge ID. Correlation IDs are for tracing.
+
+### Put your code inside the transaction
+
+Use the handler's context and `github.com/drblury/protoflow/transport/postgres`. For example, an inventory operation against a table you own can use this pattern.
+
+```go
+func reserve(ctx context.Context, sku string, quantity int64) error {
+    tx, ok := postgres.Tx(ctx)
+    if !ok {
+        return errors.New("reservation requires a transactional worker")
+    }
+    result, err := tx.ExecContext(ctx,
+        "UPDATE stock SET available = available - $1 WHERE sku = $2 AND $1 > 0 AND available >= $1",
+        quantity, sku)
+    if err != nil {
+        return err
+    }
+    affected, err := result.RowsAffected()
+    if err != nil {
+        return err
+    }
+    if affected != 1 {
+        return errors.New("reservation needs review")
+    }
+    return nil
+}
+```
+
+Return an error to roll back the attempt. For a normal business rejection, consider a recorded rejection event or a command decision instead of repeated retries. Keep transactions short. Never pass the transaction to a goroutine that could outlive the handler. Opening another database connection, using an in-memory cache or calling a separate store bypasses the transaction. `hatch try` tests isolated routing on a channel. It has no production transaction. Use a real test database to test this code.
+
+### Call another service
+
+```sh
+hatch api add-endpoint Ship --method post --path /ship --request-body --publish shipping.direct
+hatch add ShipOrder --consume shipping.direct --deliver-http
+```
+
+A dedicated terminal handler consumes one JSON object and POSTs it to the configured HTTPS API. This keeps the original admission independent of recipient availability. Review the payload first. The default sends the full object, at most 1 MiB, has a five-second timeout and refuses redirects. Treat a 2xx as acceptance. Non-success and ambiguous responses use the normal queue retry policy. Keep the receiver's expected schema compatible throughout the retry window.
+
+The worker derives a stable key with `postgres.DeliveryKey`. **The recipient must store that key atomically with its effect, recognize the identical body and return the original success on retry.** A worker can die after the remote commit and before recording its local success. Without this contract, route to a reconciliation queue and review uncertain outcomes. Email, arbitrary webhooks, payouts, KV updates and object storage have no automatic duplicate protection. Never put a destination URL or token under message control.
+
+- Set `HATCH_DELIVERY_URL` and `HATCH_DELIVERY_TOKEN` in the worker environment. The URL is HTTPS without user information, query or fragment. Supply the raw token. In development both can be absent, leaving these deliveries pending. A partial configuration fails. The built-in `hatch try` path skips the generated POST. Your own handler code can still have side effects.
+- All generated HTTPS routes share one fixed recipient. For different recipients use separate deployments or `delivery.PostJSON` with explicit, trusted configuration and a stable action per recipient. Keep the target, action and body stable when upgrading.
+- For Kubernetes use `hatch cluster --for recipient --init FILE` outside the checkout, fill the two provider values and run `hatch cluster --for recipient --check FILE`. Supply them as `hatch-recipient`, or change `worker.deliverySecret`. Only worker containers get them. For a private CA set `worker.deliveryCA` to a ConfigMap with key `ca.crt`. Restrict egress.
+
+## Install the chart
+
+Open **`deploy/README.md` in your generated service** for the exact keys, commands, chart values and rollback instructions. Review the intended context and namespace before issuing any `kubectl` or `helm` command. Hatch does not access Kubernetes when generating or checking files.
+
+1. Choose a database dedicated to one service and environment. Use durable commits, backups, restore tests and a failover policy that meets your allowed data loss. The app creates missing tables and indexes under advisory locks and needs the corresponding schema privileges. Use migrations for upgrades. A recovered standby missing an acknowledged transaction can lose work. Recover the queue, inbox, journal and business tables together.
+2. Run `hatch cluster` to list required inputs and the **default** connection budget. Use a secret manager or `hatch cluster --init FILE` with a new path in a private directory outside the service. Hatch generates independent random application keys. Supply actual provider values yourself. Run `hatch cluster --check FILE` before creating the Secret. It checks syntax offline. Verify network access, grants and trust separately. Use `--json` for a value-free description.
+3. Set one verified `DATABASE_URL` across replicas. Use `postgres://user:password@db.example.org:5432/shop?sslmode=verify-full` with real, percent-encoded credentials. Omit `POSTGRES_URL`. For a private issuing CA set `databaseCA` to a ConfigMap with key `ca.crt` and include `&sslrootcert=/etc/hatch/db/ca.crt` in the URL. Keep the scaler and recipient credentials separate from the application Secret.
+4. Build and push an image for your nodes. Prefer an immutable `image.digest`. Set `image.repository` and either a digest or an explicit release tag. Inspect `helm template`, then install into an existing dedicated namespace. For a new database select `worker.scaling.mode=fixed` on the initial install. Verify startup, access, probes, a repeated write and the expected business result.
+5. For automatic scaling, install KEDA separately. Grant a different login CONNECT, USAGE on `protoflow` and SELECT on just `status, topic, available_at` of `protoflow.messages`. Prepare `hatch-scaler` with `hatch cluster --for scaler` and its `KEDA_DATABASE_URL`. Provide the operator its own network path and CA trust. Upgrade to the requested mode. Check the ScaledObject, HPA and behavior under load. Keep image, TLS and other settings on the upgrade.
+
+### Sizing and shutdown
+
+| Chart defaults | Why | What to check |
+| --- | --- | --- |
+| 2 API replicas where needed | One can accept work while another restarts | `HATCH_ROLE=api` binds the HTTP listener and publishes. Scenario APIs also relay accepted commands. |
+| 3 fixed workers when inputs exist | Parallelism through a rollout without a cluster operator | `HATCH_ROLE=worker` consumes. `all` is the development default. No handler means no worker deployment. |
+| `queue` 1–8 or `idle` 0–8 | Keep one warm for bursts or save idle capacity | Poll every 10 s, target 50 due rows per worker and use a 120 s cooldown. The HPA, scheduling, image pulls and application startup affect real timing. |
+| 3 application and 5 queue connections per pod | Bound pressure on PostgreSQL. Two queue connections are outside the transaction slot limit. | Set `connections.application` and `connections.queue`. Check the plan below. |
+| 100m CPU and 96 MiB requested per container, 1 CPU and 384 MiB limits | A starting point for the generated workload | Measure CPU throttling, latency and memory, especially for large messages and many topics. |
+| 60 s termination grace, bounded drain | Stop admission and allow active work to settle. A hard kill has no drain. | Use timeouts on downstream calls. Keep handlers short. Exercise long jobs and verify retry safety. |
+| Internal port 9090 | `/healthz` checks liveness. `/readyz` checks the queue and application pools for a writable primary, plus the configured KV store. Already started pods can wait out a database outage. | Limit metrics and probe access. Monitor actual consumer progress separately. |
+
+Each new database transaction checks its connection before entering your code. Read-only sessions and servers in recovery reject new admissions even on a direct pod connection. Keep the primary endpoint and grants correct. A green check cannot predict a network partition, a full disk or the outcome of a later commit. Retry an uncertain write using the original key, path, body and preconditions. New pods need a reachable writable database to initialize and may restart until it returns.
+
+The default two APIs and three workers can open **40** application and queue connections in total. At eight workers the budget reaches **80**. Reserve up to another 16 for a surge pod in each deployment, plus room for terminating pods, the scaler, monitoring, maintenance and failover. Worker-only and API-only layouts have smaller budgets. Changed Helm values override these estimates. Reduce the cap or pools before exhausting the database.
+
+The [KEDA PostgreSQL scaler](https://keda.sh/docs/2.21/scalers/postgresql/) uses the chart's `_inputs.tpl` query. It counts due pending rows including active claims for **registered inputs only**. Delayed retries count when due. Dead letters never trigger scale-up. After changing handlers review that query. Hatch refreshes the generated version during edits if it is unmodified. Keep custom queries in sync with the real subscribers. A worker-only deployment at zero needs another way to monitor dead letters and a way to start a pod for operator access.
+
+Fixed deployments with multiple replicas have a disruption budget of one available pod. Rolling updates use zero unavailable and one surge. Host and zone spreading are preferences. Neither guarantees surviving a node or zone failure. For stricter availability set your own placement, capacity and disruption policies. Keep consumers compatible with messages written by both versions throughout the rollout.
+
+### Protect the service
+
+- The API defaults to ClusterIP HTTP on port 8080. Protect bearer traffic in transit with a trusted gateway or mesh, or mount a `kubernetes.io/tls` Secret using `api.tlsSecret`. This enables HTTPS directly on port 8080. Use the service hostname in the certificate. Restart affected pods after rotating secrets and certificates.
+- Application keys, read keys and optional replay keys are different. The chart keeps the application bearer and TLS key out of workers. If an API exists the replay credential also stays on API pods. The dashboard listens on loopback. Grant port-forward access carefully. Metrics, probes, documentation and some dashboard counters are unauthenticated. Keep those listeners private.
+- Pods run without root, a writable root filesystem or an automatic service-account token. Ingress isolation requires a CNI enforcing NetworkPolicy. Same-namespace callers can reach application and probe ports. `networkPolicy.allowNamespaces` permits additional API callers. Provide your own egress restrictions, registry policy, RBAC, TLS, alerting and backup jobs.
+- The example bearer token represents **one principal**. Before adding tenants, enforce authorization on routes, scopes and record IDs, and include the authenticated tenant and caller in the idempotency scope. Keep untrusted data and credentials out of correlation IDs. Protect database snapshots, request results, dead-letter bodies and business payloads.
+- Developer tools are Compose services. The chart installs no database, broker, KV server, KEDA operator, TLS issuer, public ingress or observability stack. A selected external store still needs real credentials and its own privacy and recovery controls.
+
+## Observe, retry and restore
+
+Run `kubectl -n "$NS" port-forward deployment/shop-api 8081:8081` for a release named `shop`. For a worker-only deployment forward `shop-worker`. Open `http://127.0.0.1:8081`, unlock **Live flow** with the read key and look up the **original** submission ID. The shared, bounded history retains approximately 65,536 activity rows with up to 512 matches per query. Instance names show which pod observed a message. The activity window can expire or miss an event during a crash. It is not a ledger. For local services use [trace](TRACE.md) and [the queue console](QUEUES.md).
+
+Start with a read-only database role to monitor growing queues without selecting bodies.
+
+```sql
+SELECT topic, count(*) AS pending, min(created_at) AS oldest_unsettled
+  FROM protoflow.messages WHERE status = 'pending' GROUP BY topic;
+SELECT original_topic, count(*) AS failed, min(failed_at) AS oldest_failure
+  FROM protoflow.dead_letter_queue GROUP BY original_topic;
+```
+
+Alert on the age of unsettled work, repeated failures, old pending commands, lost readiness, scaler errors, pool saturation, backups and storage growth. Do not grant the monitoring queries' extra privileges to the scaler. Check your downstream system separately.
+
+| Symptom | First action |
+| --- | --- |
+| No reply or 503 while writing | Keep the original key, inspect storage and retry the identical request after recovery. |
+| 202 with no receipt | Check readiness, the expected subscription, outstanding leases, due times, scaler and dead letters. |
+| Only one scope is stuck | Find its oldest unresolved command. The journal holds later commands until a decision commits. Recover the original delivery. |
+| Worker cannot start | Verify required Secret keys, TLS chain and hostname, grants, the database connection budget and any destination configuration. |
+| Extra deliveries with a single receipt | Compare the additive business totals and outgoing identities too. A receipt upsert alone cannot prove deduplication. |
+
+By default there are zero extra inline retries and four PostgreSQL delivery attempts for retryable failures. A crash or manual replay can add attempts. Leave poison forwarding off. Review the original error and any external effect before replay. With `--operations replay` use the separate operator key to requeue **one reviewed entry**. Preserve its identity. Never purge the pending command's dead letter. Verify the decision, independent downstream work and final counts. A rollback of the release cannot undo a remote effect.
+
+The inbox has no automatic expiry. Keep entries, cached results and command history longer than the longest client retry, dead-letter, backup and recovery horizon. Include storage growth and privacy requirements in your retention plan. Early deletion or restoring only part of the database removes protection. Plan and test migrations before changing queue identity, idempotency scope, payload schema or recipient.
+
+## Reproduce the failure tests
+
+Use [the recovery harness](../tests/kubernetes/README.md). It builds fresh images, starts an isolated kind cluster, stops containers at verified transaction boundaries and compares receipts, IDs and aggregate changes. It also exercises planned shutdown, database pod replacement with retained storage, real HTTPS retries between services and optional scale-to-zero. This single-node exercise does not establish a production throughput target, multi-zone failover, backup quality or exactly-once behavior from an arbitrary external provider.

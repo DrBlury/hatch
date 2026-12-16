@@ -1,5 +1,7 @@
 # Follow an event from HTTP to a Go handler
 
+**When workers can disappear** choose a [shared target](KUBERNETES.md#what-commits-together). Its inbox serializes attempts by topic and message ID. The handler's participating SQL and all returned output rows commit together. The destinations can complete in different orders and each can be retried. Other transports may publish some destinations before a failure. One terminal JSON consumer can [deliver over HTTPS](KUBERNETES.md#call-another-service) if the recipient deduplicates. No adapter can roll back an independent remote effect.
+
 Hatch generates an [AsyncAPI 3.0.0 document](https://www.asyncapi.com/docs/reference/specification/v3.0.0) for every service, including workers with no HTTP server. Inspect a recipe from this repository before creating a project.
 
 ```sh
@@ -88,11 +90,11 @@ For an existing service, preview `hatch add` with `--dry-run`. If the project pi
 
 JSON, Protobuf, raw and CloudEvents handlers all support these routes. Use the same input format on every source. Inspect `protoflow.InputTopic(ctx)` inside a handler to identify the source. CloudEvents use the input and output types as topics, preserving the original data and source with a new ID per output. A custom Protobuf type still needs a compatible payload passed with `--data`.
 
-Publishers send to destinations in the listed order. An error stops later sends and can cause redelivery of the input, including a repeat of any earlier successful sends. Downstream handlers can read `protoflow.MetadataKeyRouteID` from message metadata or the forwarded CloudEvent extension. Store it alongside the business change to handle repeated deliveries. Keep a separate business key for orders that could be submitted twice with different IDs. See [Protoflow routing](https://github.com/drblury/protoflow/blob/main/docs/handlers/routing.md) for retry behavior and examples.
+Publishers enqueue destinations in the listed order. On the shared targets a failure rolls the entire set back. On independent transports an error stops later sends and can cause redelivery of the input, including a repeat of any earlier successful sends. Downstream handlers can read `protoflow.MetadataKeyRouteID` from message metadata or the forwarded CloudEvent extension. Store it alongside the business change to handle repeated deliveries. Keep a separate business key for orders that could be submitted twice with different IDs. See [Protoflow routing](https://github.com/drblury/protoflow/blob/main/docs/handlers/routing.md) for retry behavior and examples.
 
 ## Read the contract
 
-The service is the subject of each operation. `send` publishes a message and `receive` consumes one. A single topic can have both operations. For example, the `orders` starter sends to `orders.created` from HTTP and consumes it in the same process. Direct storage calls, including `PUT /kv/{key}`, do not create an event.
+The service is the subject of each operation. `send` publishes a message and `receive` consumes one. A single topic can have both operations. For example, the `orders` starter sends to `orders.created` from HTTP and consumes it in the same process locally or in a worker pod on Kubernetes. Direct storage calls, including `PUT /kv/{key}`, do not create an event.
 
 - `channels` uses logical Protoflow topic names as keys. `operations` uses `send.<topic>` and `receive.<topic>`, so adding a handler on another topic keeps existing IDs stable.
 - Each operation references its channel and messages locally. A publisher’s output describes the message on that channel. For an input-only topic, Hatch documents the consumer’s expected message.

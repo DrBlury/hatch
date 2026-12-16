@@ -35,6 +35,12 @@ The [terminal models](../internal/ui) produce typed requests. A preview calls th
 
 [The development runner](../internal/dev/runner.go) scans relevant file metadata every 400 ms and alternates build destinations in a temporary directory. It checks configuration and compiles with `-mod=readonly` before signaling its own previous child. This protects the running binary from build errors. A later startup error requires another edit or manual retry.
 
+## Replaceable workers
+
+[Target selection](../internal/scaffold/deployment.go) applies before explicit overrides. Shared and Kubernetes services use one PostgreSQL database for application tables, the command journal, the Protoflow inbox, queue, dead letters and optional metadata window. The generator injects the [admission middleware](../internal/scaffold/templates/project/internal/server/idempotency.go.tmpl) inside authentication and validation. It saves bounded success responses under a service-scoped client key. Domain writes and output inserts use the same transaction context.
+
+The [chart](../internal/scaffold/templates/helm) separates roles. An API publishes without claiming, a worker consumes without binding the API and `all` is for local development. The internal port returns 204 on healthy probes. Readiness includes dependencies. Liveness does not. Pod replacement recovers from shared storage. See [the commit and failure model](KUBERNETES.md#what-commits-together) and [fault harness](../tests/kubernetes/README.md).
+
 ## Service lifecycle
 
 [The application](../internal/scaffold/templates/project/internal/app) loads configuration, sets up structured logging and optional telemetry, opens the selected receipt and key-value stores, and prepares the application listener. [The events package](../internal/scaffold/templates/project/internal/events) constructs a Protoflow service, binds the generated registry and starts the Watermill router.
@@ -82,8 +88,8 @@ The pricing function validates again because other producers can publish directl
 
 - Transports have different durability and redelivery behavior. The channel transport is local to one process. Broker-backed services should make side effects idempotent.
 - Retry middleware handles transient handler errors. Canceled and explicitly unprocessable messages skip retry. When configured, the poison queue receives failed events. Retention and redrive are operational choices.
-- With SQL or MongoDB configured, the outbox middleware records outgoing handler messages by UUID. This is a message log. It supplies neither an atomic transaction with unrelated writes nor a background replay worker.
-- A generated HTTP resource writes the record before publishing a change notification. The `Hatch-Event` header distinguishes publication success from failure. Consumers should handle duplicates. Workflows that need guaranteed delivery should coordinate writes and pending events transactionally.
+- In the local target with SQL or MongoDB configured, the outbox middleware records outgoing handler messages by UUID. This is a message log. It supplies neither an atomic transaction with unrelated writes nor a background replay worker.
+- On the local target a generated HTTP resource writes the record before publishing a change notification. The `Hatch-Event` header distinguishes publication success from failure. Consumers should handle duplicates. Workflows that need guaranteed delivery should coordinate writes and pending events transactionally.
 - The [local runner](../internal/scaffold/templates/project/internal/tryflow) replaces external transport and storage with an in-process channel, an in-memory receipt store and an isolated key-value store when selected. It prints each publication and surfaces handler errors directly. Use real transport tests to verify broker behavior.
 
 ## Ordered commands
@@ -92,7 +98,7 @@ The [scenario catalog](../internal/scaffold/scenarios.go) combines a domain, HTT
 
 1. APIWeaver checks the HTTP request. The service runs the same typed field validator on `POST /{collection}/{scope}/commands/validate` and the real admission route. Validation needs no key and creates no operation.
 2. Admission saves the command, idempotency hash, sequence and correlation ID in SQL before returning 202. Only a retry of the same command under the same key can return that operation. `protoflow_commands` and `protoflow_command_scopes` hold the queue and projection.
-3. The Protoflow relay publishes the next pending command in each scope and retries until the worker records a decision. A lost in-process channel message can therefore be delivered again after restart. An arbitrary channel publish has no such persistence.
+3. On shared targets dispatch and its marker commit together. The queue handles retries. With a separate transport the Protoflow relay publishes the next pending command in each scope and retries until the worker records a decision. A lost in-process channel message can therefore be delivered again after restart. An arbitrary channel publish has no such persistence.
 4. The worker verifies the envelope against SQL before deciding. A rejection saves the reason and advances the cursor without mutating the projection. A storage error or invalid projection leaves the command pending. The resource-change outbox described above is a separate mechanism.
 5. [Exercise verification](../internal/commands/exercise.go) compares command digests, ordered receipts and the final snapshot. Only the write run tests key reuse. `--check` is GET-only.
 
@@ -114,7 +120,7 @@ When configured, [the store adapter](../internal/scaffold/templates/project/inte
 
 ## Monitoring
 
-The application mounts [Protoflow’s dashboard](https://github.com/DrBlury/protoflow/tree/main/dashboard) when enabled. The [trace command](TRACE.md) uses the protected events endpoint on loopback. The in-memory window is independent of the persisted business journal. Native SQL queue inspection and replay require separate transport support and the appropriate dashboard role.
+The application mounts [Protoflow’s dashboard](https://github.com/DrBlury/protoflow/tree/main/dashboard) when enabled. The [trace command](TRACE.md) uses the protected events endpoint on loopback. Activity is separate from the business journal. Shared targets persist a bounded window in PostgreSQL. Local targets retain recent events per process. Native SQL queue inspection and replay require separate transport support and the appropriate dashboard role.
 
 The dashboard samples Protoflow's `/api/handlers` every two seconds and computes rates from consecutive counts. The chart covers the most recent minute of active sampling. Counts refer to handler invocations, so one event can cause several increments. CloudEvents counters unavailable from the underlying library appear as dashes. Prometheus runs on a separate listener. OpenTelemetry uses HTTP/protobuf for the enabled signals.
 

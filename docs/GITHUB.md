@@ -1,5 +1,7 @@
 # Publish the first service commit
 
+For a [Kubernetes target](KUBERNETES.md), review the generated Helm files and workflow as part of the baseline. The generated workflow checks source and renders deployment templates. It needs no production credentials and performs no cluster install. Keep any Secret input files outside the repository.
+
 Hatch can create a **new private GitHub.com repository** and push the generated service to `main`. Publishing is opt-in. Use the preview to review the paths, visibility and CI workflow. Replace `acme/warehouse` with an account or organization where you have repository creation rights.
 
 ## Preview offline

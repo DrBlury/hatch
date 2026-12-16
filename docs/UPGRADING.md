@@ -1,5 +1,11 @@
 # Updating an existing Hatch service
 
+## Move a service to replaceable workers
+
+Preview a separate baseline with `hatch init staging --from ../shop/hatch.yaml --target kubernetes --dry-run` from a sibling directory. A target change replaces the transport and data backend with PostgreSQL, removes retired broker-only settings and selects a shared KV backend if necessary. Disable synthetic traffic explicitly with `--with-simulator=false`. Review the resulting recipe, Helm values, output consumers, credentials and database privileges. This command never migrates application data, offsets or live traffic.
+
+Compare the generated service to your current code. Move writes to the supplied transaction. Test concurrent retries with stable keys, contracts, rejection paths, worker death and the business totals. Introduce `Idempotency-Key` to callers before cutover. Drain old publishers, command relays, consumers and outstanding deliveries. Preserve identities, receipts and prior deduplication decisions during an explicit data migration. Never run two different admission or relay protocols against one backlog. Rehearse rollback and restore together before switching production traffic. See [deployment and retention](KUBERNETES.md).
+
 A generated module is your application. Updating the CLI leaves that application, its dependencies, local secrets and data untouched. Use a clean branch and review any local edits before bringing in newer templates.
 
 ## Adopt the new dashboard and routes
@@ -47,6 +53,8 @@ git diff --no-index -- handlers/registry.go "$preview"
 A difference produces exit code 1 from `git diff --no-index`. The Hatch report itself treats ordinary project changes as information. Review any skipped paths manually.
 
 ## Add event documentation on its own
+
+Review the orders contract before adding a handler or publisher to an older service. The current schema documents quantity, identifier, SKU and amount bounds. Compare those rules with your existing validators and data first. If Hatch flags a stale AsyncAPI file, preview and review the change below, align the running code and regenerate the contract on a branch. Creating a new contract alone does not enforce limits in older handlers.
 
 ```sh
 hatch doctor --skip-tests

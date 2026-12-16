@@ -1,5 +1,7 @@
 # Inspect dead letters from Hatch
 
+**For replaceable workers** the [deployment guide](KUBERNETES.md#observe-retry-and-restore) covers loopback dashboard access and separate read and replay credentials. Native PostgreSQL replay preserves the topic and message identity. An already committed input skips its SQL handler while its inbox entry survives. A pending journal command can block one scope until recovery. Reconcile remote effects before requeueing. Never delete that scope's only pending delivery.
+
 Run `hatch dlq` in a generated checkout while the service is running. It reads the dashboard on the local loopback port. It opens no queue database files. Use the same checkout and settings as the service. Check `hatch config` if several services are active.
 
 This command works with **SQLite and PostgreSQL as the message transport**. Application storage is a separate choice. Only subscribed topics on the shared SQL transport are visible. A configured poison topic receives forwarded messages separately. For a known failure on one branch of a two-output route, [run the recovery lab](RECOVERY.md).
@@ -67,7 +69,7 @@ The compact trace marks the reviewed message with a diamond. The three IDs answe
 
 The retry count describes native SQL redeliveries. A value of zero can still include several handler calls in a single delivery. Check [the retry settings](SETUP.md#choose-how-often-work-can-run).
 
-A trace contains recent metadata from up to 512 observations in one process. It can be empty after a restart even when durable dead letters are waiting. Use the queue and business records as separate evidence.
+A trace returns up to 512 observations. Shared targets search a bounded database window. The local process window can be empty after a restart even when durable dead letters are waiting. Use the queue and business records as separate evidence.
 
 ## Review a single delivery from a shell
 

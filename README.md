@@ -11,13 +11,13 @@
 
 **Build a Go service you can follow from the first HTTP request to the last worker.** Start in a local browser, in the terminal or from a recipe. Hatch generates Go source, [APIWeaver](https://github.com/DrBlury/apiweaver) routes, [Protoflow](https://github.com/DrBlury/protoflow) handlers, storage, Compose infrastructure, contracts and tests. The service runs independently of the generator.
 
-[Quick start](#quick-start) · [Walk through one request](https://csr.sh/hatch/guide) · [Interactive demo](https://csr.sh/en/projects#service-lab) · [Studio](docs/STUDIO.md) · [Protobuf](docs/PROTOBUF.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Scenarios](#run-a-business-scenario) · [Live flow](docs/TRACE.md) · [Operations](docs/SETUP.md#follow-messages-and-handle-dead-letters) · [Team handoff](#share-with-a-team) · [Brand kit](assets/brand/README.md)
+[Quick start](#quick-start) · [Feature guide](docs/FEATURES.md) · [Kubernetes](docs/KUBERNETES.md) · [Walk through one request](https://csr.sh/hatch/guide) · [Interactive demo](https://csr.sh/en/projects#service-lab) · [Studio](docs/STUDIO.md) · [Protobuf](docs/PROTOBUF.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Scenarios](#run-a-business-scenario) · [Live flow](docs/TRACE.md) · [Operations](docs/SETUP.md#follow-messages-and-handle-dead-letters) · [Team handoff](#share-with-a-team) · [Brand kit](assets/brand/README.md)
 
 ## Quick start
 
 **[Build a service in your browser](https://csr.sh/hatch)** · Start with a name or the request your app already sends. Hatch Starter runs the Go generator in this tab. Download the source ZIP and [run it with Go](docs/STUDIO.md#download-a-source-project). You can inspect the code before installing Hatch.
 
-For the full local Studio, use Go 1.26 or newer and put your Go binary directory on `PATH`. This command installs the version tested with the browser downloads.
+For the full local Studio and the latest deployment options, use Go 1.26 or newer and put your Go binary directory on `PATH`. The public browser download is released separately. Check its included instructions for the matching CLI.
 
 ```sh
 go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216162903-9e8878d84ada
@@ -40,7 +40,7 @@ In local Studio choose **Review service** and **Create service**. Start `hatch d
 
 A parent Go application stays in place. The new webhook accepts JSON with HTTP 202. Clients expecting a calculated response still need their original endpoint. The handlers log and forward messages until you add your own behavior.
 
-The guide uses in-process events and needs no broker. Records use SQLite by default, which needs CGO and a C compiler. Turn off **Keep records after restart** for a memory-only trial. Choose **Full builder** for a shared transport, another database, multiple routes or local tools.
+The default guided local service uses in-process events and needs no broker. Records use SQLite by default, which needs CGO and a C compiler. Turn off **Keep records after restart** for a memory-only trial. Choose **Full builder** for a shared transport, another database, multiple routes or local tools.
 
 Prefer the keyboard? Run `hatch` and choose **Quick start**. To script the whole launch, pick one of these profiles.
 
@@ -51,6 +51,34 @@ Prefer the keyboard? Run `hatch` and choose **Quick start**. To script the whole
 | `full` | Backend, mail, S3-compatible storage, data browsers, traces and dashboards | `hatch init shop --profile full --up` |
 
 With the default starter, the profiles include an orders API with bearer authentication, health probes, metrics and a dashboard with read access to recent events. Hatch generates independent credentials and checks local ports when preparing the installation. Native SQLite needs a C compiler. The container stacks need Docker Compose v2.
+
+## Survive a lost worker
+
+Choose **Kubernetes** in the local builder or run the commands below. This creates a Helm chart and starts a development database on your computer. It leaves your cluster untouched.
+
+```sh
+hatch init checkout --target kubernetes
+cd checkout
+hatch cluster
+hatch dev --deps
+```
+
+Run this in a second terminal inside `checkout`. Repeat it with the same key and body to recover the same receipt.
+
+```sh
+hatch request POST /orders --key checkout-4711 --wait -i \
+  -d '{"sku":"clay","quantity":3,"unit_price_cents":1299}'
+```
+
+**What happens if the worker vanishes?** Before commit, another worker can retry. After commit, the inbox recognizes the delivery. PostgreSQL commits the participating business writes, the inbox record and the outgoing messages together. The orders starter increments sales totals so duplicate changes are observable. The database and retained message identities must survive. External effects need an idempotent recipient.
+
+| Where it runs | Default | What you supply |
+| --- | --- | --- |
+| `--target shared` | Start API and workers together locally or separately on shared PostgreSQL | One durable database and shared credentials |
+| `--target kubernetes` | Two APIs and three workers for orders, read-only operations, internal probes | Existing cluster, image, Secrets and external PostgreSQL |
+| `--scaling queue` or `--scaling idle` | Keep a worker warm for bursts or allow a cold start from zero | Kubernetes target, KEDA and a separate read-only database login |
+
+[Build your own reservations API](docs/KUBERNETES.md#start-with-a-real-interface) · [Verify worker crashes and 10,000 orders](tests/kubernetes/README.md) · [Review the limits](docs/KUBERNETES.md#what-commits-together)
 
 ## Try a complete service
 
@@ -89,7 +117,7 @@ hatch try orders.shop --data '{"sku":"clay","quantity":2}'
 hatch contracts
 ```
 
-`hatch try` runs the Go handlers on an isolated channel. The sample consumers log each delivery. Add your own business logic and make each destination safe to retry. If the second publication fails, the first may already have succeeded. [Read about multi-topic delivery](docs/EVENTS.md).
+`hatch try` runs the Go handlers on an isolated channel. The sample consumers log each delivery. Add your own business logic and make each destination safe to retry. On this local channel the first publication can succeed before the second fails. Shared and Kubernetes targets enqueue all returned outputs together. [Read about multi-topic delivery](docs/EVENTS.md).
 
 <details>
 <summary><strong>See the live trace of a parcel sent through Studio’s generated service</strong></summary>
@@ -160,7 +188,7 @@ After a publishing request, choose **Open Live flow** in the [local API explorer
 | Question | Where to look |
 | --- | --- |
 | Which routes and topics should be connected? | [`hatch events` and the contract explorers](docs/EVENTS.md) |
-| What did the worker process? | [`hatch trace`](docs/TRACE.md) reads the last 512 observations in one process, filtered by correlation ID. |
+| What did the worker process? | [`hatch trace`](docs/TRACE.md) returns up to 512 observations. Shared targets search a bounded PostgreSQL history across replicas. Local targets search the latest events in one process. |
 | Was the record saved? | [`hatch receipt`](docs/WORKFLOW.md#resume-a-receipt-check) checks the stored result. |
 | Can I retry one failed delivery? | Choose a SQLite or PostgreSQL **message transport** with [`--operations replay`](docs/SETUP.md#follow-messages-and-handle-dead-letters). A separate operator key unlocks replay. |
 
@@ -250,7 +278,7 @@ hatch dev --deps
 
 `hatch stack deps` starts dependencies for native development. `hatch stack up` runs the whole application in containers. Stop it with `hatch stack down` to keep named volumes. The [integration guide](docs/INTEGRATIONS.md) covers credentials, ports, sample requests and storage behavior.
 
-**Local development only.** Profiles protect application routes. Use `--auth bearer` to enable the same protection on a custom starter. Metrics, handler counters, documentation and probes stay open on loopback by default. Keep the listeners private. Select `--kv` alone to give handlers a store without adding HTTP routes. The `cache` starter and `--with-kv-api` enable the HTTP interface.
+**Keep the Compose stack private.** Profiles protect application routes. Use `--auth bearer` to enable the same protection on a custom starter. Metrics, handler counters, documentation and probes stay open on loopback by default. Keep the listeners private. Select `--kv` alone to give handlers a store without adding HTTP routes. The `cache` starter and `--with-kv-api` enable the HTTP interface.
 
 ## Extend a service
 
@@ -265,7 +293,7 @@ hatch inspect
 hatch doctor
 ```
 
-`hatch dev` picks up the new code automatically. Collections use the selected application database. Without a profile or explicit database, the `orders` starter starts in memory and can switch to MongoDB with `MONGO_URL`. See [the resource guide](docs/GETTING_STARTED.md#work-with-stored-records) for paging, conditional updates and change delivery.
+`hatch dev` picks up the new code automatically. Collections use the selected application database. Without a profile, shared target or explicit database, the `orders` starter starts in memory and can switch to MongoDB with `MONGO_URL`. See [the resource guide](docs/GETTING_STARTED.md#work-with-stored-records) for paging, conditional updates and change delivery.
 
 ## Reuse a recipe
 

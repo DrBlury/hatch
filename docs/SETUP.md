@@ -1,5 +1,9 @@
 # From a recipe to a running service
 
+## Local profile or deployment target
+
+`--profile` selects a local stack. `--target shared` and `--target kubernetes` instead tie application writes and message publication to the same PostgreSQL transaction. Choose one flag family. Shared services start locally with `hatch dev --deps`. They use `DATABASE_URL` only, default to zero extra handler retries and four SQL attempts, disallow poison forwarding and use a separate readiness listener. The generated chart reads values from Secrets outside the local `.env`. Use `hatch cluster` to see its required keys and connection budget, `--init FILE` outside the checkout for private values, and `--check FILE` to validate the result. Add `--for scaler` for KEDA or `--for recipient` for outbound HTTPS. [Plan capacity, roles, rotation and recovery](KUBERNETES.md).
+
 [Quick start](../README.md#quick-start) · [Browser setup](STUDIO.md) · [Keyboard controls](CHARM_INTEGRATION.md) · [Integration details](INTEGRATIONS.md) · [Storefront recipe](../examples/storefront.yaml)
 
 ## Pick a starting point

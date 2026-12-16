@@ -1,5 +1,11 @@
 # Test a service against a business case
 
+## Run with replaceable workers
+
+`hatch init warehouse --scenario inventory --target kubernetes --operations replay` generates a journal backed by the same PostgreSQL database as the durable queue. Start locally with `hatch dev --deps`. Run `hatch exercise --scope loading-bay` and later `hatch exercise --check loading-bay`. See the [installation and recovery guide](KUBERNETES.md) before deployment.
+
+In this mode API replicas relay only the oldest undecided command for each scope. Marking it dispatched and inserting the queue row commit together. With zero workers that row waits without being republished. The worker commits the state, decision, inbox entry and outputs together. A rejection completes a command. A technical fault can lead to a dead letter. Fix and replay the **original identity** to unblock that scope. Other scopes can continue. Switching relay modes on a live backlog needs a drain or a versioned migration. See [the PostgreSQL command protocol](https://github.com/DrBlury/protoflow/blob/main/docs/command-journal.md#run-replaceable-workers).
+
 An order competes for the last unit. A refund arrives after the receipt was reversed. Telemetry for a canary arrives out of sequence. A useful test needs to show which commands took effect and what survived a restart.
 
 Hatch generates complete Go modules for three bounded examples. Each uses [APIWeaver](https://github.com/DrBlury/apiweaver) to validate HTTP requests and [Protoflow](https://github.com/DrBlury/protoflow/blob/main/docs/command-journal.md) to deliver commands through a SQL journal. Start with `hatch scenarios` or choose **Business scenarios** in the terminal.
@@ -78,6 +84,6 @@ The history is ordered by admission. Use `next_after` as the next `after` value,
 
 The service uses a shared local credential by default. A scope orders work and separates projections. It supplies no account or tenant authorization. Enforce access on both scope and receipt reads before serving multiple organizations. The examples perform no bank transfers and change no actual deployment traffic. Reviewer names in the rollout exercise are test data.
 
-The relay can deliver a message more than once. The journal commits the decision and projection together. External calls made by your own code need separate idempotency and recovery handling. Plan retention for commands, closed business references and replay keys. Review each example's explicit capacity limits before changing storage or deleting history.
+With a separate transport, the relay can publish a command more than once. The journal commits the decision and projection together. External calls made by your own code need separate idempotency and recovery handling. Plan retention for commands, closed business references and replay keys. Review each example's explicit capacity limits before changing storage or deleting history.
 
 The [native restart test](../internal/commands/scenarios_e2e_test.go) checks the real CLI and generated services. The [Compose test](../internal/commands/scenarios_backend_test.go) rejects changed keys during an outage, checks recovery with and without process restart and races two orders for the last unit. Run `task integration TRANSPORTS=nats-jetstream` from the Hatch repository to exercise the backend locally.

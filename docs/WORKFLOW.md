@@ -1,5 +1,7 @@
 # Follow an order from HTTP to a receipt
 
+For Kubernetes or multiple processes, use [the shared deployment walkthrough](KUBERNETES.md). It uses the same order contract with a required `Idempotency-Key`. A retried write can recover a submitted operation by its original `Hatch-Submission-ID`.
+
 Use this walkthrough to see where a submitted order goes, test one handler in isolation and decide what to check before shipping a change. It uses [APIWeaver](https://github.com/DrBlury/apiweaver) for HTTP and [Protoflow](https://github.com/DrBlury/protoflow) for message delivery. Hatch generates a standalone module with both libraries pinned in `go.mod`.
 
 ## Start the stack
@@ -94,7 +96,7 @@ In a terminal, open `hatch` and choose **HTTP routes**. Search `/orders.created`
 
 | Command | Scope | Effect |
 | --- | --- | --- |
-| [`hatch trace <request-id>`](TRACE.md) | Recent events from one process | Read-only. Can include failures and later attempts. |
+| [`hatch trace <request-id>`](TRACE.md) | Recent events from one process or the shared PostgreSQL window | Read-only. Can include failures and later attempts. |
 | [`hatch bundle ../service.zip`](BUNDLES.md) | Offline contract checks and client handoff | Writes the reviewed files to a new archive. |
 | `hatch contracts` | Recipe, generated Go registrations, API indexes, linked publishers and request schemas | Reads project files only |
 | `hatch contracts --live` | Local checks and complete served OpenAPI and AsyncAPI documents | Two unauthenticated GETs on a probe-enabled API |

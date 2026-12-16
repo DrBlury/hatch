@@ -1,5 +1,7 @@
 # From a blank directory to a running service
 
+**Need a worker to survive a restart?** [Choose your stack](FEATURES.md) before generating. This walkthrough starts locally. For a service under Kubernetes, use [the reservations walkthrough](KUBERNETES.md#start-with-a-real-interface). It starts empty and adds a real input, storage, two consumers and independent downstream work. The CLI and local Studio support shared targets even when an older public browser download lacks them.
+
 [Hatch](../README.md) is a Go CLI. The generated module has its own source, configuration, tests and build files. Developers working on that module need Hatch only when using its generation and diagnostic commands.
 
 To download a project first, try [Hatch Starter in your browser](STUDIO.md#download-a-source-project). For local setup, install the CLI below and run `hatch studio`. Pick records, a webhook or a message worker and type a name. The [guided setup](STUDIO.md#start-with-your-own-service) can reuse fields from a JSON object, HTTP request, cURL POST or OpenAPI 3 document. For a terminal-only walkthrough, continue here.
