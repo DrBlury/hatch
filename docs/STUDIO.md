@@ -62,7 +62,7 @@ Choose **Use my request** on the first screen. The shortcut sets up a webhook. H
 
 Choose **Use these fields**. Review the types and bounds and add or remove fields. **Undo** restores your previous list and path. In **Topics · HTTP limit · Go settings**, optionally enter a message topic and destinations such as `audit.write, schedule.check`. Each destination receives its own copy.
 
-**Try your input.** On **Review your service**, open **Check a JSON body**. Edit the synthetic body or paste one test record. **Check JSON** explains missing and extra fields, types and bounds. **Restore sample** puts back the generated values. The test stays in the browser. Downloading, creating a service or sending a sample from the console uses the reviewed configuration, with fresh synthetic values.
+**Try your input.** On **Review your service**, open **Check a JSON body**. Edit the synthetic body or paste one test record. **Check JSON** explains missing and extra fields, types and bounds. **Go to field** selects a value without reformatting the rest of the text. If a field is missing, the cursor moves just inside the closing brace. **Restore sample** puts back the generated values. The test stays in the browser. Downloading, creating a service or sending a sample from the console uses the reviewed configuration, with fresh synthetic values.
 
 A large synthetic POST can exceed a terminal’s paste limit. In that case the copyable command uses `--sample` to rebuild the body from `hatch.yaml`. The console still shows the entire body before submission. Run the command from the matching service folder.
 
@@ -105,8 +105,8 @@ Open the [shipping contract](../tests/browser/testdata/shipping.yaml) using **Us
 }
 ```
 
-4. Change the second quantity to `0`. **Check JSON** identifies `items[1].quantity`, the second item. Change it back to `1` and check again. The generated project uses synthetic values in its own examples.
-5. Download and run the project. Open the **API explorer** and use the local API key. Edit the shipping method, address and SKU directly. Select **Add item** for a second line. Uncheck **Include** to omit `fragile` on that line. Send once and check for HTTP 202. Follow its request ID in **Live flow**. Check the input and both destinations for `processed` events.
+4. Change the second quantity to `0`. **Check JSON** identifies `items[1].quantity`. Choose **Go to item 2** to select the incorrect number. Type `1` and check again. The generated project uses synthetic values in its own examples.
+5. Download and run the project. Open the **API explorer** and use the local API key. Edit the shipping method, address and SKU directly. Select **Add item** for a second line. Uncheck **Include** to omit `fragile` on that line. Send once and check for HTTP 202. Choose **Open Live flow**. [Unlock the selected request](TRACE.md#follow-from-the-browser) with the separate read key. Check the input and both destinations for `processed` events.
 
 You can also paste the JSON above on the first screen. Hatch learns field types from the items and marks `fragile` optional because only the first item has it. A sample alone cannot establish that `quantity` must be positive, which service levels are allowed or how many items the handler accepts. Supply those rules in an OpenAPI file to retain them.
 
@@ -133,7 +133,7 @@ Turn the HTTP switch off for an isolated worker with up to 64 inputs. Try `hatch
 The last screen shows the exact command to start in the parent directory. Send a sample in the same terminal with `t` and `Enter`, or expand the second-terminal instructions for the CLI command. Each submission can change data. For a worker without HTTP, Studio puts the isolated test first. If you deferred Go downloads, the first block includes `go mod tidy`.
 
 1. For a webhook, check for `202 Accepted` and an `X-Request-ID`. Acceptance precedes background processing. Follow the request to check its outcome.
-2. Open **Live flow** from Studio. In the new service’s private `.env`, copy just the value after `PROTOFLOW_OPERATIONS_READ_TOKEN=`. Paste it into the dashboard and unlock it. Click a recent request to see the individual topics. Payloads stay out of the timeline.
+2. Choose **Open Live flow** in the API explorer’s response or open **Live flow** from Studio. Verify the service name. In the new service’s private `.env`, copy just the value after `PROTOFLOW_OPERATIONS_READ_TOKEN=`. Paste it into the dashboard and unlock it. The explorer selects the original request for you. From Studio, click a recent request to see the individual topics. Payloads stay out of the timeline.
 3. Open **API explorer** and use `HATCH_API_TOKEN` from the same file for protected routes. The field editor starts with synthetic values. Send a request, then open **Copy a client example**. Choose Go, curl, Node.js or Python to save a caller for an existing app. Request data requires an explicit choice on each export. Review the file, supply its bearer credential through the environment and run it outside the generated module. A write sends another request.
 4. Replace the logging handlers with your business logic in `internal/usecase`. Check `hatch contracts` and `go test ./...` in the generated module. In an enclosing Go workspace set `GOWORK=off` for a standalone test, or register the module yourself.
 

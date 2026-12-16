@@ -146,7 +146,7 @@ APIWeaver validates the order. Protoflow delivers `orders.created` to the pricin
 
 ## Trace a change across the service
 
-Use `hatch config` to find the explorers and dashboard. **Copy trace command** in the HTTP explorer takes the original submission ID from an accepted order or a matching receipt. Run the command in the project directory. For a live view use `hatch trace <request-id> --follow` or open **Live flow** with the reader key from `.env`.
+After a publishing request, choose **Open Live flow** in the [local API explorer](docs/TRACE.md#follow-from-the-browser). Check the service name and unlock with the read key from `.env`. The timeline opens on the original submission, including after a retry or a matched receipt. You can also choose **Copy trace command** and run it in the service folder. Add `--follow` to watch for new deliveries.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-dark.png">

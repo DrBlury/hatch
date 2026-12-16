@@ -268,7 +268,46 @@ async function frontend(p, api, token, frontendOrigin) {
   assert.equal(result.updated, 200);
 }
 
-async function explorer(p, api, width, token, hatch, cwd) {
+// Match a receipt to the submitting request across two real listeners.
+// A public request ID can preselect a timeline. Only a separate read key
+// unlocks that dashboard, and neither listener should receive the other key.
+async function openFlow(p, web, id, reader, apiToken, width) {
+  const jump = p.locator("#open-flow");
+  assert.equal(await jump.getAttribute("href"), web + "/#stream/" + id);
+  const [flow] = await Promise.all([p.context().waitForEvent("page"), jump.click()]);
+  try {
+    flow.setDefaultTimeout(7500);
+    const problems = [];
+    flow.on("pageerror", () => problems.push("dashboard page error"));
+    flow.on("request", r => {
+      if (new URL(r.url()).origin !== web || r.url().includes(reader) || r.url().includes(apiToken) ||
+          r.method() !== "GET" || r.headers().authorization?.includes(apiToken)) problems.push("unexpected flow request");
+    });
+    await flow.locator("#gate-title").filter({hasText:"this request"}).waitFor();
+    assert.equal(flow.url(), web + "/#stream");
+    assert.equal(await flow.evaluate(() => window.opener === null && document.referrer === ""), true);
+    assert.ok(await flow.locator("#stream").isHidden());
+    assert.equal(await flow.locator("#token").inputValue(), "");
+    await flow.locator("#token").fill(reader);
+    const response = flow.waitForResponse(r => r.url().startsWith(web + "/api/events?"));
+    await flow.locator("#unlockForm button").click();
+    const res = await response;
+    assert.equal(res.status(), 200);
+    assert.equal(new URL(res.url()).searchParams.get("correlation_id"), id);
+    assert.ok(res.request().headers().authorization === "Bearer " + reader);
+    const events = (await res.json()).items;
+    assert.ok(events.length && events.every(e => e.correlation_id === id));
+    await flow.locator("#tracing .lane").filter({hasText:"orders.created"}).waitFor();
+    assert.equal(await flow.locator("#trace").inputValue(), id);
+    assert.equal(await flow.evaluate(() => document.documentElement.scrollWidth), width);
+    await flow.locator("#lock").click();
+    assert.equal(await flow.locator("#trace").inputValue(), "");
+    assert.equal(await flow.locator("#events").innerText(), "");
+    assert.deepEqual(problems, []);
+  } finally { await flow.close(); }
+}
+
+async function explorer(p, api, width, token, hatch, cwd, web, reader) {
   // Keep the copied example inside the isolated page and off the user's clipboard.
   await p.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {
@@ -310,6 +349,7 @@ async function explorer(p, api, width, token, hatch, cwd) {
   assert.match(headers, /Hatch-Event published/);
   const trace = p.locator("#trace-command");
   assert.equal(await trace.textContent(), "hatch trace " + requestID);
+  assert.equal(await p.locator("#open-flow").getAttribute("href"), web + "/#stream/" + requestID);
   // Make delivery visibly asynchronous even on a fast in-memory transport.
   // Only delay the first GET. The submission and final receipt are real.
   await p.route(api + "/orders/*", route => {
@@ -322,6 +362,7 @@ async function explorer(p, api, width, token, hatch, cwd) {
   const receipt = JSON.parse(await p.locator("#output").innerText());
   assert.equal(receipt.total_cents, 3897);
   assert.equal(receipt.correlation_id, requestID);
+  await openFlow(p, web, requestID, reader, token, width);
   await p.locator("#copy-trace").click();
   const command = await p.evaluate(() => window.copiedExample);
   assert.equal(command, "hatch trace " + requestID, "the trace must use the submission ID");
@@ -352,6 +393,7 @@ async function explorer(p, api, width, token, hatch, cwd) {
   await p.locator("#params input").first().fill("another-order");
   assert.equal(await origin.isVisible(), false);
   assert.equal(await trace.isVisible(), false);
+  assert.equal(await p.locator("#open-flow").getAttribute("href"), null);
   assert.equal(await p.locator("#delivery").isVisible(), false);
   if (width > 800) {
     await p.locator("#filter").fill("tickets");
@@ -436,7 +478,7 @@ async function events(p, api, width) {
   await p.locator("#workspace").waitFor();
 }
 
-async function warehouse(p, {api, token}, scope) {
+async function warehouse(p, {api, token, web}, scope) {
   // Unlike the quote explorer tests, both the journal and the worker are
   // running. Use an isolated warehouse for each engine and viewport.
   const key = p.locator("#idempotency-key");
@@ -469,11 +511,13 @@ async function warehouse(p, {api, token}, scope) {
   assert.equal(replay.headers()["idempotency-replayed"], "true");
   assert.notEqual(replay.headers()["x-request-id"], submission);
   assert.equal(await p.locator("#trace-command").textContent(),"hatch trace "+submission);
+  assert.equal(await p.locator("#open-flow").getAttribute("href"), web + "/#stream/" + submission);
   await follow.click();
   await delivery.filter({ hasText: "matches the original request ID" }).waitFor();
   const receipt = JSON.parse(await p.locator("#output").innerText());
   assert.equal(receipt.correlation_id, submission);
   assert.equal(await p.locator("#trace-command").textContent(),"hatch trace "+submission);
+  assert.equal(await p.locator("#open-flow").getAttribute("href"), web + "/#stream/" + submission);
   assert.equal(receipt.state, "applied");
   assert.equal(receipt.scope, scope);
   assert.equal(await p.locator("#topic-link").getAttribute("href"), api + "/info/asyncapi.html#inventory.commands");
@@ -577,7 +621,7 @@ test("generated monitoring and API pages", async (t) => {
           await dashboard(p, web, reader);
           assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width);
           if (width > 800) await frontend(p, api, token, frontendOrigin);
-          await explorer(p, api, width, token, hatch, cwd);
+          await explorer(p, api, width, token, hatch, cwd, web, reader);
           const retained = await p.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
           assert.ok(!retained.includes(token), "token persisted in browser storage");
           await p.reload();

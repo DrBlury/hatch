@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,10 +15,65 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/drblury/hatch/internal/serviceconfig"
 )
+
+func TestRegistryDisconnect(t *testing.T) {
+	const reset = `failed to resolve reference "docker.io/apache/kafka:3.9.1": failed to fetch oauth token: Post "https://auth.docker.io/token": read: connection reset by peer`
+	for _, tc := range []struct {
+		action, out string
+		want        int
+	}{
+		{"up", reset, 2},
+		{"deps", strings.Replace(reset, "connection reset by peer", "TLS handshake timeout", 1), 2},
+		{"up", strings.Replace(reset, "connection reset by peer", "i/o timeout", 1), 2},
+		{"logs", reset, 1},
+		{"up", "denied: access forbidden\n" + reset, 1},
+		{"down", reset, 1},
+		{"up", "service failed to start, connection reset by peer", 1},
+		{"up", "failed to resolve reference docker.io/example: denied", 1},
+		{"up", "failed to resolve reference docker.io/example: denied\nservice: i/o timeout", 1},
+		{"up", "failed to resolve reference local/service: i/o timeout", 1},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			attempts := 0
+			failed := errors.New("pull")
+			out, err := withPullRetry(t.Context(), tc.action, func() (string, error) {
+				attempts++
+				return tc.out, failed
+			})
+			if !errors.Is(err, failed) || out != tc.out || attempts != tc.want {
+				t.Errorf("%s %q attempted %d times, wanted %d: %v", tc.action, tc.out, attempts, tc.want, err)
+			}
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		count := 0
+		value, err := withPullRetry(t.Context(), "up", func() (string, error) {
+			count++
+			if count == 1 {
+				return reset, errors.New("reset")
+			}
+			return "ready", nil
+		})
+		if value != "ready" || err != nil || count != 2 {
+			t.Fatal("the second pull should succeed")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		count = 0
+		_, err = withPullRetry(ctx, "up", func() (string, error) {
+			count++
+			cancel()
+			return reset, errors.New("reset")
+		})
+		if count != 1 || !errors.Is(err, context.Canceled) {
+			t.Fatal("cancelled pull retried")
+		}
+	})
+}
 
 // Opt in because these tests download images, build a Go binary in Docker and
 // run real brokers. Each project gets its own network, image and volumes.
@@ -84,7 +140,9 @@ func checkStack(t *testing.T, transport, db, kv string, tools bool) {
 	}
 	run := func(args ...string) string {
 		t.Helper()
-		out, err := docker(t.Context(), args...)
+		out, err := withPullRetry(t.Context(), args[0], func() (string, error) {
+			return docker(t.Context(), args...)
+		})
 		if err != nil {
 			t.Fatalf("docker compose %s: %v\n%s", strings.Join(args, " "), err, out)
 		}

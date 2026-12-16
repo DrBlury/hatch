@@ -345,6 +345,50 @@ export async function testStarter(t, browser, hatch, pagePath) {
     await l("#q-feedback").innerText(),
     /items\[1\].fragile is required/,
   );
+  const jump = l("#q-feedback button");
+  assert.equal(await jump.count(), 2);
+  assert.equal(await jump.first().innerText(), "Go to item 2");
+  await jump.last().click();
+  assert.ok(await l("#q-body:focus").count());
+  await l("#q-body").press("End");
+  await jump.last().press("Enter");
+  await l("#q-body").pressSequentially(',"fragile":true');
+  await choose("check");
+  assert.equal(await jump.count(), 1);
+  await jump.first().click();
+  assert.equal(
+    await l("#q-body").evaluate((el) =>
+      el.value.slice(el.selectionStart, el.selectionEnd),
+    ),
+    "1",
+  );
+  await l("#q-body").press("2");
+  draft.items[1].quantity = 2;
+  draft.items[1].fragile = true;
+  assert.deepEqual(JSON.parse(await l("#q-body").inputValue()), draft);
+  await choose("check");
+  assert.match(await l("#q-feedback").innerText(), /matches/);
+  // A correct selection can still be far outside the visible textarea.
+  draft.items = Array.from({ length: 12 }, () => ({ ...draft.items[1] }));
+  draft.items[11].quantity = 0;
+  await l("#q-body").fill(JSON.stringify(draft, null, 2));
+  await l("#q-body").evaluate((el) => {
+    el.setSelectionRange(0, 0);
+    el.scrollTop = 0;
+  });
+  await choose("check");
+  assert.equal(await jump.innerText(), "Go to item 12");
+  await jump.click();
+  const shown = await l("#q-body").evaluate((el) => ({
+    selected: el.value.slice(el.selectionStart, el.selectionEnd),
+    below: el.scrollHeight - el.clientHeight - el.scrollTop,
+  }));
+  assert.equal(shown.selected, "0");
+  assert.ok(shown.below < 120, "item 12 should be in view");
+  assert.equal(await l(".q-measure").count(), 0);
+  await l("#q-body").press("2");
+  await choose("check");
+  assert.match(await l("#q-feedback").innerText(), /matches/);
   recipe = await download("recipe", "hatch.yaml");
   assert.doesNotMatch(recipe.toString(), /private-test-value/);
   const fields = load(recipe.toString()).schemas[0].fields;

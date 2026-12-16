@@ -244,18 +244,19 @@ export function boundError(type, bound, value) {
 const nonBlankPattern = String.raw`[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]`;
 // Check the small field editor's rules only. No service is running and this
 // text never becomes part of a plan, command or source archive.
-export function checkBody(source, fields, limit) {
+export function inspectBody(source, fields, limit) {
+  const invalid = (message) => [{ message }];
   const size = new TextEncoder().encode(source).length;
   if (size > limit)
-    return [
+    return invalid(
       `This request uses ${size} bytes. The service limit is ${limit} bytes.`,
-    ];
+    );
   if (size > 512 * 1024)
-    return [
+    return invalid(
       "The browser can check up to 512 KiB. Try this body with the local service.",
-    ];
+    );
   if (!/^[\r\n \t]*\{/.test(source))
-    return ["Paste one JSON object. Start with { and end with }."];
+    return invalid("Paste one JSON object. Start with { and end with }.");
   let body;
   try {
     body = decode(source);
@@ -263,11 +264,11 @@ export function checkBody(source, fields, limit) {
     // the original JSON bytes, including any padding around the object.
     JSON.parse(source);
   } catch (e) {
-    return [
+    return invalid(
       e instanceof SyntaxError
         ? "Check the JSON syntax and surrounding whitespace."
         : e.message,
-    ];
+    );
   }
   if (!fields) return [];
   const problems = [];
@@ -275,18 +276,22 @@ export function checkBody(source, fields, limit) {
   return problems;
 }
 function checkObject(body, fields, prefix, problems) {
+  const report = (path, message) => problems.push({ path, message });
   const known = new Set(fields.map((f) => f.name.trim()));
   const extra = Object.keys(body).filter((key) => !known.has(key));
   if (extra.length) {
     const safe = extra.filter((key) => !checkName(key)).slice(0, 3);
-    problems.push(
+    report(
+      safe.length ? prefix + safe[0] : "",
       (prefix ? prefix.slice(0, -1) + " · " : "") +
         "Remove " +
         extra.length +
         " unlisted field" +
         (extra.length > 1 ? "s" : "") +
         (safe.length ? " including " + safe.join(", ") : "") +
-        ", or add the fields in the previous step.",
+        (prefix
+          ? ", or import an updated definition for this object."
+          : ", or add the fields in the previous step."),
     );
   }
   for (const f of fields) {
@@ -295,7 +300,7 @@ function checkObject(body, fields, prefix, problems) {
       key = prefix + name;
     if (!Object.hasOwn(body, name)) {
       if (f.required)
-        problems.push(key + " is required. Add the field or make it optional.");
+        report(key, key + " is required. Add the field or make it optional.");
       continue;
     }
     const v = body[name];
@@ -314,7 +319,7 @@ function checkObject(body, fields, prefix, problems) {
           ) {
             const item = key + "[" + index + "]";
             if (!isMap(v[index]))
-              problems.push(item + " expects a JSON object.");
+              report(item, item + " expects a JSON object.");
             else checkObject(v[index], f.fields, item + ".", problems);
           }
         }
@@ -329,9 +334,9 @@ function checkObject(body, fields, prefix, problems) {
         ok = typeof v === "string";
         if (ok) measure = Array.from(v).length;
         if (ok && f.choices && !f.choices.includes(v))
-          problems.push(key + " must be one of " + f.choices.join(", ") + ".");
+          report(key, key + " must be one of " + f.choices.join(", ") + ".");
         if (ok && f.nonblank && !new RegExp(nonBlankPattern).test(v))
-          problems.push(key + " needs a character other than whitespace.");
+          report(key, key + " needs a character other than whitespace.");
         unit = " characters";
         break;
       case "number":
@@ -355,7 +360,8 @@ function checkObject(body, fields, prefix, problems) {
         break;
     }
     if (!ok) {
-      problems.push(
+      report(
+        key,
         key +
           " expects " +
           {
@@ -376,7 +382,8 @@ function checkObject(body, fields, prefix, problems) {
               : "."),
       );
     } else if (f.min.trim() && measure < Number(f.min)) {
-      problems.push(
+      report(
+        key,
         key +
           " needs at least " +
           f.min.trim() +
@@ -384,7 +391,8 @@ function checkObject(body, fields, prefix, problems) {
           ".",
       );
     } else if (f.max.trim() && measure > Number(f.max)) {
-      problems.push(
+      report(
+        key,
         key +
           " allows at most " +
           f.max.trim() +
@@ -393,6 +401,48 @@ function checkObject(body, fields, prefix, problems) {
       );
     }
   }
+}
+
+// Called only for a valid, duplicate-free JSON document previously checked
+// by inspectBody. Use offsets into the original text so repeated values,
+// escaped names and Unicode don't change the selection or rewrite the body.
+export function locateField(source, path) {
+  const tokens = /"(?:[^"\\]|\\.)*"|[[\]{}]|[^\s,:"[\]{}]+/g;
+  const read = () => tokens.exec(source)?.[0];
+  const opens = (token) => token === "[" || token === "{";
+  const closes = (token) => token === "]" || token === "}";
+  function skip(token) {
+    let depth = opens(token) ? 1 : 0;
+    while (depth) {
+      const t = read();
+      if (!t) return false;
+      if (opens(t)) depth++;
+      if (closes(t)) depth--;
+    }
+    return true;
+  }
+  let value = read();
+  for (const step of path.match(/\w+/g) || []) {
+    if (!opens(value)) return;
+    const array = value === "[";
+    let i = 0;
+    for (;;) {
+      const token = read();
+      if (!token) return;
+      if (closes(token)) {
+        // A missing property belongs just before this object's closing brace.
+        if (array) return;
+        return [tokens.lastIndex - 1, tokens.lastIndex - 1];
+      }
+      const key = array ? String(i++) : JSON.parse(token);
+      value = array ? token : read();
+      if (!value) return;
+      if (key === step) break;
+      if (!skip(value)) return;
+    }
+  }
+  const start = tokens.lastIndex - value.length;
+  if (skip(value)) return [start, tokens.lastIndex];
 }
 
 function supportedRules(rule, textField = false) {

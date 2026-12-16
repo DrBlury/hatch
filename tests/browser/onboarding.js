@@ -314,6 +314,14 @@ export async function companion(p, dir, hatch, live, shot) {
   await fill("q-body", '{"machine":"private-synthetic","hours":1}');
   await choose("check");
   assert.match(await l("#q-feedback").innerText(), /hours.*at least 2/);
+  await l("#q-feedback button").press("Enter");
+  await l("#q-body:focus").waitFor();
+  await l("#q-body").press("3");
+  assert.equal(
+    await l("#q-body").inputValue(),
+    '{"machine":"private-synthetic","hours":3}',
+  );
+  assert.equal(await l("#q-feedback").textContent(), "");
   await choose("reset-body");
   await choose("check");
   assert.match(await l("#q-feedback").innerText(), /matches/);

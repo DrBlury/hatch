@@ -15,6 +15,9 @@ import (
 	"{{.Module}}/internal/serviceconfig"
 	"{{.Module}}/internal/usecase"
 
+	{{if and .WithInfraEndpoints (ne .Operations "off")}}
+	apiinfo "github.com/drblury/apiweaver/info"
+	{{end}}
 	"github.com/drblury/apiweaver/router"
 	"github.com/drblury/protoflow"
 	{{if .WithOTEL}}
@@ -27,7 +30,15 @@ func buildHTTPServer(cfg *serviceconfig.Config, logic *usecase.AppLogic, info In
 	if err != nil {
 		return nil, err
 	}
-	handler := apihandler.NewAPIHandler(logic, info, logger, cfg.Value("APP_SERVER_BASE_URL", ""), spec.MarshalJSON).Routes()
+	{{if and .WithInfraEndpoints (ne .Operations "off")}}
+	// Use the runtime ports selected at setup, including local overrides.
+	// Only the dashboard needs its credentials.
+	var options []apiinfo.InfoOption
+	if cfg.Protoflow.WebUIEnabled && cfg.Protoflow.OperationsReadToken != "" {
+		options = append(options, apiinfo.WithHatchLiveFlow(cfg.ServerPort, cfg.Protoflow.WebUIPort))
+	}
+	{{end}}
+	handler := apihandler.NewAPIHandler(logic, info, logger, cfg.Value("APP_SERVER_BASE_URL", ""), spec.MarshalJSON{{if and .WithInfraEndpoints (ne .Operations "off")}}, options...{{end}}).Routes()
 	{{if .WithOTEL}}
 	if cfg.Tracing || cfg.OTelMetrics {
 		handler = otelhttp.NewHandler(handler, "HTTP")

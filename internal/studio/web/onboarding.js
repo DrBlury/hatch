@@ -4,7 +4,8 @@ import {
   checkName,
   checkPath,
   boundError,
-  checkBody,
+  inspectBody,
+  locateField,
 } from "./blueprint.js";
 
 const goals = {
@@ -544,10 +545,29 @@ export function onboarding({
       <summary>Check a JSON body</summary>
       <p class="sub" id="q-try-note">Start with the sample or paste test data without secrets. This stays in the tab. It won’t change your service or send a request.</p>
       <label class="label" for="q-body">Request body</label>
-      <textarea id="q-body" rows="${structured(state.fields) ? 12 : 6}" spellcheck="false" autocomplete="off" aria-describedby="q-try-note">${esc(bodySample())}</textarea>
+      <div class="q-body-field"><textarea id="q-body" rows="${structured(state.fields) ? 12 : 6}" spellcheck="false" autocomplete="off" aria-describedby="q-try-note">${esc(bodySample())}</textarea></div>
       <div class="q-try-actions">${btn("check", "Check JSON", "ghost")}${btn("reset-body", "Restore sample", "link")}</div>
       <div role="status" aria-live="polite" aria-atomic="true" id="q-feedback"></div>
     </details>`;
+  }
+  function revealField(source, path) {
+    const range = locateField(source.value, path);
+    source.focus();
+    if (!range) return;
+    source.setSelectionRange(...range);
+    if (source.scrollHeight > source.clientHeight) {
+      // Setting a range need not scroll a textarea. Measure the same wrapped
+      // prefix at the same width, without changing its value or undo stack.
+      const probe = document.createElement("textarea");
+      probe.className = "q-measure";
+      probe.setAttribute("aria-hidden", "true");
+      probe.value = source.value.slice(0, range[0] + 1);
+      source.after(probe);
+      const y = probe.scrollHeight;
+      probe.remove();
+      source.scrollTop = y - source.clientHeight / 2;
+    }
+    source.scrollIntoView({ block: "nearest" });
   }
   function testBody(reset) {
     const source = $("q-body"),
@@ -561,7 +581,7 @@ export function onboarding({
       return;
     }
     const worker = state.kind === "worker";
-    const errors = checkBody(
+    const errors = inspectBody(
       source.value,
       worker ? null : state.fields,
       Number(draft.runtime.settings["body-limit"] || 1048576),
@@ -578,7 +598,19 @@ export function onboarding({
       const list = document.createElement("ul");
       for (const problem of errors) {
         const li = document.createElement("li");
-        li.textContent = problem;
+        li.textContent = problem.message;
+        if (problem.path) {
+          const go = document.createElement("button");
+          const item = Array.from(problem.path.matchAll(/\[(\d+)\]/g)).at(-1);
+          go.type = "button";
+          go.className = "link";
+          go.textContent = item
+            ? "Go to item " + (Number(item[1]) + 1)
+            : "Go to field";
+          go.setAttribute("aria-label", go.textContent + " · " + problem.path);
+          go.onclick = () => revealField(source, problem.path);
+          li.append(" ", go);
+        }
         list.append(li);
       }
       feedback.append(list);

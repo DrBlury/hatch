@@ -37,7 +37,7 @@ hatch try orders.created --data '{"id":"demo","sku":"clay","quantity":3,"unit_pr
 
 The local run prints `orders.created` and `orders.priced` with a total of 3,897 cents. Both registered Go handlers run. The temporary transport and receipt store are discarded afterward. A handler you write can still make external calls, so use `try` only in a module you trust.
 
-Start `hatch dev` and open the [API explorer](http://localhost:8080/info/openapi.html). Select **POST /orders**, send the example and choose **Open receipt**. The explorer retries a pending receipt for a few seconds. Check that the request ID matches, then use **Events** to see how `orders.created` becomes `orders.priced`. The [order walkthrough](WORKFLOW.md) covers the same flow from the CLI.
+Start `hatch dev` and open the [API explorer](http://localhost:8080/info/openapi.html). Select **POST /orders**, send the example and choose **Open receipt**. The explorer retries a pending receipt for a few seconds. With read access enabled, choose [Open Live flow](TRACE.md#follow-from-the-browser) for observed deliveries. Check that the request ID matches, then use **Events** to see how `orders.created` becomes `orders.priced`. The [order walkthrough](WORKFLOW.md) covers the same flow from the CLI.
 
 ![The embedded API explorer after submitting an order](../assets/http.png)
 
@@ -219,6 +219,8 @@ After editing contracts, run `hatch api regenerate-indexes` and `hatch doctor`. 
 ## Run transports locally
 
 Run `hatch stack deps` to start the selected dependencies, then `hatch dev` for native development. Alternatively, `hatch stack up` builds and starts the whole stack. Use `hatch stack status` for container health and port assignments or `docker compose logs -f service` to follow service output.
+
+If Docker Hub resets or times out while resolving an image, `hatch stack up` and `hatch stack deps` retry that operation once. An access denial, build error or failed health check still needs attention.
 
 | Transport | Native settings | Local behavior |
 | --- | --- | --- |

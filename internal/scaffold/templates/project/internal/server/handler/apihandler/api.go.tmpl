@@ -24,19 +24,19 @@ type APIHandler struct {
 	AppLogic *usecase.AppLogic
 }
 
-func NewAPIHandler(logic *usecase.AppLogic, version any, logger *slog.Logger, baseURL string, swagger info.SwaggerProvider) *APIHandler {
-	return &APIHandler{
-		InfoHandler: info.NewInfoHandler(
+func NewAPIHandler(logic *usecase.AppLogic, version any, logger *slog.Logger, baseURL string, swagger info.SwaggerProvider, options ...info.InfoOption) *APIHandler {
+	defaults := []info.InfoOption{
 			// The router enforces the configured limit before validation.
 info.WithInfoResponder(responder.NewResponder(responder.WithLogger(logger),responder.WithMaxBodyBytes(0),responder.WithStrictJSON())),
 			info.WithBaseURL(baseURL), info.WithInfoProvider(func() any { return version }),
 			{{if .WithInfraEndpoints}}
 			info.WithHatchExplorer("{{.ProjectName}}"),
-			{{if ne .Operations "off"}}info.WithHatchTrace(),{{end}}
 			info.WithAsyncAPIProvider(eventcontract.JSON),info.WithOfflineAsyncAPI(),
 			{{end}}
 			info.WithSwaggerProvider(swagger), info.WithReadinessChecks(logic.Ready),
-		),
+	}
+	return &APIHandler{
+		InfoHandler: info.NewInfoHandler(append(defaults, options...)...),
 		AppLogic: logic,
 	}
 }

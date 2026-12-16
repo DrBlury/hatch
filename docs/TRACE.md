@@ -2,6 +2,16 @@
 
 `hatch trace` shows what happened to a request after it published a message. It reads recent events from the local Protoflow dashboard. The command never submits work or replays a delivery.
 
+## Follow from the browser
+
+1. Open the **API explorer** at the local address shown by `hatch dev`. If a route requires a bearer key, open the service’s private `.env` and paste just the value after `HATCH_API_TOKEN=`.
+2. Send a request that publishes a message. Choose **Open Live flow** in the response. A matched receipt and a confirmed retry keep the original request selected.
+3. Check that the dashboard shows the service you just ran. In its **Operations token** box paste the value after `PROTOFLOW_OPERATIONS_READ_TOKEN=` from the same file and choose **Unlock**. The first timeline is already filtered. Check each topic for a processed or failed event. **Clear** returns to the recent list. **Lock console** forgets the key and request.
+
+**No link?** Use **Copy trace command** and run it in the service directory. The link needs read access enabled on a newly generated service and direct HTTP on `127.0.0.1`, `localhost` or `[::1]` at the configured API port. Both ports must belong to this service. With remote access or port forwarding, use your deployment’s own dashboard address and select the request there.
+
+The link uses a short, public request ID in a URL fragment. Treat it as visible to anyone with the link. Protoflow removes the ID from the address bar and waits for dashboard access before looking up events. The API key stays in the explorer. No key belongs in a URL.
+
 ## Try an order with two destinations
 
 Create a small service with a read-only dashboard. Orders from either input go to stock and audit.

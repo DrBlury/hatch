@@ -427,11 +427,34 @@ details.q-limits[open] summary {
   margin-top: 16px;
   display: block;
 }
-#q-body {
-  resize: vertical;
-  min-height: 100px;
+.q-body-field {
+  position: relative;
+}
+.q-body-field textarea {
   font: 14px/1.6 var(--mono);
   overflow-wrap: anywhere;
+}
+#q-body {
+  height: auto;
+  min-height: 120px;
+  resize: vertical;
+}
+.q-body-field .q-measure {
+  position: absolute;
+  visibility: hidden;
+  top: 0;
+  left: 0;
+  height: 1px;
+  min-height: 0;
+  overflow-y: scroll;
+}
+@media (max-width: 640px) {
+  .q-body-field textarea {
+    font-size: 16px;
+  }
+  #q-body {
+    max-height: 48svh;
+  }
 }
 .q-try-actions {
   display: flex;
@@ -451,6 +474,13 @@ details.q-limits[open] summary {
 #q-feedback ul {
   margin: 0;
   padding-left: 18px;
+}
+#q-feedback button.link {
+  min-height: 28px;
+  padding: 2px 6px;
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 #q-feedback li + li {
   margin-top: 6px;

@@ -282,9 +282,7 @@ func runStack(cmd *cobra.Command, root string, p scaffold.Project, op string, dr
 			return err
 		}
 	}
-	proc := exec.CommandContext(cmd.Context(), "docker", compose...)
-	proc.Dir, proc.Env = root, env
-	if err := executeStack(cmd, proc, p, op); err != nil {
+	if err := executeStack(cmd, root, p, op, compose, env); err != nil {
 		return err
 	}
 	if op == "down" {

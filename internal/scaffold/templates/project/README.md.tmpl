@@ -123,7 +123,9 @@ The table shows recipe ports. Check `hatch config` for ports allocated on this m
 {{if ne .Operations "off"}}
 ### Follow a message
 
-Open **Live flow** on the dashboard. Unlock it with `PROTOFLOW_OPERATIONS_READ_TOKEN` from the private `.env`. Choose a recent request to see its timeline, filter by topic or enter a correlation ID. Up to 512 recent events are held in this process, without message bodies. The counters and `/api/handlers` are public on this listener.
+{{if .WithInfraEndpoints}}After a publishing request or matched receipt, choose **Open Live flow** in the local API explorer. Check that the new tab shows **{{.ProjectName}}**. Your request will be selected after you unlock. The link includes its public request ID. For a remote service, open the configured dashboard directly.
+
+{{end}}Open **Live flow** on the dashboard. Unlock it with `PROTOFLOW_OPERATIONS_READ_TOKEN` from the private `.env`. Choose a recent request to see its timeline, filter by topic or enter a correlation ID. Up to 512 recent events are held in this process, without message bodies. The counters and `/api/handlers` are public on this listener.
 {{if eq .Operations "replay"}}
 For **Dead letters**, choose a subscribed SQL topic. The read key can inspect the queue. Unlock with `PROTOFLOW_OPERATIONS_TOKEN` to review and requeue one entry. Resolve the cause first and keep handlers idempotent. Replay returns a message to the queue. Check its next outcome in Live flow.
 {{else if .SQLTransport}}

@@ -5,9 +5,35 @@ import assert from "node:assert/strict";
 import {
   readShape,
   boundError,
-  checkBody,
+  inspectBody,
+  locateField,
   checkName,
 } from "../../internal/studio/web/blueprint.js";
+const checkBody = (...args) =>
+  inspectBody(...args).map((issue) => issue.message);
+test("The editor selects the actual value, preserving whitespace, escapes and other items", () => {
+  const source = String.raw`  {"before": [null,{"quantity":0,"note":"📦 ] \" {"}],
+    "items":[{"quantity":0},{"info":{"city":"Bonn"},"\u0071uantity":0, "title": "a\"b"}]}  `;
+  const select = (path) => source.slice(...locateField(source, path));
+  assert.equal(select("items[1].quantity"), "0");
+  assert.equal(
+    locateField(source, "items[1].quantity")[0],
+    source.lastIndexOf("0"),
+  );
+  assert.equal(select("items[1].info"), '{"city":"Bonn"}');
+  assert.equal(select("items[1].title"), String.raw`"a\"b"`);
+  assert.equal(select("before[0]"), "null");
+  const [caret, end] = locateField(source, "items[1].info.zip");
+  assert.equal(caret, end);
+  assert.equal(source[caret], "}");
+  assert.equal(source[caret - 1], '"');
+  assert.deepEqual(locateField('{"x":true}', "x"), [5, 9]);
+  assert.equal(locateField('{"x":[]}', "x[0]"), undefined);
+  const fields = readShape('{"units":1}')[0].fields;
+  const [issue] = inspectBody('{"units":"private"}', fields, 1024);
+  assert.equal(issue.path, "units");
+  assert.equal(JSON.stringify(issue).includes("private"), false);
+});
 test("JSON checks explain the edited constraints without sharing pasted values", () => {
   const shape = [
     {

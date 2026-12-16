@@ -1,11 +1,13 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/drblury/hatch/internal/scaffold"
@@ -55,7 +57,43 @@ func composeOutput(root string, p scaffold.Project, raw []byte) string {
 	}, text))
 }
 
-func executeStack(cmd *cobra.Command, proc *exec.Cmd, p scaffold.Project, op string) error {
+// Retry a lost connection during image resolution once. Do not retry
+// application startup, health checks, build failures or denied pulls.
+func withPullRetry(ctx context.Context, action string, call func() (string, error)) (string, error) {
+	out, err := call()
+	if err == nil || (action != "up" && action != "deps") || !interruptedImagePull(out) {
+		return out, err
+	}
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-time.After(2 * time.Second):
+		return call()
+	}
+}
+
+func interruptedImagePull(out string) bool {
+	// Multiple images can fail in one attempt. A separate permanent
+	// failure needs intervention even if one of the reads timed out.
+	for _, stop := range []string{"unauthorized:", "denied:", "manifest unknown", "too many requests", "x509:", "unhealthy"} {
+		if strings.Contains(out, stop) {
+			return false
+		}
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		if !strings.Contains(line, "docker.io/") || !strings.Contains(line, "failed to resolve reference") {
+			continue
+		}
+		if strings.Contains(line, "connection reset by peer") ||
+			strings.Contains(line, "TLS handshake timeout") ||
+			strings.Contains(line, "i/o timeout") {
+			return true
+		}
+	}
+	return false
+}
+
+func executeStack(cmd *cobra.Command, root string, p scaffold.Project, op string, args, env []string) error {
 	label := map[string]string{
 		"up":   "Building and starting the service",
 		"deps": "Starting dependencies",
@@ -73,20 +111,31 @@ func executeStack(cmd *cobra.Command, proc *exec.Cmd, p scaffold.Project, op str
 			cmd.Println(label + "…")
 		}
 	}
-	var tail composeTail
-	proc.Stdout, proc.Stderr = &tail, &tail
-	err := proc.Run()
-	if err != nil && proc.Err != nil {
-		return fmt.Errorf("install Docker Compose to run %s: %w", op, err)
+	out, err := withPullRetry(cmd.Context(), op, func() (string, error) {
+		proc := exec.CommandContext(cmd.Context(), "docker", args...)
+		if proc.Err != nil {
+			return "", fmt.Errorf("install Docker Compose to run %s: %w", op, proc.Err)
+		}
+		proc.Dir, proc.Env = root, env
+		var tail composeTail
+		proc.Stdout, proc.Stderr = &tail, &tail
+		runErr := proc.Run()
+		if runErr != nil || label == "" {
+			return composeOutput(root, p, tail), runErr
+		}
+		return "", nil
+	})
+	if err != nil {
+		if out == "" {
+			return err
+		}
+		if (op == "up" || op == "deps") && interruptedImagePull(out) {
+			return fmt.Errorf("lost the connection to Docker Hub twice. Check your connection, then run hatch stack %s again: %w\n%s", op, err, out)
+		}
+		return fmt.Errorf("docker compose %s: %w\n%s", op, err, out)
 	}
-	if err != nil || label == "" {
-		out := composeOutput(proc.Dir, p, tail)
-		if err != nil {
-			return fmt.Errorf("docker compose %s: %w\n%s", op, err, out)
-		}
-		if out != "" {
-			cmd.Println(out)
-		}
+	if out != "" {
+		cmd.Println(out)
 	}
 	return nil
 }
