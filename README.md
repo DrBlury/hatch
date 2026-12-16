@@ -20,7 +20,7 @@
 For the full local Studio, use Go 1.26 or newer and put your Go binary directory on `PATH`. This command installs the version tested with the browser downloads.
 
 ```sh
-go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216160633-3dac369bb300
+go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216162903-9e8878d84ada
 hatch studio
 ```
 

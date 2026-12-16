@@ -7,7 +7,7 @@ Use this walkthrough to see where a submitted order goes, test one handler in is
 Use Go 1.26 or newer and Docker Compose v2. The backend profile starts a protected orders API, NATS JetStream, PostgreSQL and Redis on local ports.
 
 ```sh
-go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216160633-3dac369bb300
+go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216162903-9e8878d84ada
 hatch init storefront --profile backend --secret SESSION_KEY --up
 cd storefront
 hatch status --wait 30s

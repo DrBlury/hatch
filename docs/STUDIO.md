@@ -3,7 +3,7 @@
 [Hatch Starter](https://csr.sh/hatch) builds a downloadable project in your browser. [Try it without installing Hatch](#download-a-source-project). Use local Studio to design a Go service, inspect its files and share the recipe. In an existing project, Studio can also configure that checkout’s private environment.
 
 ```sh
-go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216160633-3dac369bb300
+go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216162903-9e8878d84ada
 hatch studio
 ```
 
@@ -18,7 +18,7 @@ Run this from the directory where you want the new folder. Use **Hatch Studio** 
 3. Copy **Start the service** from the download window. It uses a specific version of Hatch that understands this project, even when your Go proxy has cached an earlier build. If you have a compatible CLI, **Use my installed Hatch** switches the commands to `hatch dev` and related shortcuts.
 
 ```sh
-go run github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216160633-3dac369bb300 dev
+go run github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216162903-9e8878d84ada dev
 ```
 
 4. When you see **running**, press `o` to [edit your own request in the API explorer](CHARM_INTEGRATION.md#use-your-own-request). For a quick test in the terminal instead, press `t` to review a sample. Press `Enter` to send it once or `Esc` to cancel. A successful record creation returns HTTP 201. For a webhook expect HTTP 202. Use `f` to [follow a publication](CHARM_INTEGRATION.md#test-a-request), `Tab` for addresses and `q` to stop. If the shortcut is missing, expand **Use a second terminal instead** after download. If you disabled HTTP, the suggested `try` command runs in isolation.
