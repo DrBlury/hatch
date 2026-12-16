@@ -24,7 +24,7 @@ go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216160633-3dac369bb300
 hatch studio
 ```
 
-**Already have an app?** [Open the request editor](https://csr.sh/hatch#request) or drop a test request onto the first screen. Paste a JSON body or a POST in HTTP or cURL format. You can also drop in an OpenAPI file. Keep **Receive a webhook** to process requests in the background. Choose **Save and edit records** to keep submissions. Try your own data under **Review service → Check a JSON body**. [Save data from an existing form](docs/STUDIO.md#save-data-from-a-form) or [set the rules for a shipment without an OpenAPI file](docs/STUDIO.md#match-a-client-without-an-openapi-file).
+**Already have an app?** [Open the request editor](https://csr.sh/hatch#request) or drop a test request onto the first screen. Paste a JSON body, a test HTTP POST or a cURL request without credentials. Drop in a combined OpenAPI file to keep supported rules. [Bring a request from APIWeaver](docs/STUDIO.md#bring-a-request-from-apiweaver). Keep **Receive a webhook** to process requests in the background. Choose **Save and edit records** to keep submissions. Try your own data under **Review service → Check a JSON body**. [Save data from an existing form](docs/STUDIO.md#save-data-from-a-form) or [set the rules for a shipment without an OpenAPI file](docs/STUDIO.md#match-a-client-without-an-openapi-file).
 
 [![Hatch Studio with a webhook selected beside an existing Go module](assets/studio-start.png)](docs/STUDIO.md#start-with-your-own-service)
 

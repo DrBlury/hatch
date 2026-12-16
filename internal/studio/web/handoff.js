@@ -128,7 +128,7 @@ export function handoffs({ icon, esc, btn, dialog, call, load, code }) {
       <div class="import-scroll">
       <div id="sampleList" ${samples ? "" : "hidden"}></div>
       <div ${samples ? "hidden" : ""}>
-      <p>Check a recipe or a contract ZIP locally. You can review it before replacing your draft.</p>
+      <p>Open <b>hatch.yaml</b> from your extracted project or a <b>contract ZIP</b> from Studio or hatch bundle. Review it before replacing your draft.</p>
       <div class="segment">
         <button id="fileChoice" aria-pressed="true">Open file</button><button id="pasteChoice" aria-pressed="false">Paste YAML</button>
       </div>

@@ -240,6 +240,9 @@ func TestHandoffBoundary(t *testing.T) {
 		{"zip", append(slices.Clone(w.Body.Bytes()), '!'), nil, 422},
 	} {
 		r := upload(s, bad.kind, bad.data, bad.pins...)
+		if bad.kind == "zip" && bad.code == 422 && len(bad.pins) == 0 && !strings.Contains(r.Body.String(), "hatch.yaml") {
+			t.Error("unrecognized ZIP must explain how to open a Starter project")
+		}
 		if r.Code != bad.code || strings.Contains(r.Body.String(), "PRIVATE_MARKER") || strings.Contains(r.Body.String(), s.key) {
 			t.Fatalf("unexpected reply %d for %s", r.Code, bad.kind)
 		}

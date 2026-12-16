@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -33,6 +34,23 @@ func TestReadRecipeChecksOriginalLength(t *testing.T) {
 	}
 	if _, err := ReadRecipe(path); err == nil {
 		t.Fatal("accepted oversized YAML")
+	}
+}
+
+func TestProjectZIPExplainsHowToOpenRecipe(t *testing.T) {
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for _, name := range []string{"private-team/go.mod", "private-team/hatch.yaml"} {
+		if _, err := w.Create(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, err := unpack(buf.Bytes())
+	if err == nil || !strings.Contains(err.Error(), "hatch.yaml") || strings.Contains(err.Error(), "private-team") {
+		t.Fatalf("want safe Starter guidance, got %v", err)
 	}
 }
 

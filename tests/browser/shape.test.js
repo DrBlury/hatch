@@ -476,6 +476,87 @@ test("cURL imports a literal POST path and shape without contacting the source",
     assert.throws(() => readShape(bad));
 });
 
+test("Read APIWeaver curl exports without keys, shell evaluation or template data", () => {
+  const cmd =
+    "curl -q -i --globoff --max-time 35 -X POST 'https://service.invalid/quotes' -H 'Content-Type: application/json' --data-raw ";
+  const body = JSON.stringify(
+    { company: "O'Connor · Köln", rush: false, quantity: 0 },
+    null,
+    2,
+  );
+  const post = cmd + "'" + body.replaceAll("'", "'\\''") + "'";
+  const expected = readShape("POST /quotes\n\n" + body);
+  for (const header of [
+    "",
+    ' -H "Authorization: Bearer $API_TOKEN"',
+    ' -H "Authorization: Bearer $HATCH_API_TOKEN"',
+  ]) {
+    let checked;
+    const parsed = readShape(post + header + "\n", {
+      onCheck: (value) => {
+        checked = value;
+      },
+    });
+    assert.deepEqual(parsed, expected);
+    assert.doesNotMatch(JSON.stringify(parsed), /TOKEN|Connor|service.invalid/);
+    const size = Buffer.byteLength(body);
+    assert.deepEqual(checked(parsed[0].fields, size), [undefined]);
+    const issues = checked(parsed[0].fields, size - 1);
+    assert.equal(issues[0].rule, "size");
+    assert.doesNotMatch(JSON.stringify(issues), /TOKEN|Connor|service.invalid/);
+    assert.throws(
+      () => readShape(cmd + "'<JSON_BODY>'" + header),
+      /Include request data/,
+    );
+  }
+  for (const other of [
+    post + ' -H "Authorization: Bearer private-sentinel"',
+    post + ' -H "Authorization: Bearer $SOME_SECRET"',
+    post + ' -H "Authorization: Bearer $API_TOKEN and more"',
+    post + ' -H "Authorization: Bearer $API_TOKEN" --globoff',
+    post +
+      ' -H "Cookie: private-sentinel" -H "Authorization: Bearer $API_TOKEN"',
+    post.replace("--max-time 35", "--max-time timeout"),
+    post.replace("--max-time 35", "--max-time $TIME"),
+    post.replace("--max-time 35", "--max-time 35\ncurl"),
+    post + ' -H "Authorization: Bearer $API_TOKEN"\necho stop',
+    cmd + '"new body $HATCH_API_TOKEN"',
+  ])
+    assert.throws(() => readShape(other));
+});
+
+test("Distinguish split OpenAPI files from an API that really has no POST", () => {
+  const external = { $ref: "./resources/private-source.yml" };
+  const root = (paths) => JSON.stringify({ openapi: "3.0.3", paths });
+  for (const spec of [
+    root(external),
+    root({ "/quotes": external }),
+    build(external),
+  ]) {
+    assert.throws(
+      () => readShape(spec),
+      (err) => {
+        assert.match(err.message, /combined OpenAPI/);
+        assert.doesNotMatch(err.message, /No POST|private-source/);
+        return true;
+      },
+    );
+  }
+  const doc = JSON.parse(build({ type: "integer" }));
+  const self = { ...doc, paths: { $ref: "#/x-paths" }, "x-paths": doc.paths };
+  assert.deepEqual(
+    readShape(JSON.stringify(self)),
+    readShape(JSON.stringify(doc)),
+  );
+  doc.paths["/legacy"] = external;
+  const mixed = readShape(JSON.stringify(doc));
+  assert.equal(mixed.length, 1);
+  assert.equal(mixed[0].path, "/telemetry/v2");
+  assert.match(mixed[0].notes.join(" "), /Some routes could not be read/);
+  assert.doesNotMatch(JSON.stringify(mixed), /private-source/);
+  assert.throws(() => readShape(root({ "/status": { get: {} } })), /No POST/);
+});
+
 test("nonblank imports the Hatch constraint without widening other rules", () => {
   const pattern = String.raw`[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]`;
   const source = JSON.parse(build({ type: "string", pattern }));

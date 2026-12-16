@@ -2,6 +2,8 @@
 
 Run `hatch bundle` inside a generated service. It applies the offline checks from `hatch contracts`, including handler wiring, event drift and HTTP publishers. It packages the current checked OpenAPI resources, including local edits. No service process, environment file, Go build, broker, Docker daemon or network connection is needed.
 
+**Downloaded a project from Hatch Starter?** Extract the project and open `hatch.yaml` in Studio to edit the plan. To make a contract ZIP, run `hatch bundle` from the extracted folder or choose **Contract ZIP** in Studio. Keep your project ZIP for the source code.
+
 ## Create and verify
 
 For a complete example, start in an empty directory with Hatch installed.

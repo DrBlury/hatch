@@ -74,7 +74,7 @@ func pack(content files) ([]byte, error) {
 func unpack(data []byte) (files, error) {
 	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil || len(r.File) < 3 || len(r.File) > 6 {
-		return nil, errors.New("expected a Hatch bundle ZIP with three to six entries")
+		return nil, errors.New("expected a contract ZIP from hatch bundle or Studio. For a Starter download, open the extracted hatch.yaml in Studio")
 	}
 	content := files{}
 	for _, entry := range r.File {

@@ -227,6 +227,44 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await homeDrop(postFile("unrelated.zip"));
   await l("#q-failed").filter({ hasText: "Open recipe or ZIP" }).waitFor();
   assert.equal(await l("#q-source").inputValue(), "");
+  // A project ZIP, split spec and client template all require different
+  // next steps. Dropping a literal APIWeaver export finally yields a path.
+  assert.match(await l("#q-failed").innerText(), /hatch\.yaml.*extracted/i);
+  const textFile = (name, data) => ({
+    name,
+    mimeType: "text/plain",
+    buffer: Buffer.from(data),
+  });
+  await drop(textFile("notes.sh", "echo leave-this-out"));
+  await l("#q-failed").filter({ hasText: "single saved cURL POST" }).waitFor();
+  assert.equal(await l("#q-source").inputValue(), "");
+  await drop(
+    textFile(
+      "api.yml",
+      'openapi: 3.0.3\npaths:\n  $ref: "./resources/_index.yml"',
+    ),
+  );
+  await l("#q-failed").filter({ hasText: "combined OpenAPI" }).waitFor();
+  const client =
+    "curl -q -i --globoff --max-time 35 -X POST 'http://example.invalid/pickup' -H 'Content-Type: application/json' --data-raw '<JSON_BODY>' -H \"Authorization: Bearer $HATCH_API_TOKEN\"";
+  await drop(textFile("request.sh", client));
+  await l("#q-failed").filter({ hasText: "Include request data" }).waitFor();
+  await drop(
+    textFile(
+      "request.sh",
+      client.replace("<JSON_BODY>", '{"count":0,"loaded":false}'),
+    ),
+  );
+  await l("#q-proposal").filter({ hasText: "POST /pickup" }).waitFor();
+  assert.match(await l("#q-shape").innerText(), /required fields and limits/);
+  assert.doesNotMatch(
+    await l("#q-shape").innerText(),
+    /HATCH_API_TOKEN|example.invalid/,
+  );
+  await l("#close").click();
+  assert.equal(await l("#q-name").inputValue(), "My shifts");
+  await homeDrop(postFile("unrelated.zip"));
+  await l("#q-failed").filter({ hasText: "Open recipe or ZIP" }).waitFor();
   await drop(postFile("settings.env"));
   await l("#q-failed").filter({ hasText: "text file" }).waitFor();
   assert.equal(await l("#q-source").inputValue(), "");

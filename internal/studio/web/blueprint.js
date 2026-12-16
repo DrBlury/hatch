@@ -237,10 +237,16 @@ function sample(body, { second, textLists, onCheck }, data = decode(body)) {
   };
 }
 
+// Never fetch other documents or echo reference targets. They may include
+// private file names, hostnames or credentials.
+const splitSpec =
+  "This API uses other files. Open a combined OpenAPI file or paste a test POST. In APIWeaver, save OpenAPI JSON. In a Hatch project, run hatch api export.";
+
 function resolve(root, item) {
   const seen = new Set();
   while (isMap(item) && Object.hasOwn(item, "$ref")) {
     const key = item.$ref;
+    if (typeof key === "string" && key && !key.startsWith("#")) fail(splitSpec);
     if (
       typeof key !== "string" ||
       !key.startsWith("#/") ||
@@ -855,7 +861,12 @@ function httpShape(text, options) {
   return [{ ...sample(body, options), path }];
 }
 function curlShape(source, options) {
-  const args = commandWords(source);
+  // APIWeaver appends one of two literal environment placeholders to its
+  // exported request. Discard only that whole argument at the very end.
+  // Keep the normal ban on credentials and shell expansion everywhere else.
+  const args = commandWords(
+    source.replace(/ -H "Authorization: Bearer \$(?:HATCH_)?API_TOKEN"$/, ""),
+  );
   let path = "",
     body = "",
     explicit = false;
@@ -873,10 +884,17 @@ function curlShape(source, options) {
         "--fail",
         "--compressed",
         "--location",
+        "--disable",
+        "--include",
+        "--globoff",
       ].includes(arg) ||
-      /^-[fsSL]+$/.test(arg)
+      /^-[fsSLqi]+$/.test(arg)
     )
       continue;
+    if (arg === "--max-time") {
+      if (!/^\d+(?:\.\d+)?$/.test(next())) limits();
+      continue;
+    }
     if (arg === "-X" || arg === "--request" || arg.startsWith("-X")) {
       const method =
         arg.startsWith("-X") && arg.length > 2 ? arg.slice(2) : next();
@@ -896,6 +914,10 @@ function curlShape(source, options) {
     ) {
       if (body) limits();
       body = arg.startsWith("-d") && arg.length > 2 ? arg.slice(2) : next();
+      if (body === "<JSON_BODY>")
+        fail(
+          "This template has no body. In APIWeaver, enter test data, select Include request data and copy curl again. Or open OpenAPI JSON.",
+        );
       if (!body.trimStart().startsWith("{")) limits();
       continue;
     }
@@ -946,11 +968,16 @@ export function readShape(
   )
     fail("Use an OpenAPI 3 document with a paths section.");
   const choices = [];
-  for (const [path, value] of Object.entries(data.paths)) {
+  let unresolved;
+  // A generated api/api.yml can delegate the whole paths table to an
+  // index. Resolve local pointers before looking for individual routes.
+  const paths = resolve(data, data.paths);
+  for (const [path, value] of Object.entries(paths)) {
     let entry;
     try {
       entry = resolve(data, value);
-    } catch {
+    } catch (e) {
+      if (path.startsWith("/")) unresolved ??= e.message;
       continue;
     }
     if (!entry.post) continue;
@@ -978,8 +1005,16 @@ export function readShape(
   }
   if (!choices.length)
     fail(
-      "No POST operations found. Paste an example of a JSON request instead.",
+      unresolved ||
+        "No POST operations found. Paste an example of a JSON request instead.",
     );
   if (choices.every((choice) => choice.error)) fail(choices[0].error);
+  if (unresolved)
+    for (const choice of choices) {
+      if (!choice.error)
+        (choice.notes ??= []).push(
+          "Some routes could not be read. " + unresolved,
+        );
+    }
   return choices;
 }

@@ -66,7 +66,7 @@ func (s *Server) importPlan(w http.ResponseWriter, r *http.Request) {
 			case errors.Is(err, bundle.ErrMismatch), errors.Is(err, bundle.ErrPin):
 				reject(w, 422, err.Error())
 			default:
-				reject(w, 422, "This ZIP did not pass verification. Use the original file from hatch bundle or Studio, without repacking it.")
+				reject(w, 422, "This ZIP did not pass verification. Use an original contract ZIP from hatch bundle or Studio. For a Starter download, open hatch.yaml from the extracted project.")
 			}
 			return
 		}

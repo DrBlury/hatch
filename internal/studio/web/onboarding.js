@@ -1223,11 +1223,12 @@ export function onboarding({
       ${walkthrough("paste")}
       <p><b>Browser</b> · Open the Network panel in developer tools. Submit a test form. Pick the POST and copy its JSON payload or use Copy as cURL. Remove tokens, cookies and query parameters.</p>
       <p><b>HTTP client</b> · Copy one POST, a blank line and its JSON body. You can also open a <code>.http</code> or <code>.rest</code> file.</p>
-      <p><b>API specification</b> · Open an OpenAPI 3 file in JSON or YAML. Choose the POST your app uses.</p>
+      <p><b>API specification</b> · Open one combined OpenAPI 3 file in JSON or YAML. Choose the POST your app uses. For a Hatch service, run <code>hatch api export</code> in its folder and copy the output.</p>
+      <p><b>APIWeaver</b> · Save <b>OpenAPI JSON</b> to keep field rules. For one test POST, open <b>Copy a client example</b>. With synthetic data only, select <b>Include request data</b>. Paste the copied curl or open the saved <code>request.sh</code> here. Hatch reads it as text.</p>
     </details>
     <div class="q-file"><label class="label" for="q-source">Request or OpenAPI document</label>
     <button class="link" id="q-choose" type="button">${icon("folder")}Open file</button>
-    <input type="file" id="q-file" accept=".json,.yml,.yaml,.http,.rest,.curl,.txt,application/json,application/yaml,text/yaml" hidden></div>
+    <input type="file" id="q-file" accept=".json,.yml,.yaml,.http,.rest,.curl,.sh,.txt,application/json,application/yaml,text/yaml" hidden></div>
     <textarea id="q-source" aria-describedby="q-privacy" spellcheck="false" autocomplete="off" placeholder='{"machine":"Press 7","hours":2,"urgent":false}'></textarea>
     <p class="hint" id="q-privacy">Hatch rechecks example bodies in this tab without sending them. You can clear them at review. Only field rules, including text choices, and the path go into the plan.</p>
     <button class="link" id="q-add-example" type="button" aria-controls="q-second" hidden>${icon("plus")}Add a second example</button>
@@ -1339,7 +1340,7 @@ export function onboarding({
       }
       <h3>${picked.fields.length} field${picked.fields.length === 1 ? "" : "s"} to review</h3>
       <div class="q-tags">${picked.fields.map((f) => `<span>${esc(f.name)} · ${kinds[f.type]}${f.required ? "" : " · optional"}${f.nonblank ? " · nonblank" : ""}</span>`).join("")}</div>
-      ${fromStart ? "" : `<p class="sub">${message}</p>`}
+      ${fromStart ? (picked.example && !picked.compared ? '<p class="hint">From one request. Check required fields and limits in the next step.</p>' : "") : `<p class="sub">${message}</p>`}
       ${picked.compared ? '<p class="q-compared">Compared two requests. Fields missing from either example or any list item start as optional.</p>' : ""}
       ${fieldSummary(picked.fields, esc)}
       ${fromStart ? "" : response}
@@ -1495,15 +1496,20 @@ export function onboarding({
       if (!chosen) return;
       file.value = "";
       reset();
-      if (/^hatch\.ya?ml$|\.zip$/i.test(chosen.name))
+      if (/^hatch\.ya?ml$|\.zip$/i.test(chosen.name)) {
+        const where = portable
+          ? "Run hatch studio and choose Open recipe or ZIP."
+          : "Close this dialog and choose Open recipe or ZIP on the first screen.";
         return failed(
-          portable
-            ? "For a Hatch recipe or ZIP, run hatch studio and choose Open recipe or ZIP."
-            : "Close this dialog and choose Open recipe or ZIP on the first screen.",
+          /\.zip$/i.test(chosen.name)
+            ? where +
+                " For a Starter download, select hatch.yaml in the extracted folder. For a contract ZIP, select the original ZIP."
+            : where,
         );
+      }
       if (
         dropped &&
-        !/\.(json|ya?ml|http|rest|curl|txt)$/i.test(chosen.name) &&
+        !/\.(json|ya?ml|http|rest|curl|sh|txt)$/i.test(chosen.name) &&
         !/^(application\/json|application\/yaml|text\/yaml)$/.test(chosen.type)
       )
         return failed(
@@ -1517,6 +1523,10 @@ export function onboarding({
         const data = await chosen.text();
         if (revision !== start || !source.isConnected || !$("dialog").open)
           return;
+        if (/\.sh$/i.test(chosen.name) && !/^\s*curl[\t ]/.test(data))
+          return failed(
+            "Open a single saved cURL POST, such as request.sh from APIWeaver. You can also paste the JSON body.",
+          );
         removeExample();
         source.value = data;
         $("q-find-request").open = false;

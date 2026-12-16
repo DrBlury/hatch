@@ -79,6 +79,14 @@ Content-Type: application/json
 
 **Finding the request.** Under **Where do I find a request?**, select [See what to paste](https://csr.sh/hatch/guide#paste). Run the app with test data. In your browser’s developer tools, open **Network** and submit a test form. Pick the POST and copy its JSON payload, or use **Copy as cURL** to keep the route. Remove query parameters, credentials, cookies and custom headers. Browser headers such as `Cache-Control`, `Priority` and `Connection` are discarded. The host, headers and sample values are never used as project settings. Check the path for private identifiers. For form-encoded data, design a JSON object and adapt the caller before trying the new service.
 
+#### Bring a request from APIWeaver
+
+- **Keep the rules.** In your service’s API explorer, open **OpenAPI JSON** in the header. Save that file. In [Use my request](https://csr.sh/hatch#request), open it and select a POST. This can preserve limits and optional fields that one request can’t show. Review the proposed response before switching a client.
+- **Keep a single request.** Pick a POST with a fixed path and a JSON object. Use synthetic values and remove identifying information. Open **Copy a client example**, choose **curl**, then select **Include request data** for one export. Use **Copy curl** and paste the text, or drop the saved `request.sh` on Hatch. The default template contains `<JSON_BODY>`. It has no field names to import.
+- **Working from the source?** A generated `api/api.yml` points to other files. In the service folder, run `hatch api export` and paste its JSON output. For another split OpenAPI project, use a combined document from your service or paste one test POST. Hatch never fetches other files from a pasted reference.
+
+The request importer reads text only. It ignores APIWeaver’s trailing bearer placeholder for `$API_TOKEN` or `$HATCH_API_TOKEN`. Keep real credentials out of the input. If your POST uses custom headers, query parameters or dynamic paths, copy just the JSON body and choose the route in the fields step.
+
 ![Field review for a POST operation from an existing OpenAPI file](../assets/studio-request.png)
 
 Choose **Use these fields**. Review the types and bounds and add or remove fields. **Undo** restores your previous list and path. In **Topics · HTTP limit · Go settings**, optionally enter a message topic and destinations such as `audit.write, schedule.check`. Each destination receives its own copy.
@@ -323,7 +331,13 @@ From the terminal you can [query the same timeline](TRACE.md) with `hatch trace 
 
 ## Open a shared service
 
-In **Service**, choose **Open recipe or ZIP**. Drop a `.yaml`, `.yml` or Hatch `.zip` file onto the panel, select it from disk, or paste a recipe. A [contract bundle](BUNDLES.md) works directly. Keep `.env` files and credentials out of the form.
+In Studio, choose **Open recipe or ZIP**. Keep `.env` files and credentials out of the form.
+
+| What you have | What to open |
+| --- | --- |
+| A project from Starter’s **Download ZIP** | Extract your project and select `hatch.yaml` beside `go.mod`. Keep your source files for any hand edits. |
+| A [contract bundle](BUNDLES.md) from `hatch bundle` or Studio’s **Contract ZIP** | Select the original ZIP. Keep the sender’s digest if provided. |
+| A saved recipe | Open the `.yaml` or `.yml` file, or choose **Paste YAML**. |
 
 1. For a ZIP, paste the expected SHA-256 if the sender gave you one separately. **Check service** sends the selected bytes to the local Hatch process. No checkout or Go module download is needed.
 2. Check the service name and stack. Expand the routes and topics, then search for a path, handler, access level or destination. In the example below, `audit` matches the audit consumer and both inputs to Dispatch.
