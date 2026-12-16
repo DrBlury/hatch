@@ -1,4 +1,11 @@
-import { esc, icon, illustration, dialog, installControls } from "./visuals.js";
+import {
+  esc,
+  icon,
+  illustration,
+  dialog,
+  installControls,
+  walkthrough,
+} from "./visuals.js";
 import { onboarding, defaultModule, fieldSummary } from "./onboarding.js";
 import { handoffs } from "./handoff.js";
 import { compareBundles } from "./compare.js";
@@ -187,16 +194,42 @@ import { compareBundles } from "./compare.js";
     field.after(error);
   }
   function guide() {
+    const start =
+      mode === "edit"
+        ? "Change only the ports or settings you need. Check the preview before saving. Restart your service to apply the changes."
+        : "Enter a name and select <b>Choose fields</b>. Already have an app? Select <b>Use my request</b> to skip the name.";
     dialog(
       "Studio guide",
-      `<p>Build a Go service in a new directory, or run <code>hatch studio</code> from an existing service to adjust its local environment. The browser only talks to this Hatch process.</p>
- <p><strong>Start from your API</strong></p><p>Choose Save and edit records to store information, Receive a webhook to process JSON over HTTP, or Process messages for a worker. Type a short name. At Choose fields, choose Use my request to paste a sample or open an OpenAPI 3 JSON or YAML file. The full builder offers more storage and transport options.</p>
- <p><strong>Work with a teammate</strong></p><p>Open a recipe or a Hatch ZIP in Service. Review the routes and check a ZIP’s SHA-256 against a value from your teammate. Download a new checked ZIP in Review. Changes to source files belong in Git.</p>
- <p><strong>Compare versions</strong></p><p>Choose Compare to check two ZIPs or Compare with ZIP in Review to use your current plan as the candidate. Start with the released baseline. Review affected fields and topics, then download JSON for tooling or HTML for offline reading and printing.</p>
- <p><strong>Try an event route</strong></p><p>Choose Browse examples in Service to try typed Protobuf scans, issue tracking or invoice reconciliation. Or choose Routes and add the parcel example. Two HTTP inputs feed one handler, which forwards each parcel to two subscribers. Review the recipe or export it to use <code>hatch init --from hatch.yaml</code> later.</p>
- <p><strong>Access and storage</strong></p><p>Hatch generates independent credentials in the private <code>.env</code> on disk. Live flow uses its own key. To work through dead letters, choose SQLite or PostgreSQL as the message transport and enable replay.</p>
- <p><strong>Keyboard</strong></p><p><kbd>Tab</kbd> moves between controls. <kbd>Alt</kbd> + <kbd>1</kbd> … <kbd>5</kbd> switches steps. Press <kbd>/</kbd> in Routes to find a handler, path or schema. <kbd>Esc</kbd> closes a dialog.</p>
- <p>Keep this session link private. Refreshing clears the draft and the browser’s session key. Reopen the link printed by Hatch to reconnect. Press Ctrl+C in the terminal to stop Studio.</p>`,
+      `<p>${start}</p>
+ ${walkthrough()}
+ <div class="q-guide">
+ <details><summary>Which option should I choose?</summary>
+ <p><strong>Save and edit records</strong> stores form submissions. Keep the suggested title field for a quick test.</p>
+ <p><strong>Receive a webhook</strong> accepts a JSON POST for background work. For a route that returns a price or a tracking number, keep the current handler until you implement that response.</p>
+ <p><strong>Process messages</strong> runs a handler for each input topic. Enter one topic or separate several with commas.</p>
+ </details>
+ <details><summary>What can I paste?</summary>
+ <p>Use a test JSON body, one HTTP or cURL POST, or an OpenAPI 3 file. Remove credentials and customer data. A second JSON example helps find optional fields.</p>
+ <p>Review both examples. Try one your app rejects under <b>Check a JSON body</b>. Select <b>My app rejects this</b> if the preview accepts it.</p>
+ ${walkthrough("compare")}
+ </details>
+ <details><summary>How do I run it?</summary>
+ <p>After creating a service, open a terminal in the new folder. Run <code>hatch dev</code>. When it says <b>running</b>, press <kbd>t</kbd> to preview a test and <kbd>Enter</kbd> to send it once.</p>
+ <p>For an HTTP API, press <kbd>o</kbd> to open the explorer. Use the value of <code>HATCH_API_TOKEN</code> from this service’s private <code>.env</code> if asked. Live flow uses <code>PROTOFLOW_OPERATIONS_READ_TOKEN</code>.</p>
+ </details>
+ <details><summary>When to use the full builder</summary>
+ <p>Choose <b>Full builder</b> to change the database, add routes or connect a broker. For replay, select SQLite or PostgreSQL as the message transport and enable replay.</p>
+ <p>For typed messages, open <b>Browse examples</b> and search for Protobuf.</p>
+ </details>
+ <details><summary>Share or compare projects</summary>
+ <p>Use <b>Open recipe or ZIP</b> to review a project. Check the ZIP’s SHA-256 with the sender. Review lets you download a new ZIP. Use Git to share source edits.</p>
+ <p>Open <b>Compare</b> to check two ZIPs, or <b>Compare with ZIP</b> in Review to use your current plan as the candidate. Start with the released baseline. Inspect affected fields and topics or export JSON or HTML.</p>
+ </details>
+ <details><summary>Keyboard and session</summary>
+ <p>Use <kbd>Tab</kbd> to move and <kbd>Esc</kbd> to close. In the full builder, <kbd>Alt</kbd> + <kbd>1</kbd> … <kbd>5</kbd> switches steps. Press <kbd>/</kbd> in Routes to find a handler, path or schema.</p>
+ <p>Keep this session link private. Refreshing clears the draft and session key. Reopen the link printed by Hatch to reconnect. Press Ctrl+C in the terminal to stop Studio.</p>
+ </details>
+ </div>`,
     );
   }
   $("help").onclick = guide;

@@ -64,15 +64,69 @@ export const illustration = `<svg viewBox="0 0 310 198" aria-hidden="true" class
  <g transform="matrix(1.09 .63 -1.09 .63 157 42)" color="#442515"><path fill="currentColor" d="M3 11h34v3H3zM6 7h28v3H6zM11 3h18v3H11zM3 30h34v3H3zM6 34h28v3H6zM11 38h18v3H11z"/>
 <path fill="currentColor" fill-rule="evenodd" d="M10 16h20v12H10z M13 18v2.7l2.4 1.3-2.4 1.4V26l6.5-4z M19 23.8V26h7v-2.2z"/></g>
  <g stroke="#faa975" stroke-dasharray="2 4" opacity=".56"><path d="M86 80v38m138-38v38m-69 4v45"/></g></svg>`;
+// Only a named chapter leaves the builder, and only on a deliberate click.
+// The extracted kit keeps start.html beside its offline walkthrough. The
+// standalone build defaults to hatch-start.html and uses the public guide.
+export function walkthrough(chapter = "") {
+  const title = {
+    "": "Walk through one request",
+    paste: "See what to paste",
+    run: "See the terminal and browser steps",
+    compare: "Compare accepted and rejected requests",
+  }[chapter];
+  const bundled =
+    location.protocol === "file:" && location.pathname.endsWith("/start.html");
+  const file = bundled ? "first-request.html" : "https://csr.sh/hatch/guide";
+  const target = chapter ? file + "#" + chapter : file;
+  return `<a class="q-walkthrough" href="${esc(target)}" target="_blank" rel="noopener noreferrer">${esc(title)} <span aria-hidden="true">↗</span><span class="q-sr"> (opens ${bundled ? "the offline guide" : "csr.sh"} in a new tab)</span></a>`;
+}
+// The same native dialog hosts each panel. Its close event is queued and
+// can arrive after another panel has opened. Dispose the old panel before
+// replacing its contents, and never close the new panel on a stale event.
+let panel;
+function disposePanel() {
+  const previous = panel;
+  panel = undefined;
+  previous?.abort();
+}
 export function dialog(title, body) {
+  disposePanel();
+  panel = new AbortController();
   $("modal").innerHTML =
     `<button type="button" class="icon" id="dismiss" aria-label="Dismiss dialog">${icon("x")}</button><h2 id="modalHeading">${esc(title)}</h2>` +
     body;
   $("dismiss").onclick = () => $("dialog").close();
   $("dialog").showModal();
+  // On desktop the dismiss icon is hidden. Enter should never open an
+  // external page just because the user asked for help.
+  if (document.activeElement?.matches(".q-walkthrough")) {
+    $("modalHeading").tabIndex = -1;
+    $("modalHeading").focus();
+  }
   $("dialog").scrollTop = 0;
+  return panel.signal;
 }
 export function installControls() {
+  $("dialog").addEventListener("close", () => {
+    if (!$("dialog").open) disposePanel();
+  });
+  // A question can fit at the bottom of the dialog while its whole answer
+  // is below the fold. Leave focus on the summary for keyboard users.
+  $("modal").addEventListener(
+    "toggle",
+    ({ target }) => {
+      const modal = $("dialog");
+      if (
+        !modal.open ||
+        !target.matches(".q-guide details[open], details.q-extra[open]")
+      )
+        return;
+      const block =
+        target.offsetHeight + 20 > modal.clientHeight ? "start" : "nearest";
+      target.scrollIntoView({ block, behavior: "instant" });
+    },
+    true,
+  );
   $("close").onclick = () => $("dialog").close();
   const doc = document.documentElement;
   const dark = matchMedia("(prefers-color-scheme: dark)"),

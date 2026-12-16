@@ -4,6 +4,7 @@ import {
   icon,
   illustration,
   dialog,
+  walkthrough,
   installControls,
 } from "../../internal/studio/web/visuals.js";
 
@@ -119,6 +120,7 @@ function help() {
   dialog(
     "How to run your service",
     `<p>Give it a name, choose fields or topics and download the ZIP. Open the extracted folder containing <code>go.mod</code>. The download includes tests and instructions for your own service.</p>
+ ${walkthrough()}
  <p>Run <code>go version</code> in that terminal. Use Go 1.26 or later. SQLite also needs a C compiler and CGO. Uncheck <b>Keep records after restart</b> for a memory-only service.</p>
  <p>Need a different database, broker or more routes? Run the full Studio in a folder where you want to create a project. You can open a saved <code>hatch.yaml</code> there.</p>
  ${command("Open local Studio", "launch-studio")}
@@ -158,6 +160,7 @@ function save(draft, plan) {
  <p>Hatch keeps existing keys and updates busy ports in <code>.env</code>. If your terminal overrides a port, change or unset that variable first.</p></details>
  <div id="copy-message" role="status"></div>
  <details class="q-extra"><summary>Where do I go next?</summary>
+ ${walkthrough("run")}
  <p>Use <kbd>Tab</kbd> in the dev console to find your local addresses. ${api ? "In Live flow, use PROTOFLOW_OPERATIONS_READ_TOKEN from .env to follow a recent request." : "Use PROTOFLOW_OPERATIONS_READ_TOKEN from .env in the dashboard. The default worker uses an in-process channel."}</p>
  <p>Start editing in <code>internal/usecase</code>. See <code>README.md</code> for local settings and tests. The ZIP includes <code>go.sum</code> and a GitHub Actions workflow.</p>
  <p>Inside a separate Go workspace, add the module to that workspace or use <code>GOWORK=off</code> for standalone commands.</p></details>`,

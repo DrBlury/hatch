@@ -1067,6 +1067,27 @@ dialog p {
 dialog h2 {
   font-size: 22px;
 }
+.q-guide details,
+#modal details.q-extra {
+  scroll-margin-block: 10px;
+}
+.q-guide details {
+  margin: 0;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  padding: 0;
+  border-radius: 0;
+}
+.q-guide summary {
+  line-height: 1.4;
+  padding: 13px 0;
+}
+.q-guide details[open] summary {
+  margin-bottom: 7px;
+}
+.q-guide p {
+  margin: 0 0 12px;
+}
 #dismiss {
   display: none;
 }

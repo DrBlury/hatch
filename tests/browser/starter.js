@@ -11,6 +11,7 @@ import { load } from "js-yaml";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { starterModule } from "./build-starter.js";
+import { reopenRequest } from "./onboarding.js";
 
 const go = "go run " + starterModule;
 
@@ -163,8 +164,22 @@ export async function testStarter(t, browser, hatch, pagePath) {
     return readFile(await file.path());
   };
   assert.equal(await l("#quick input:visible").count(), 1);
+  await reopenRequest(p, '[data-quick="help"]');
+  // A standalone HTML build uses fixed public chapters. The developer kit
+  // is exercised separately with its adjacent first-request.html.
+  const checkLink = async (container, chapter = "") => {
+    const link = l(container + " .q-walkthrough");
+    assert.equal(
+      await link.getAttribute("href"),
+      "https://csr.sh/hatch/guide" + chapter,
+    );
+    assert.equal(await link.getAttribute("target"), "_blank");
+    assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+    assert.ok(!(await link.evaluate((a) => a === document.activeElement)));
+  };
   await choose("help");
   await l("#launch-studio").waitFor();
+  await checkLink("#modal");
   assert.match(
     starterModule,
     /^github\.com\/drblury\/hatch\/cmd\/hatch@v\d+\.\d+\.\d+(?:-\d{14}-[a-f0-9]{12})?$/,
@@ -195,6 +210,7 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await choose("start-request");
   await l("#q-find-request summary").click();
   assert.match(await l("#q-find-request").innerText(), /Copy as cURL/);
+  await checkLink("#q-find-request", "#paste");
   const postFile = (name, headers = "") => ({
     name,
     mimeType: "text/plain",
@@ -333,6 +349,7 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await width();
   let recipe = await download("recipe", "hatch.yaml");
   let file = await download("next", "log.zip");
+  await checkLink("#modal", "#run");
   // A soft wrap on a phone must not introduce a newline into the terminal.
   // Exercise both copy paths without reading or changing the system clipboard.
   const copy = l('[data-copy="run-local"]');
@@ -609,6 +626,7 @@ export async function testStarter(t, browser, hatch, pagePath) {
   assert.equal(await l("#q-mismatch").innerText(), "My app accepts this");
   await l("#q-mismatch").press("Enter");
   await l("#q-target:focus").waitFor();
+  await checkLink("#q-adjust", "#compare");
   assert.equal(
     await l("#q-target option:checked").textContent(),
     "items[].quantity",

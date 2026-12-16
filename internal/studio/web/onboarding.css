@@ -25,6 +25,20 @@
   white-space: nowrap;
   clip-path: inset(50%);
 }
+.q-walkthrough {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px 0;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--selectline);
+}
+.q-walkthrough:is(:hover, :focus-visible) {
+  text-decoration-color: currentColor;
+}
 #q-heading:focus {
   outline: none;
 }

@@ -117,7 +117,7 @@ export function handoffs({ icon, esc, btn, dialog, call, load, code }) {
   }
   function open(samples) {
     const title = samples ? "Built-in examples" : "Open a shared service";
-    dialog(
+    const panel = dialog(
       title,
       `<div id="handoffDialog">
     <div id="importSource">
@@ -386,12 +386,11 @@ export function handoffs({ icon, esc, btn, dialog, call, load, code }) {
       filter();
       field.focus();
     }
-    modal.addEventListener(
-      "close",
+    panel.addEventListener(
+      "abort",
       () => {
         request?.abort();
         main.remove();
-        if (modal.open && $("handoffDialog")) return;
         modal.classList.remove("handoff-dialog");
         close.textContent = "Close";
         close.removeAttribute("aria-label");

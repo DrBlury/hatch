@@ -18,6 +18,52 @@ function controls(p) {
   return { l, choose, value, fill, review };
 }
 
+// Native dialog.close() queues its close event. Force the next paste in
+// the same turn so the previous panel cannot silently erase the new one.
+export async function reopenRequest(p, previous) {
+  const result = await p.evaluate(async (previous) => {
+    const modal = document.getElementById("dialog");
+    const text = 'POST /work HTTP/1.1\n\n{"permit":"synthetic"}';
+    const close = () => {
+      if (!modal.open) throw Error("The requested panel did not open");
+      const closed = new Promise((resolve) =>
+        modal.addEventListener("close", resolve, { once: true }),
+      );
+      modal.close();
+      return closed;
+    };
+    const paste = () => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", {
+        value: { getData: (type) => (type === "text/plain" ? text : "") },
+      });
+      document.getElementById("q-name").dispatchEvent(event);
+      return document.getElementById("q-source");
+    };
+    document.querySelector(previous).click();
+    const closed = close();
+    const first = paste();
+    await closed;
+    const kept =
+      modal.open && first?.value === text && first === document.activeElement;
+    const dismissed = close();
+    const second = paste();
+    await dismissed;
+    const replaced =
+      !first?.isConnected &&
+      first?.value === "" &&
+      second?.value === text &&
+      second === document.activeElement;
+    await close();
+    return {
+      kept,
+      replaced,
+      cleared: !second?.isConnected && second?.value === "",
+    };
+  }, previous);
+  assert.deepEqual(result, { kept: true, replaced: true, cleared: true });
+}
+
 export async function guidedStart(p, click, ready, capture) {
   const { l, choose, value, fill, review } = controls(p);
   // One required decision beyond the initial goal. No options or syntax

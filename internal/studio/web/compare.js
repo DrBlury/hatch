@@ -36,7 +36,7 @@ export function compareBundles({ call, dialog, icon, esc, sharing }, draft) {
       }
     </section>`;
   };
-  dialog(
+  const panel = dialog(
     "Compare contracts",
     `<div id="compareBody">
     <div id="compareInput">
@@ -58,12 +58,10 @@ export function compareBundles({ call, dialog, icon, esc, sharing }, draft) {
   modal.classList.add("compare-dialog");
   close.setAttribute("aria-label", "Close");
   close.innerHTML = icon("x");
-  modal.addEventListener(
-    "close",
+  panel.addEventListener(
+    "abort",
     () => {
       controller?.abort();
-      // A new dialog can open before the queued close event fires.
-      if (modal.open && $("compareBody") !== owner && $("compareBody")) return;
       modal.classList.remove("compare-dialog");
       close.textContent = "Close";
       close.removeAttribute("aria-label");

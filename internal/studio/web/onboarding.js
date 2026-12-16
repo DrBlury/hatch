@@ -11,6 +11,7 @@ import {
   inspectBody,
   locateField,
 } from "./blueprint.js";
+import { walkthrough } from "./visuals.js";
 
 const goals = {
   records: [
@@ -596,6 +597,7 @@ export function onboarding({
         <p id="q-target-help" class="hint"></p>
         <p class="sub">Use the same rule as your app. Hatch retests this body in the tab when you review.</p>
         <button type="button" class="ghost" id="q-edit-rule">Edit rule ${icon("right")}</button>
+        ${walkthrough("compare")}
       </div>
     </details>`;
   }
@@ -1211,13 +1213,13 @@ export function onboarding({
     importRequest(undefined, value);
   });
   function pickFields(fromStart = false, initialFiles, pasted) {
-    // A close event from a previous dialog can arrive after this one opened.
     let revision = 0;
-    dialog(
+    const panel = dialog(
       "Use my request",
       `<div id="q-import" tabindex="0" role="region" aria-label="Request details">
     <div id="q-paste"><p>${fromStart ? "Start a separate service. " : ""}Paste JSON or a POST request, or drop in an OpenAPI 3 file. Use test data and remove credentials first.</p>
     <details class="q-scope" id="q-find-request"><summary>Where do I find a request?</summary>
+      ${walkthrough("paste")}
       <p><b>Browser</b> · Open the Network panel in developer tools. Submit a test form. Pick the POST and copy its JSON payload or use Copy as cURL. Remove tokens, cookies and query parameters.</p>
       <p><b>HTTP client</b> · Copy one POST, a blank line and its JSON body. You can also open a <code>.http</code> or <code>.rest</code> file.</p>
       <p><b>API specification</b> · Open an OpenAPI 3 file in JSON or YAML. Choose the POST your app uses.</p>
@@ -1295,8 +1297,8 @@ export function onboarding({
       removeExample();
       (add.hidden ? source : add).focus();
     };
-    $("dialog").addEventListener(
-      "close",
+    panel.addEventListener(
+      "abort",
       () => {
         revision++;
         pendingCheck = null;

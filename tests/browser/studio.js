@@ -5,6 +5,7 @@ import {
   expandedStack,
   guidedStart,
   originalService,
+  reopenRequest,
 } from "./onboarding.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -846,9 +847,46 @@ export async function testStudio(t, browser, hatch, name, width) {
   await capture(p, tag, "start");
   await p.locator("#theme").click();
   await p.locator("#theme").click();
-  await p.locator("#help").click();
+  await p.locator("#help").press("Enter");
   await p.locator("#dialog").waitFor();
+  const help = p.locator("#modal .q-walkthrough");
+  assert.deepEqual(
+    await help.evaluateAll((links) => links.map((a) => a.href)),
+    ["https://csr.sh/hatch/guide", "https://csr.sh/hatch/guide#compare"],
+  );
+  assert.ok(
+    await help.evaluateAll((links) =>
+      links.every(
+        (a) =>
+          a.target === "_blank" &&
+          a.rel === "noopener noreferrer" &&
+          a !== document.activeElement,
+      ),
+    ),
+  );
+  assert.equal(await p.locator(".q-guide details[open]").count(), 0);
+  await p.getByText("What can I paste?", { exact: true }).press("Enter");
+  await help.last().waitFor();
+  const last = p.getByText("Keyboard and session", { exact: true });
+  await last.press("Enter");
+  await p.waitForFunction(() => {
+    const dialog = document.querySelector("#dialog").getBoundingClientRect();
+    const question = document.querySelector(
+      ".q-guide details:last-child summary",
+    );
+    const answer = question.nextElementSibling.getBoundingClientRect();
+    return (
+      question === document.activeElement &&
+      question.parentElement.open &&
+      question.getBoundingClientRect().top >= dialog.top &&
+      answer.bottom <= dialog.bottom
+    );
+  });
   await p.keyboard.press("Escape");
+  await p.locator("#help:focus").waitFor();
+  await reopenRequest(p, "#help");
+  await reopenRequest(p, "#compareBundles");
+  await reopenRequest(p, '[data-quick="library"]');
   await guidedStart(p, click, ready, (when) => capture(p, tag, when));
   await checkStudioChoices(p, click, ready);
   await click("library");

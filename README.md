@@ -11,7 +11,7 @@
 
 **Build a Go service you can follow from the first HTTP request to the last worker.** Start in a local browser, in the terminal or from a recipe. Hatch generates Go source, [APIWeaver](https://github.com/DrBlury/apiweaver) routes, [Protoflow](https://github.com/DrBlury/protoflow) handlers, storage, Compose infrastructure, contracts and tests. The service runs independently of the generator.
 
-[Quick start](#quick-start) · [Interactive demo](https://csr.sh/en/projects#service-lab) · [Studio](docs/STUDIO.md) · [Protobuf](docs/PROTOBUF.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Scenarios](#run-a-business-scenario) · [Live flow](docs/TRACE.md) · [Operations](docs/SETUP.md#follow-messages-and-handle-dead-letters) · [Team handoff](#share-with-a-team) · [Brand kit](assets/brand/README.md)
+[Quick start](#quick-start) · [Walk through one request](https://csr.sh/hatch/guide) · [Interactive demo](https://csr.sh/en/projects#service-lab) · [Studio](docs/STUDIO.md) · [Protobuf](docs/PROTOBUF.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Scenarios](#run-a-business-scenario) · [Live flow](docs/TRACE.md) · [Operations](docs/SETUP.md#follow-messages-and-handle-dead-letters) · [Team handoff](#share-with-a-team) · [Brand kit](assets/brand/README.md)
 
 ## Quick start
 
@@ -34,7 +34,7 @@ hatch studio
 | Process a POST in the background | Receive a webhook | Keep the default path or [reuse a request](docs/STUDIO.md#use-a-request-from-your-app) from JSON, a POST or OpenAPI. |
 | Consume and forward events | Process messages | Enter one topic or several separated by commas. Each can receive JSON from a local HTTP client. |
 
-Hatch rechecks your example bodies when you review the service. **[Try one your app rejects](docs/STUDIO.md#when-the-preview-disagrees-with-your-app)** as well. If the preview accepts it, choose **My app rejects this** to edit a rule. The next review shows whether that edit broke an earlier example.
+Hatch rechecks your example bodies when you review the service. **[Try one your app rejects](docs/STUDIO.md#when-the-preview-disagrees-with-your-app)** as well. If the preview accepts it, choose **My app rejects this** to edit a rule. The next review shows whether that edit broke an earlier example. [Compare 43 recorded inputs](https://csr.sh/hatch/guide#compare) from a calculator, an order handler and a shipping API.
 
 In local Studio choose **Review service** and **Create service**. Start `hatch dev` in the new folder. When the [console](docs/CHARM_INTEGRATION.md#test-a-request) says **running**, press `t` to review a sample, then `Enter` to send it once. After a published message, press `f` to see the handlers for this request. The console uses the local keys for you.
 

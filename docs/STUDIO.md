@@ -11,6 +11,8 @@ Run this from the directory where you want the new folder. Use **Hatch Studio** 
 
 ## Download a source project
 
+[Follow one request](https://csr.sh/hatch/guide) from a client to its handler. In Starter, open **How to run** for the same walkthrough. In Studio, open **Guide**. It opens in a separate tab and leaves your draft in place. The online guide receives a fixed chapter link. In the extracted developer kit, keep `start.html` and `first-request.html` together to use the guide offline.
+
 1. Open [Hatch Starter](https://csr.sh/hatch). Choose **Save and edit records**, give the service a name and leave the suggested `title` field in place. Or [use a request from your app](#use-a-request-from-your-app). Choose **Review service** and check the route and storage.
 2. **Download ZIP** gives you a new folder containing Go source, tests, `go.mod`, `go.sum`, a GitHub Actions workflow and a README. Extract it and open the directory that contains `go.mod`. You need Go 1.26+ to run the service. Keeping records on disk requires CGO and a C compiler. Uncheck **Keep records after restart** in step two for an in-memory service.
 3. Copy **Start the service** from the download window. It uses a specific version of Hatch that understands this project, even when your Go proxy has cached an earlier build. If you have a compatible CLI, **Use my installed Hatch** switches the commands to `hatch dev` and related shortcuts.
@@ -73,7 +75,7 @@ Content-Type: application/json
 {"machine":"Press 7","urgent":false}
 ```
 
-**Finding the request.** Run the app with test data. In your browser’s developer tools, open **Network** and submit a test form. Pick the POST and copy its JSON payload, or use **Copy as cURL** to keep the route. Remove query parameters, credentials, cookies and custom headers. Browser headers such as `Cache-Control`, `Priority` and `Connection` are discarded. The host, headers and sample values are never used as project settings. Check the path for private identifiers. For form-encoded data, design a JSON object and adapt the caller before trying the new service.
+**Finding the request.** Under **Where do I find a request?**, select [See what to paste](https://csr.sh/hatch/guide#paste). Run the app with test data. In your browser’s developer tools, open **Network** and submit a test form. Pick the POST and copy its JSON payload, or use **Copy as cURL** to keep the route. Remove query parameters, credentials, cookies and custom headers. Browser headers such as `Cache-Control`, `Priority` and `Connection` are discarded. The host, headers and sample values are never used as project settings. Check the path for private identifiers. For form-encoded data, design a JSON object and adapt the caller before trying the new service.
 
 ![Field review for a POST operation from an existing OpenAPI file](../assets/studio-request.png)
 
@@ -91,7 +93,7 @@ The checker accepts one JSON object up to 512 KiB. It checks the reviewed fields
 
 **Match your client.** The review shows the response the new service will send. For example, an OpenAPI operation that returns HTTP 200 with a price can supply the request for a webhook. The webhook returns HTTP 202 after publishing. Keep the calculator in place for clients that need a price. Add the generated handler’s business logic under `internal/usecase`.
 
-**Match the input rules.** A sample cannot describe all constraints. For an order such as `{"id":"A-1042"}`, keep **Required** checked and open **Add limits** under the text field. Check **Reject empty or whitespace-only text** to reject `" "` as well as `""`. Surrounding whitespace in other values stays intact. For a service-wide body cap, expand **HTTP limit** and enter `16` for 16 KiB. It maps to `body-limit=16384`. A larger body returns HTTP 413, which some existing clients may handle differently from HTTP 400. The full builder and `hatch setup` use bytes.
+**Match the input rules.** [Compare three applications](https://csr.sh/hatch/guide#compare) using 43 recorded inputs before and after a review. A sample cannot describe all constraints. For an order such as `{"id":"A-1042"}`, keep **Required** checked and open **Add limits** under the text field. Check **Reject empty or whitespace-only text** to reject `" "` as well as `""`. Surrounding whitespace in other values stays intact. For a service-wide body cap, expand **HTTP limit** and enter `16` for 16 KiB. It maps to `body-limit=16384`. A larger body returns HTTP 413, which some existing clients may handle differently from HTTP 400. The full builder and `hatch setup` use bytes.
 
 **Review the scope.** Studio reads the source in this tab. The reviewed shape and chosen path enter the plan. Example values, unrelated operations and the source file stay out of the service and its recipe. Keep private values out of the samples. Hatch generates new routes and handlers. Review application behavior, formats, headers, authentication, responses and compatibility independently before connecting live traffic.
 
