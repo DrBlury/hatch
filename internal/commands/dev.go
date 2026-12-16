@@ -50,6 +50,9 @@ func developProject(cmd *cobra.Command, dir string, deps, watch, plain bool) err
 			return err
 		}
 	}
+	if err = checkSavedPorts(cmd.Context(), dir, p, deps); err != nil {
+		return err
+	}
 	if deps && p.HasServices() {
 		if err = runStack(cmd, dir, p, "deps", false); err != nil {
 			return err

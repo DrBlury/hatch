@@ -272,6 +272,55 @@ func TestAutomaticAndFixedPorts(t *testing.T) {
 	}
 }
 
+func TestAutomaticPortsIPv6(t *testing.T) {
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+	busy := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	p := profileProject(t, "backend")
+	f := renderProfile(t, p)
+	for _, tc := range []struct{ key, bind string }{{"APP_SERVER_PORT", "APP_BIND_HOST"}, {"WEBUI_PORT", "APP_BIND_HOST"}, {"METRICS_PORT", "METRICS_BIND_HOST"}} {
+		sample, err := serviceconfig.ParseEnv("example", bytes.NewReader(f[".env.example"]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sample[tc.bind] = "::1"
+		sample[tc.key] = busy
+		if err = p.configureLocal(sample, SetupOptions{AutoPorts: true}, false); err != nil {
+			t.Fatal(err)
+		}
+		if sample[tc.key] == busy {
+			t.Errorf("%s reused an active IPv6 port", tc.key)
+		}
+	}
+}
+
+func TestReviewedSettingsGuard(t *testing.T) {
+	p := profileProject(t, "backend")
+	dir := t.TempDir()
+	if err := renderProfile(t, p).WriteNew(dir); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".env")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := SetupOptions{Settings: []string{"level=debug"}, ReviewedChanges: []string{}}
+	if _, err = p.Configure(dir, opts); err == nil || !strings.Contains(err.Error(), "differ from the preview") {
+		t.Fatalf("unreviewed changes accepted: %v", err)
+	}
+	if after, e := os.ReadFile(path); e != nil || !bytes.Equal(before, after) {
+		t.Fatal("unreviewed save modified the environment")
+	}
+	opts.ReviewedChanges = []string{"LOGGER_LEVEL"}
+	if _, err = p.Configure(dir, opts); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestInvalidRuntimeChoices(t *testing.T) {
 	for _, name := range []string{"PASSWORD", "HATCH_API_TOKEN", "APP_KEY=canary", "COMPOSE_PROJECT_KEY", "AWS_ACCESS_KEY", "EXAMPLE\n_KEY", "app_token", "foo", "SESSION_KEY"} {
 		p := profileProject(t, "backend")

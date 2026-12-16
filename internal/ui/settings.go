@@ -63,6 +63,8 @@ func (m *wizard) changeRows() []item {
 	for _, b := range p.Bindings() {
 		if v := p.Port(b.ID); v != base.Port(b.ID) {
 			rows = append(rows, item{id: "port/" + b.ID, label: portTitles[b.ID] + " port", note: fmt.Sprintf("%d → %d", base.Port(b.ID), v), detail: b.Key})
+		} else if opts.AutoPorts && !m.fresh && slices.Contains(m.files, b.Key) {
+			rows = append(rows, item{id: "port/" + b.ID, label: portTitles[b.ID] + " port", note: fmt.Sprintf("%d → free on save", v), detail: "Busy on this machine. Enter a number to keep a fixed port."})
 		}
 	}
 	for _, s := range p.Options() {
@@ -419,6 +421,9 @@ func (m *wizard) setupChanges() scaffold.SetupOptions {
 	}
 	p, original := m.project, m.options.Current
 	opts := scaffold.SetupOptions{AutoPorts: p.Runtime.AutoPorts && !original.Runtime.AutoPorts, Rotate: slices.Clone(m.rotate), DryRun: m.options.DryRun}
+	if m.confirmed && m.options.Preview != nil {
+		opts.ReviewedChanges = append([]string{}, m.files...)
+	}
 	for _, b := range p.Bindings() {
 		if v := p.Port(b.ID); v != original.Port(b.ID) {
 			opts.Ports = append(opts.Ports, b.ID+"="+strconv.Itoa(v))

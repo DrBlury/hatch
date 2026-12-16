@@ -129,6 +129,9 @@ func executeStack(cmd *cobra.Command, root string, p scaffold.Project, op string
 		if out == "" {
 			return err
 		}
+		if hint := composePortHint(op, out); hint != "" {
+			return fmt.Errorf("%s\nDocker Compose: %w", hint, err)
+		}
 		if (op == "up" || op == "deps") && interruptedImagePull(out) {
 			return fmt.Errorf("lost the connection to Docker Hub twice. Check your connection, then run hatch stack %s again: %w\n%s", op, err, out)
 		}

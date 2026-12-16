@@ -25,6 +25,8 @@ The editor loads first. On a slow connection you can already choose fields and t
 
 The generator runs in a local WebAssembly worker. It uses no remote API. The browser can generate a project from a saved copy of the page while offline. Go may need the network for modules and the CLI at startup. The generated project has a blank `.env.example`. The first `dev` run picks ports and creates private credentials on this machine.
 
+**Starting another project?** In the download dialog open **Port already in use?** and copy the command into the new service folder. It works with Go alone or with Hatch installed. [Check available ports in Studio](#work-alongside-a-service-that-is-already-running) if you need to review individual changes.
+
 **Already using a broker or database?** Choose **Save hatch.yaml for Studio**. Run `hatch studio` in a parent folder and open the YAML file. [Choose your infrastructure](#add-a-database-a-queue-and-a-cache-later), review and generate a new folder. A source project ZIP is meant to be extracted. Use its `hatch.yaml` for Studio, or a [contract bundle](BUNDLES.md) to share interfaces separately.
 
 ## Start with your own service
@@ -340,6 +342,16 @@ Run `hatch studio` in a generated module and select **Local settings**. Open **L
 - Studio edits the supported local settings in `.env`. On a fresh clone it can provision a new local installation. Restore a missing environment from backup before trying to reconnect existing volumes.
 - Use [`hatch secrets`](SETUP.md#manage-private-values) for key rotation and [`hatch diff`](UPGRADING.md) for source changes. The editor keeps the shared recipe and source untouched.
 - For a team handoff, [export a contract bundle](BUNDLES.md) or [preview a new GitHub repository](GITHUB.md). Creating the service in Studio leaves publishing and container startup to you.
+
+### Work alongside a service that is already running
+
+If your port is busy, leave the other project open. In the new service folder, stop this project's dev console with `q`. Run `hatch down` here if this project uses containers.
+
+1. Run `hatch studio` in the new service folder. In **Local settings** leave the busy field blank. The gray number is its current port.
+2. Select **Find available ports**. Review the rows marked **Free port on save** and the affected keys. Enter a number only if you need to keep that specific port. If you see a different group of busy ports when saving, check the project and review the plan again.
+3. Choose **Apply changes**. The saved rows show the new numbers. Open **Run and test this service**, start the project and use the updated links. Reopen any tabs still pointing at the old ports.
+
+A port can become busy again after setup. Run [`hatch config`](SETUP.md) to check active addresses, especially if you override ports in your shell.
 
 ## Local access
 

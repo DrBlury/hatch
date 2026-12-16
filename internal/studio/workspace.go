@@ -74,12 +74,23 @@ func (s *Server) configure(d settings, out *preview) (func() error, error) {
 			return errors.New("files changed, reload the project before saving")
 		}
 		opts.DryRun = false
+		opts.ReviewedChanges = append([]string{}, result.Changed...)
 		saved, e := p.Configure(s.space.ProjectDir, opts)
 		if e != nil {
-			return errors.New("could not apply this plan. Reopen local settings and run hatch setup --dry-run")
+			return errors.New("could not apply this plan. Reload local settings and review the available ports again")
 		}
 		out.Changes = saved.Changed
-		out.Links = s.savedLinks(s.space.ProjectDir, p)
+		if s.space.Local != nil {
+			current, fresh, err := s.space.Local(s.space.ProjectDir, p)
+			if err == nil && !fresh {
+				out.Links = serviceLinks(current, false)
+				for _, v := range fields(current) {
+					if v.Port {
+						out.Fields = append(out.Fields, v)
+					}
+				}
+			}
+		}
 		return nil
 	}, nil
 }

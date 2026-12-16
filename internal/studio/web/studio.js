@@ -120,7 +120,7 @@ import { compareBundles } from "./compare.js";
       return r;
     }
     const v = await r.json();
-    if (v.error) throw Error(v.error);
+    if (v.error) throw Object.assign(Error(v.error), { status: r.status });
     if (!r.ok && !v.issue) throw Error("Could not check the project.");
     session(true);
     return v;
@@ -844,9 +844,9 @@ import { compareBundles } from "./compare.js";
     return `${
       ports.length
         ? `<section class="panel">${heading("Local ports", "settings")}
- <p class="sub">${edit ? "Blank fields keep the port shown. Stop running services before reallocating ports." : "Leave ports blank to use their defaults. Explicit ports stay fixed."}</p>
+ <p class="sub">${edit ? "Port already in use? Stop this project, leave that field blank and choose Find available ports." : "Leave ports blank to use their defaults. Explicit ports stay fixed."}</p>
  <div class="fields">${ports.map(set).join("")}
- <div class="full">${toggle(edit ? "local.auto" : "runtime.auto_ports", "Find available ports", auto, "Check for conflicts when saving. The final ports may differ from this preview.", edit && catalog.local.fresh && local.auto)}</div></div></section>`
+ <div class="full">${toggle(edit ? "local.auto" : "runtime.auto_ports", "Find available ports", auto, edit ? "Busy ports move when you apply. Ports you enter stay fixed." : "Check for conflicts when saving. The final ports may differ from this preview.", edit && catalog.local.fresh && local.auto)}</div></div></section>`
         : ""
     }
  <details id="more-settings"><summary>Logging, retries & network</summary>
@@ -897,15 +897,34 @@ import { compareBundles } from "./compare.js";
  ${c.fresh ? '<div class="callout">First setup will create .env from the checked-in example and generate fresh credentials.</div>' : ""}
  <details id="local-start"><summary>Run and test this service</summary>${runInstructions(c, false)}</details>
  <div id="active-settings">${settingsFields()}</div>
- <div id="changes">${changes()}</div>
+ <div id="changes" tabindex="-1" aria-live="polite" aria-atomic="true">${changes()}</div>
  ${keyPanel(c.secrets)}`;
+  }
+  function portChanges(final = false) {
+    const changed = catalog.local.fields.filter(
+      (f) => f.port && plan.changes?.includes(f.key),
+    );
+    if (!changed.length) {
+      return !final && local.auto && !catalog.local.fresh
+        ? '<p class="hint">No ports need to move. Any numbers you entered stay fixed.</p>'
+        : "";
+    }
+    const rows = changed.map((f) => {
+      const after = final
+        ? plan.fields?.find((p) => p.port && p.id === f.id)?.value
+        : local.ports[f.id];
+      const label = settingNames[f.id] || pretty(f.id);
+      const next = after || (final ? "See hatch config" : "Free port on save");
+      return `<li><strong>${esc(label)}</strong><span>${esc(f.value)} <span aria-hidden="true">→</span><span class="sr-only"> to </span> <b>${esc(next)}</b></span></li>`;
+    });
+    return `<ul class="port-changes" aria-label="${final ? "Saved ports" : "Proposed ports"}">${rows.join("")}</ul>`;
   }
   function changes() {
     if (pending || plan?.issue || !plan) return "";
     return `<section class="panel">${heading("Changes to .env", "file")}
  <p class="sub">${plan.fresh ? "Create the private file and set these keys." : plan.changes?.length ? "Only these keys will change. Restart the service to apply them." : "No settings have changed."}
  ${plan.permissions ? "Restore private file permissions." : ""}</p>
- ${tags(plan.changes)}</section>`;
+ ${portChanges()}${tags(plan.changes)}</section>`;
   }
 
   let initialBuilder,
@@ -1060,6 +1079,16 @@ import { compareBundles } from "./compare.js";
     const hint = dep
       ? "Starts dependencies with Docker Compose. Press q in the console to stop the service, then run hatch down to stop the dependencies."
       : "Press q in the console to stop the service.";
+    const pages =
+      localPages(p) +
+      (p.links || dep
+        ? `
+      <details class="port-help"><summary>Port already in use?</summary>
+        <p>Stop this project’s console.${dep ? " Run <code>hatch down</code> in its folder to stop its containers." : ""} Leave other projects running.</p>
+        <p>In the service folder, run <code>hatch setup --auto-ports</code> or open <code>hatch studio</code> and choose <strong>Find available ports</strong>. Review the changes, then restart with <code>hatch dev${dep ? " --deps" : ""}</code>.</p>
+        <p>Run <code>hatch config</code> to find the updated addresses.</p>
+      </details>`
+        : "");
     const key = p.secrets?.some((k) => k.Key === "HATCH_API_TOKEN");
     const probe = p.request === "hatch request /readyz";
     const intro = `<p class="sub">${parent} You’ll need ${tools}.</p>`;
@@ -1067,7 +1096,7 @@ import { compareBundles } from "./compare.js";
     if (!p.request && p.sample)
       return `${intro}${code("1 · Test the handler", prep + p.sample, prefix + "sample")}
       <p class="hint">This runs your Go handler in a separate process with an in-memory queue. No running service is needed. The dashboard of a running service won’t receive this test.</p>
-      ${code("2 · Start the service", cd + "hatch dev" + (dep ? " --deps" : ""), prefix + "start")}<p class="hint">${hint}</p>${localPages(p)}`;
+      ${code("2 · Start the service", cd + "hatch dev" + (dep ? " --deps" : ""), prefix + "start")}<p class="hint">${hint}</p>${pages}`;
     if (p.request?.startsWith("hatch request ")) {
       const first = p.first;
       const flow = p.links?.dashboard?.endsWith("#stream") && first?.publishes;
@@ -1085,7 +1114,7 @@ import { compareBundles } from "./compare.js";
       <details class="q-extra"><summary>Use a second terminal instead</summary>
       <p>Run this once while your service is running. This sends a new request each time.</p>
       ${code(probe ? "Check readiness" : "Send a request", cd + p.request, prefix + "sample")}</details>
-      ${localPages(p)}`;
+      ${pages}`;
     }
     const title =
       p.request === "hatch exercise"
@@ -1094,12 +1123,12 @@ import { compareBundles } from "./compare.js";
     return `${intro}${dev}
       ${code("2 · " + title, cd + (p.request || "hatch config"), prefix + "sample")}
       <p class="hint">Use a second terminal once the service starts.</p>
-      ${localPages(p)}`;
+      ${pages}`;
   }
   function finish() {
     if (mode === "edit")
       return `<div class="success">${icon("check")} Saved to .env</div>
- <p>Restart your service for the changes to take effect. Check your local ports in the terminal.</p>${code("Verify configuration", "hatch validate --verbose\nhatch config", "check")}${tags(plan.changes)}
+ <p>Restart this service to use your saved settings.</p>${portChanges(true)}${code("Verify configuration", "hatch validate --verbose\nhatch config", "check")}${tags(plan.changes)}
  <details><summary>Run and test this service</summary>${runInstructions({ ...catalog.local, links: plan.links, fresh: false }, false)}</details>`;
     return `<div class="success">${icon("check")} ${plan.files.length} files created in ${esc(draft.name)}/</div>
  <div class="panel">${heading("Try it locally", "terminal")}${runInstructions(plan, true)}</div>
@@ -1141,6 +1170,12 @@ import { compareBundles } from "./compare.js";
       html = btn(
         edit ? "reload" : "again",
         icon("refresh") + (edit ? "Open settings" : "Build another service"),
+      );
+    else if (edit && plan?.recheck && !pending && !saving)
+      html = btn(
+        "recheck",
+        icon("refresh") + "Review changes again",
+        "primary",
       );
     else if (edit || index === 4) {
       const blocked =
@@ -1295,6 +1330,7 @@ import { compareBundles } from "./compare.js";
     } catch (ex) {
       plan.issue = ex.message;
       plan.review = null;
+      plan.recheck = mode === "edit" && ex.status === 409;
       note(ex.message);
     } finally {
       saving = false;
@@ -1539,6 +1575,11 @@ import { compareBundles } from "./compare.js";
     const b = ev.target.closest("button[data-action]");
     if (!b || b.disabled || saving) return;
     const [act, id, num] = b.dataset.action.split(":");
+    if (act === "recheck" && mode === "edit" && plan?.recheck) {
+      await schedule(true);
+      if (!pending && plan?.review) $("changes")?.focus();
+      return;
+    }
     if (act === "guided") return returnToGuide();
     if (act === "next") {
       // Flush a debounced edit before deciding whether to advance. A later

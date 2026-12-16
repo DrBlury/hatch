@@ -149,6 +149,10 @@ function save(draft, plan) {
  <p>Open a second terminal in the same folder to run an isolated test. It won’t appear in the running dashboard.</p>`
        : ""
  }
+ <details class="q-extra"><summary>Port already in use?</summary>
+ <p>Leave your other projects running. Press <kbd>q</kbd> if this project’s console is open. In its folder run this once, then start the service again.</p>
+ ${command("Find available ports", "run-ports")}
+ <p>Hatch keeps existing keys and updates busy ports in <code>.env</code>. If your terminal overrides a port, change or unset that variable first.</p></details>
  <div id="copy-message" role="status"></div>
  <details class="q-extra"><summary>Where do I go next?</summary>
  <p>Use <kbd>Tab</kbd> in the dev console to find your local addresses. ${api ? "In the API explorer, use HATCH_API_TOKEN from .env for application requests. In Live flow, use PROTOFLOW_OPERATIONS_READ_TOKEN from the same file to follow a recent request." : "Use PROTOFLOW_OPERATIONS_READ_TOKEN from .env in the dashboard. The default worker uses an in-process channel."}</p>
@@ -158,6 +162,7 @@ function save(draft, plan) {
   const commands = () => {
     const cli = $("installed").checked ? "hatch" : go;
     $("run-local").textContent = cli + " dev";
+    $("run-ports").textContent = cli + " setup --auto-ports";
     if (first) $("run-test").textContent = first.replace(/^hatch /, cli + " ");
   };
   $("installed").onchange = commands;

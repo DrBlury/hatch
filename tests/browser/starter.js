@@ -245,8 +245,17 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await width();
   let recipe = await download("recipe", "hatch.yaml");
   let file = await download("next", "log.zip");
+  assert.ok(await l("#run-ports").isHidden());
+  await l("details:has(#run-ports) summary").click();
+  assert.equal(
+    await l("#run-ports").innerText(),
+    "go run github.com/drblury/hatch/cmd/hatch@main setup --auto-ports",
+  );
+  await width();
   await l("#installed").check();
   assert.equal(await l("#run-local").textContent(), "hatch dev");
+  assert.equal(await l("#run-ports").innerText(), "hatch setup --auto-ports");
+  await l("details:has(#run-ports) summary").click();
   assert.match(await l(".q-first").innerText(), /HTTP 201/);
   assert.ok(await l("#run-test").isHidden());
   await l("details:has(#run-test) summary").click();

@@ -659,6 +659,41 @@ details[open] summary {
   padding-bottom: 18px;
   border-bottom: 1px solid var(--stroke);
 }
+.port-changes .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.port-changes {
+  padding: 4px 14px;
+  margin: 14px 0;
+  background: var(--goodbg);
+  color: var(--good);
+  border-radius: 12px;
+  list-style: none;
+}
+.port-changes li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 8px 0;
+  font-size: 14px;
+}
+.port-changes li > span {
+  font-variant-numeric: tabular-nums;
+}
+.port-changes b {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.port-help p {
+  margin: 12px 0 0;
+  color: var(--quiet);
+}
 .sql-attempts {
   display: grid;
   gap: 5px;

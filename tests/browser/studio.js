@@ -19,6 +19,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -661,6 +662,99 @@ function generatedKeys(raw) {
   );
 }
 
+async function resolveBusyPort(t, hatch, dir, p, allow, ready, click, tag) {
+  const cmd = (...args) =>
+    execFileSync(hatch, args, { cwd: dir, env, encoding: "utf8" });
+  const blocker = createServer((socket) => socket.destroy());
+  try {
+    blocker.listen(0, "127.0.0.1");
+    await once(blocker, "listening");
+    const busy = String(blocker.address().port);
+    cmd("setup", "--port", "api=" + busy, "--auto-ports");
+    const file = join(dir, ".env");
+    const before = await readFile(file, "utf8");
+    const local = await launchStudio(t, hatch, dir);
+    allow.add(local.origin);
+    await p.goto(local.url);
+    await ready();
+    assert.equal(
+      await p.locator("#local-ports-api").getAttribute("placeholder"),
+      busy,
+    );
+    assert.ok(!(await p.locator("#local-auto").isChecked()));
+    await p.locator("#local-auto").check();
+    const changes = p
+      .locator("#changes .port-changes li")
+      .filter({ hasText: "API" });
+    await changes.waitFor();
+    assert.ok((await changes.innerText()).includes(busy));
+    assert.equal(await changes.locator("b").innerText(), "Free port on save");
+    assert.ok(
+      (await readFile(file, "utf8")) === before,
+      "preview changed the existing project",
+    );
+    await changes.scrollIntoViewIfNeeded();
+    await capture(p, tag, "busy");
+    // Make the preview stale without touching the service or its private file.
+    await new Promise((resolve) => blocker.close(resolve));
+    await click("apply");
+    await p
+      .locator("#note")
+      .filter({ hasText: "available ports changed" })
+      .waitFor();
+    assert.ok(
+      (await readFile(file, "utf8")) === before,
+      "stale port review was applied",
+    );
+    assert.ok(await p.locator("#local-auto").isChecked());
+    await click("recheck");
+    await p
+      .locator("#changes:focus")
+      .filter({ hasText: "No ports need to move" })
+      .waitFor();
+    assert.ok(await p.locator('[data-action="apply"]').isDisabled());
+    await p.locator("#local-auto").uncheck();
+    blocker.listen(Number(busy), "127.0.0.1");
+    await once(blocker, "listening");
+    await p.locator("#local-auto").check();
+    await changes.waitFor();
+    await click("apply");
+    await p.locator("#heading").filter({ hasText: "Settings saved" }).waitFor();
+    const after = await readFile(file, "utf8");
+    const moved = String(JSON.parse(cmd("config", "--json")).ports.api);
+    assert.notEqual(moved, busy);
+    assert.ok(Object.keys(generatedKeys(before)).length >= 5);
+    assert.ok(
+      JSON.stringify(generatedKeys(before)) ===
+        JSON.stringify(generatedKeys(after)),
+      "port change rotated credentials",
+    );
+    const saved = p
+      .locator("#form .port-changes li")
+      .filter({ hasText: "API" });
+    assert.ok((await saved.innerText()).includes(busy));
+    assert.equal(await saved.locator("b").innerText(), moved);
+    await capture(p, tag, "saved-ports");
+    const run = p
+      .locator("#form details")
+      .filter({ has: p.locator(".service-links") })
+      .first();
+    await run.locator("summary").first().click();
+    const link = await p
+      .locator(".service-links a")
+      .first()
+      .getAttribute("href");
+    assert.equal(new URL(link).port, moved);
+    await p.locator(".port-help summary").click();
+    assert.match(
+      await p.locator(".port-help").innerText(),
+      /hatch down.*\n.*hatch setup --auto-ports/s,
+    );
+  } finally {
+    if (blocker.listening) blocker.close();
+  }
+}
+
 export async function testStudio(t, browser, hatch, name, width) {
   const temp = await mkdtemp(join(tmpdir(), "hatch-browser-studio-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
@@ -915,9 +1009,9 @@ export async function testStudio(t, browser, hatch, name, width) {
   await ready();
   assert.ok(await p.locator("#notice").isHidden());
   assert.equal(await apiPort.inputValue(), "");
-  await p.locator("#local-start summary").click();
+  await p.locator("#local-start > summary").click();
   assert.match(await p.locator("#local-start").innerText(), /hatch exercise/);
-  await p.locator("#local-start summary").click();
+  await p.locator("#local-start > summary").click();
   assert.ok(await p.locator("#local-settings-sql-max-deliver").isHidden());
   await p.locator("#more-settings summary").click();
   const delivery = p.locator("#local-settings-sql-max-deliver");
@@ -1008,6 +1102,16 @@ export async function testStudio(t, browser, hatch, name, width) {
   await verifyOriginal();
   await p.goto(studio.url);
   await expandedStack(p, click, ready);
+  await resolveBusyPort(
+    t,
+    hatch,
+    join(root, "estimate-plans"),
+    p,
+    allow,
+    ready,
+    click,
+    tag,
+  );
   if (live) await startDispatch(t, hatch, dir, p, allow, keys, tag);
   await clean();
 }

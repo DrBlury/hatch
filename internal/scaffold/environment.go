@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/drblury/hatch/internal/serviceconfig"
 )
@@ -25,7 +26,10 @@ import (
 // only to the local .env and never alter the checked-in project recipe.
 type SetupOptions struct {
 	Ports, Settings, Rotate []string
-	AutoPorts, DryRun       bool
+	// A non-nil list limits an interactive save to the exact keys reviewed.
+	// The OS may assign different free port numbers between preview and save.
+	ReviewedChanges   []string
+	AutoPorts, DryRun bool
 }
 
 type SetupResult struct {
@@ -75,6 +79,9 @@ func (p Project) Configure(dir string, opts SetupOptions) (SetupResult, error) {
 		return result, err
 	}
 	result.Changed = changed
+	if opts.ReviewedChanges != nil && !slices.Equal(opts.ReviewedChanges, changed) {
+		return result, errors.New("the local changes differ from the preview, check available ports and review again")
+	}
 	if opts.DryRun || (!result.Created && !result.Permissions && bytes.Equal(before, after)) {
 		return result, nil
 	}
@@ -260,7 +267,7 @@ func (p Project) configureLocal(values map[string]string, opts SetupOptions, fre
 		}
 		maps.Copy(explicit, local.Ports)
 		if auto {
-			if err = p.allocatePorts(explicit); err != nil {
+			if err = p.allocatePorts(explicit, values); err != nil {
 				return err
 			}
 		}
@@ -302,9 +309,15 @@ func (p Project) applySettings(values, overrides map[string]string) error {
 	return p.validateSettings()
 }
 
+// AddressBusy recognizes a listener collision on POSIX and Winsock.
+func AddressBusy(err error) bool {
+	// WSAEADDRINUSE is distinct from the POSIX compatibility errno.
+	return errors.Is(err, syscall.EADDRINUSE) || runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(10048))
+}
+
 // Keep explicit ports fixed. Probe only during installation or a requested
 // reallocation, never during preview, validation, or routine restarts.
-func (p Project) allocatePorts(fixed map[string]int) error {
+func (p Project) allocatePorts(fixed map[string]int, values map[string]string) error {
 	used := map[int]bool{}
 	for _, port := range fixed {
 		used[port] = true
@@ -319,8 +332,20 @@ func (p Project) allocatePorts(fixed map[string]int) error {
 		if _, ok := fixed[b.ID]; ok {
 			continue
 		}
+		// Compose publishes on IPv4. A native service may also need the
+		// same port on IPv6, including on an IPv6-only loopback bind.
+		var ipv6 bool
+		switch b.ID {
+		case "api", "dashboard":
+			ipv6 = strings.Contains(values["APP_BIND_HOST"], ":")
+		case "metrics":
+			ipv6 = strings.Contains(values["METRICS_BIND_HOST"], ":")
+		}
 		port := p.Port(b.ID)
 		for attempt := 0; ; attempt++ {
+			if attempt > 64 {
+				return fmt.Errorf("no free port for %s", b.ID)
+			}
 			if used[port] {
 				port = 0
 			}
@@ -334,13 +359,22 @@ func (p Project) allocatePorts(fixed map[string]int) error {
 			}
 			listeners = append(listeners, l)
 			port = l.Addr().(*net.TCPAddr).Port
-			if !used[port] {
-				break
+			if used[port] {
+				port = 0
+				continue
 			}
-			if attempt > 64 {
-				return fmt.Errorf("no free port for %s", b.ID)
+			if ipv6 {
+				listener, e := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port)))
+				if e != nil {
+					if !AddressBusy(e) {
+						return fmt.Errorf("cannot check %s on IPv6 loopback, check your bind setting: %w", b.ID, e)
+					}
+					port = 0
+					continue
+				}
+				listeners = append(listeners, listener)
 			}
-			port = 0
+			break
 		}
 		used[port] = true
 		p.Runtime.Ports[b.ID] = port

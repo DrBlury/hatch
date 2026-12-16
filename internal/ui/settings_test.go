@@ -168,6 +168,41 @@ func TestProjectSetupActions(t *testing.T) {
 	}
 }
 
+func TestInteractivePortReview(t *testing.T) {
+	p, err := scaffold.Preset("orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ProjectName, p.Module = "orchard", "orchard"
+	if err = p.ApplyProfile("backend"); err != nil {
+		t.Fatal(err)
+	}
+	p.Runtime.AutoPorts = false
+	p.Runtime.Ports = map[string]int{"api": 8930}
+	m := launcher(t, &p)
+	m.project = p
+	m.options.Preview = func(r Request) ([]string, error) {
+		if r.Setup.ReviewedChanges != nil {
+			t.Error("confirmed before review")
+		}
+		if r.Setup.AutoPorts {
+			return []string{"APP_SERVER_PORT"}, nil
+		}
+		return nil, nil
+	}
+	m.begin("configure", []step{environment, review})
+	chooseRow(t, m, "auto")
+	key(m, tea.KeyCtrlR)
+	if !strings.Contains(m.View(), "8930 → free on save") {
+		t.Fatal(m.View())
+	}
+	key(m, tea.KeyEnter)
+	r := m.request().Setup
+	if !m.confirmed || !r.AutoPorts || !slices.Equal(r.ReviewedChanges, []string{"APP_SERVER_PORT"}) {
+		t.Fatal("missing port review")
+	}
+}
+
 func TestConfigureChangesAreLocalAndReviewed(t *testing.T) {
 	p, err := scaffold.Preset("orders")
 	if err != nil {
@@ -219,7 +254,7 @@ func TestConfigureChangesAreLocalAndReviewed(t *testing.T) {
 	key(m, tea.KeyCtrlR)
 	key(m, tea.KeyEnter)
 	r := m.request().Setup
-	if !m.confirmed || r.AutoPorts || !slices.Equal(r.Rotate, []string{"SESSION_KEY"}) || !slices.Equal(r.Ports, []string{"api=8531"}) || !slices.Equal(r.Settings, []string{"level=error"}) {
+	if !m.confirmed || !slices.Equal(r.ReviewedChanges, m.files) || r.AutoPorts || !slices.Equal(r.Rotate, []string{"SESSION_KEY"}) || !slices.Equal(r.Ports, []string{"api=8531"}) || !slices.Equal(r.Settings, []string{"level=error"}) {
 		t.Fatalf("wrong setup changes: %+v", r)
 	}
 	if p.Port("api") != 8930 || p.Setting("level") != "warn" {

@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -220,6 +222,54 @@ func TestStudioPreviewAndConcurrentCreate(t *testing.T) {
 		if len(env[item.Key]) < 32 || strings.Contains(plan.Recipe, env[item.Key]) {
 			t.Fatal("credential leak")
 		}
+	}
+}
+
+func TestStudioChangedPortReview(t *testing.T) {
+	s, _ := studio(t)
+	in := newPlan()
+	in.Review = parsed(t, invoke(s, "/api/preview", in), 200).Review
+	parsed(t, invoke(s, "/api/apply", in), 200)
+	s.space.ProjectDir = filepath.Join(s.space.Root, in.Create.Name)
+	current, _, e := s.local()
+	if e != nil {
+		t.Fatal(e)
+	}
+	ln, e := net.Listen("tcp4", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	port := ln.Addr().(*net.TCPAddr).Port
+	if _, e = current.Configure(s.space.ProjectDir, scaffold.SetupOptions{Ports: []string{fmt.Sprintf("api=%d", port)}}); e != nil {
+		t.Fatal(e)
+	}
+	path := filepath.Join(s.space.ProjectDir, ".env")
+	before, e := os.ReadFile(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, revision, e := s.local()
+	if e != nil {
+		t.Fatal(e)
+	}
+	edit := request{Setup: &settings{Auto: true, Revision: revision, Settings: []string{"level=warn"}}}
+	plan := parsed(t, invoke(s, "/api/preview", edit), 200)
+	if !slices.Contains(plan.Changes, "APP_SERVER_PORT") {
+		t.Fatal("missing busy API port")
+	}
+	edit.Review = plan.Review
+	if e = ln.Close(); e != nil {
+		t.Fatal(e)
+	}
+	parsed(t, invoke(s, "/api/apply", edit), 409)
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("stale review modified a local file")
+	}
+	edit.Review = parsed(t, invoke(s, "/api/preview", edit), 200).Review
+	saved := parsed(t, invoke(s, "/api/apply", edit), 200)
+	if !saved.Saved || slices.Contains(saved.Changes, "APP_SERVER_PORT") || !slices.Contains(saved.Changes, "LOGGER_LEVEL") {
+		t.Fatal("wrong settings changed after review")
 	}
 }
 

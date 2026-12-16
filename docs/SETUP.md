@@ -71,6 +71,16 @@ hatch config --json
 
 `--auto-ports` keeps available defaults and selects free loopback ports for conflicts. Explicit `--port` values stay fixed. Ports are probed, then released before startup. Another process can still claim one. Stop your stack before reallocating ports so your own services do not appear busy. Hatch updates matching generated connection strings and preserves hand-edited addresses. Check custom URLs separately.
 
+If a project you created earlier fails to start alongside another one, keep the other service running. In this project's folder, stop its console with `q` and use `hatch down` if you started containers here. Choose [**Find available ports** in Studio](STUDIO.md#work-alongside-a-service-that-is-already-running), use **Port conflicts** in `hatch setup -i` or run the following commands.
+
+```sh
+hatch setup --auto-ports --dry-run
+hatch setup --auto-ports
+hatch config
+```
+
+Start the service again with `hatch dev`, adding `--deps` for Compose dependencies. For a containerized service, repeat `hatch stack up`. If a port comes from your shell, change or unset that override first. Setup only changes the local `.env`. It keeps existing credentials unless you explicitly rotate them.
+
 Available port names depend on your project. Run `hatch config` for the active set.
 
 | Component | `--port` names |

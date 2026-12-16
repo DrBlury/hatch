@@ -201,14 +201,23 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request, in request, apply b
 		respond(w, 422, plan)
 		return
 	}
-	digest := s.stamp(in)
+	var reviewed any = in
+	if in.Setup != nil {
+		// Ports are picked on the local machine. A listener might appear
+		// or go away while the user is reviewing the list of affected keys.
+		reviewed = struct {
+			Request request
+			Keys    []string
+		}{in, plan.Changes}
+	}
+	digest := s.stamp(reviewed)
 	if !apply {
 		plan.Review = digest
 		respond(w, 200, plan)
 		return
 	}
 	if !hmac.Equal([]byte(token), []byte(digest)) {
-		reject(w, 409, "Your plan changed. Review it again before saving.")
+		reject(w, 409, "Your plan or available ports changed. Review the changes again before saving.")
 		return
 	}
 	if err := install(); err != nil {
