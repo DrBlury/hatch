@@ -28,7 +28,7 @@ An online shop and a physical store send different requests. Both should trigger
 1. In **Service**, name the project `parcel-desk`. Select **Warehouse reservations**. Set a Go module path if you already know where the code will live.
 2. In **Stack**, keep the local profile. Change **Message transport** to **SQLite** and **Dashboard access** to **Read + SQL replay**. The records database and the message queue are separate choices. Native SQLite needs Go, CGO and a C compiler.
 3. In **Routes**, choose **Add parcel example**. Inspect the two POST routes, the dispatch handler and both consumers. Change the topics to adapt it to another service. The generator checks the wiring before you can create the project.
-4. In **Settings**, keep bearer authentication. Optionally add `SESSION_KEY` as an application secret name. Hatch generates the value on disk. Check the port selections and retry settings.
+4. In **Settings**, keep bearer authentication. Optionally add `SESSION_KEY` as an application secret name. Hatch generates the value on disk. Check the port selections. Expand **Logging, retries & network** to compare [handler retries and SQL deliveries](SETUP.md#choose-how-often-work-can-run). Leaving them at their defaults matches the example.
 5. In **Review**, inspect the file list and secret names. Download `hatch.yaml` to share the plan or choose **Create service** to write the module. The default creation step resolves Go dependencies. If you skip that step, run `go mod tidy` once you have network or module cache access.
 
 ![Two source topics feed Dispatch, which publishes to stock.reserve and audit.orders](../assets/studio-route-map.png)

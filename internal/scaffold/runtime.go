@@ -167,6 +167,14 @@ func (p Project) MinHTTPMessageBytes() int {
 	}
 }
 
+// LocalSettings hides controls that the checked-out service never read.
+// A generated .env.example declares the settings understood by that version.
+func (p Project) LocalSettings(sample map[string]string) Project {
+	_, hasLimit := sample["PROTOFLOW_SQL_MAX_DELIVER"]
+	p.legacySQL = p.SQLTransport() && !hasLimit
+	return p
+}
+
 func (p Project) Options() []Setting {
 	s := []Setting{
 		{"log", "LOGGER", "json"}, {"level", "LOGGER_LEVEL", "info"},
@@ -180,6 +188,14 @@ func (p Project) Options() []Setting {
 		s = append(s, Setting{"metrics-bind", "METRICS_BIND_HOST", "127.0.0.1"})
 	}
 	switch p.Transport {
+	case "sqlite", "postgres":
+		if !p.legacySQL {
+			deliveries := "1"
+			if p.Transport == "postgres" {
+				deliveries = "4"
+			}
+			s = append(s, Setting{"sql-max-deliver", "PROTOFLOW_SQL_MAX_DELIVER", deliveries})
+		}
 	case "kafka":
 		s = append(s, Setting{"kafka-client", "KAFKA_CLIENT_ID", p.ProjectName}, Setting{"kafka-group", "KAFKA_CONSUMER_GROUP", p.ProjectName}, Setting{"kafka-offset", "KAFKA_INITIAL_OFFSET", "oldest"})
 	case "nats", "nats-jetstream":
@@ -197,6 +213,26 @@ func (p Project) Options() []Setting {
 		s = append(s, Setting{"interval", "SIMULATOR_INTERVAL", "5s"})
 	}
 	return s
+}
+
+// SQLAttempts explains a persistent, retryable failure. It excludes lease
+// loss, manual replay and successful forwarding to a separate poison topic.
+func SQLAttempts(retries, deliveries, poison string) string {
+	n, err := strconv.Atoi(retries)
+	count, deliveryErr := strconv.Atoi(deliveries)
+	if err != nil || deliveryErr != nil || count < 1 || count > 16 || n < 0 || n > 1000 {
+		return ""
+	}
+	calls := func(n int) string {
+		if n == 1 {
+			return "1 call"
+		}
+		return fmt.Sprintf("%d calls", n)
+	}
+	if poison != "" {
+		return calls(n+1) + " per delivery if every failure is retryable. Successful poison forwarding ends native retries."
+	}
+	return fmt.Sprintf("%d SQL × %d handler = %s if every failure is retryable. A crash or replay can add work.", count, n+1, calls((n+1)*count))
 }
 
 // SettingChoices is shared by the wizard and recipe validator.
@@ -331,6 +367,12 @@ func (p Project) validateSettings() error {
 			valid = slices.Contains(p.SettingChoices(o.ID), v)
 		case "kafka-client", "kafka-group", "nats-group", "nats-stream":
 			valid = brokerLabel.MatchString(v) && (o.ID != "nats-stream" || !strings.Contains(v, "."))
+		case "sql-max-deliver":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > 16 {
+				return fmt.Errorf("sql-max-deliver must be an integer from 1 to 16, including the first SQL delivery")
+			}
+			valid = true
 		case "body-limit", "retries", "message-limit", "nats-max-deliver":
 			n, err := strconv.Atoi(v)
 			if o.ID == "body-limit" || o.ID == "message-limit" {

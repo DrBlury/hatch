@@ -88,6 +88,12 @@ Open `hatch` inside an orders or example API project and type `/receipt`. Paste 
 
 Use `/diff` in any project to compare generated files and the Protoflow and APIWeaver versions against the current templates. The comparison keeps your files intact. See [updating a service](UPGRADING.md) to review a single file or try a fresh render.
 
+## Review failed deliveries
+
+In a generated service with a SQLite or PostgreSQL message transport and dashboard operations enabled, choose **Dead letters**. You can also run `hatch dlq -i`. Pick the input, use `/` to find a delivery by request, message or queue ID, then press `Enter`. Press `t` to follow the request. The **Reader** role can inspect events and queues. An operator can press `r` and confirm one reviewed delivery by typing its queue ID.
+
+[See all queue controls and replay outcomes](QUEUES.md). The [recovery lab](RECOVERY.md) creates a partial failure you can try safely in a disposable directory.
+
 ## Develop with live logs
 
 Run `hatch dev --deps` to start dependencies and the service together. If dependencies are running already, use `hatch dev`. It compiles the service, runs it in the module root, and watches Go source, API contracts, browser assets, module files and `.env`. It ignores build output, database files and Go test files. A [project-local Go workspace](../CONTRIBUTING.md#test-local-library-changes) also enables rebuilds after APIWeaver and Protoflow edits.

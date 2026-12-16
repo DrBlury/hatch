@@ -12,7 +12,7 @@ Either input triggers dispatch independently. The branches can finish in either 
 
 ## 1. Build the route
 
-Use two terminals in the same empty, disposable directory. You need [Hatch](../README.md), Go 1.26 or newer, CGO, a C compiler and a browser. These shell examples run on macOS and Linux. Everything runs on loopback with SQLite.
+Use two terminals in the same empty, disposable directory. You need [Hatch](../README.md), Go 1.26 or newer, CGO, a C compiler and, for the dashboard path, a browser. These shell examples run on macOS and Linux. Everything runs on loopback with SQLite.
 
 Run these commands in **terminal A**.
 
@@ -31,7 +31,7 @@ hatch add Stock --type json --consume stock.reserve
 hatch add Audit --type json --consume audit.orders
 ```
 
-`--transport sqlite` puts the delivery queues in `queue.db`. Application storage is independent. Replay keeps `POISON_QUEUE` empty so failures reach the native dead-letter queue. Setting `retries=0` skips middleware retries for a quick demonstration.
+`--transport sqlite` puts the delivery queues in `queue.db`. Application storage is independent. Replay keeps `POISON_QUEUE` empty so failures reach the native dead-letter queue. Setting `retries=0` skips middleware retries for a quick demonstration. SQLite defaults to a single native delivery. For the same behavior on PostgreSQL set `--set retries=0,sql-max-deliver=1`. See [delivery limits](SETUP.md#choose-how-often-work-can-run).
 
 ## 2. Simulate an unavailable stock service
 
@@ -104,6 +104,18 @@ If processing is still pending, repeat the trace command. Keep the original requ
 3. Look for **1 waiting for review** on `stock.reserve`. Use **Refresh queue** if needed. The count covers exhausted deliveries, so it can be zero while a handler is still running. Check terminal A for the missing `stock.ready` error.
 4. Record the row’s message ID. Select the correlation ID to inspect all three topics in **Live flow**. The request ID groups the workflow. The stock message ID singles out the failed delivery.
 
+### Inspect from the terminal
+
+The [terminal queue tools](QUEUES.md) work without a browser. In terminal B run the following commands while stock is still unavailable.
+
+```sh
+hatch dlq
+hatch dlq list stock.reserve --correlation-id "$web_id" --json
+hatch dlq -i
+```
+
+Open `stock.reserve`, then select the waiting row and press `t` to see its trace. Record the stock message ID. Press `q` to return to the shell.
+
 ## 4. Recover just the stock branch
 
 In terminal B, restore the simulated dependency.
@@ -112,7 +124,11 @@ In terminal B, restore the simulated dependency.
 touch stock.ready
 ```
 
-Return to **Dead letters**, choose **Lock console**, then unlock with the value of `PROTOFLOW_OPERATIONS_TOKEN`. Check that the role is **Operator**. Select `stock.reserve`, choose **Review** and verify the topic, queue ID, message ID and correlation ID. Choose **Replay message** once.
+Use **one** of the following options.
+
+**Terminal** — Run `hatch dlq -i`, select `stock.reserve` and inspect the row. Press `r`, type its displayed queue ID and press `Enter`. Press `t` to follow the request. Press `q` to return to your shell. For a scriptable preview and the separate confirmation command, see [review from a shell](QUEUES.md#review-a-single-delivery-from-a-shell).
+
+**Browser** — Return to **Dead letters**, choose **Lock console**, then unlock with the value of `PROTOFLOW_OPERATIONS_TOKEN`. Check that the role is **Operator**. Select `stock.reserve`, choose **Review** and verify the topic, queue ID, message ID and correlation ID. Choose **Replay message** once.
 
 **All queues clear** means the row has left the dead-letter queue. The worker may still be processing it. Check the original trace before declaring success.
 
@@ -149,7 +165,7 @@ hatch status --wait 30s
 hatch trace "$shop_id" --json
 ```
 
-Expect an empty `items` array and a nonzero exit from the trace command. Each process keeps its last 512 observations in memory. Refresh the dashboard and unlock again. SQLite still holds the failed row, including its original message and correlation IDs.
+Expect an empty `items` array and a nonzero exit from the trace command. Each process keeps its last 512 observations in memory. Run `hatch dlq list stock.reserve --correlation-id "$shop_id"` or refresh the dashboard and unlock again. SQLite still holds the failed row, including its original message and correlation IDs.
 
 ```sh
 mv stock.paused stock.ready

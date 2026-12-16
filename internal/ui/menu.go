@@ -92,6 +92,9 @@ func homeItems(p *scaffold.Project) []item {
 		add("config", "View configuration", "Check ports, settings and credential names. Values stay private.")
 		add("setup", "Configure environment", "Edit .env ports and settings, generate missing credentials or rotate app secrets.")
 		add("live", "Check running stack", "Probe the running API and local dependencies.")
+		if p.WebUIEnabled && p.Operations() != "off" && p.SQLTransport() {
+			add("dlq", "Dead letters", "Find failed deliveries by topic, request or message and review one at a time.")
+		}
 		add("diff", "Compare templates", "Review changed files and library versions without updating this project.")
 		if p.Submissions() {
 			add("receipt", "Check a receipt", "Look up an existing submission by ID or path. Only sends GET requests.")

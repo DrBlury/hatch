@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -54,7 +55,7 @@ func runtimeFlags(cmd *cobra.Command, opts *scaffold.SetupOptions) {
 	f.BoolVar(&opts.AutoPorts, "auto-ports", false, "Pick free local ports when defaults are busy")
 	f.StringArrayVar(&opts.Settings, "set", nil, "Change runtime settings, e.g. level=debug,retries=3,nats-ack-wait=1m (hatch config lists active settings)")
 	complete(cmd, "port", []string{"api=", "dashboard=", "metrics=", "broker=", "db=", "kv=", "smtp=", "mailpit=", "s3-api=", "s3=", "adminer=", "redis-commander=", "jaeger=", "otlp=", "prometheus=", "grafana="})
-	complete(cmd, "set", []string{"log=", "level=", "cors=", "poison-queue=", "retries=", "retry-initial=", "retry-max=", "timeout=", "body-limit=", "interval=", "bind=", "metrics-bind=", "message-limit=", "nats-stream=", "nats-group=", "nats-ack-wait=", "nats-max-deliver=", "kafka-group=", "kafka-client=", "kafka-offset="})
+	complete(cmd, "set", []string{"log=", "level=", "cors=", "poison-queue=", "retries=", "sql-max-deliver=", "retry-initial=", "retry-max=", "timeout=", "body-limit=", "interval=", "bind=", "metrics-bind=", "message-limit=", "nats-stream=", "nats-group=", "nats-ack-wait=", "nats-max-deliver=", "kafka-group=", "kafka-client=", "kafka-offset="})
 }
 
 func setupCmd() *cobra.Command {
@@ -113,9 +114,30 @@ func configureInteractive(cmd *cobra.Command, dir string, p scaffold.Project, dr
 	return ui.Setup(local, fresh, options)
 }
 
+func localControls(dir string, p scaffold.Project) scaffold.Project {
+	if !p.SQLTransport() {
+		return p
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return p.LocalSettings(nil)
+	}
+	defer func() { _ = root.Close() }()
+	raw, err := readDiffFile(root, ".env.example")
+	if err != nil {
+		return p.LocalSettings(nil)
+	}
+	sample, err := serviceconfig.ParseEnv(".env.example", bytes.NewReader(raw))
+	if err != nil {
+		return p.LocalSettings(nil)
+	}
+	return p.LocalSettings(sample)
+}
+
 // Project the file's allowlisted, validated settings into the editor. Do not
 // copy environment values into the recipe or read ambient shell overrides.
 func setupProject(dir string, p scaffold.Project) (scaffold.Project, bool, error) {
+	p = localControls(dir, p)
 	name := filepath.Join(dir, ".env")
 	info, err := os.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
@@ -270,6 +292,7 @@ func configCmd() *cobra.Command {
 }
 
 func showConfig(cmd *cobra.Command, dir string, p scaffold.Project, machine bool) error {
+	p = localControls(dir, p)
 	path := filepath.Join(dir, ".env")
 	cfg, err := effectiveConfig(path, false)
 	if err != nil {
@@ -315,6 +338,9 @@ func showConfig(cmd *cobra.Command, dir string, p scaffold.Project, machine bool
 			value = "off"
 		}
 		cmd.Printf("  %-18s %s\n", s.ID, value)
+	}
+	if detail := scaffold.SQLAttempts(settings["retries"], settings["sql-max-deliver"], settings["poison-queue"]); detail != "" {
+		cmd.Println("  " + detail)
 	}
 	if len(links) > 0 {
 		cmd.Println(ui.Heading("Local addresses"))

@@ -106,6 +106,7 @@ func (p Project) localEnvironment(sample, existing []byte, opts SetupOptions) ([
 	if err != nil {
 		return nil, nil, err
 	}
+	p = p.LocalSettings(defaults)
 	_, managed := defaults["COMPOSE_PROJECT_NAME"]
 	fresh := existing == nil
 	if fresh {
@@ -283,6 +284,9 @@ func (p Project) configureLocal(values map[string]string, opts SetupOptions, fre
 func (p Project) applySettings(values, overrides map[string]string) error {
 	if len(overrides) == 0 {
 		return nil
+	}
+	if _, ok := overrides["sql-max-deliver"]; ok && p.legacySQL {
+		return errors.New("this older service does not read sql-max-deliver, generate a fresh copy from hatch.yaml and compare its configuration before upgrading")
 	}
 	p.Runtime.Settings = maps.Clone(overrides)
 	for _, s := range p.Options() {

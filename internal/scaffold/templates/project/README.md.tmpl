@@ -114,13 +114,17 @@ For **Dead letters**, choose a subscribed SQL topic. The read key can inspect th
 {{else if .SQLTransport}}
 The read key can inspect native SQL dead letters. A configured poison topic receives forwarded messages separately. Set `poison-queue=off` for native failure handling.
 {{end}}
+{{if .SQLTransport}}
+Run `hatch dlq` for counts or `hatch dlq -i` for the terminal console. Choose an input and press `/` to search by correlation, message or queue ID. Press `t` on a delivery to follow the request.{{if eq .Operations "replay"}} After checking for partial writes, press `r` to review one replay. The shell command `hatch dlq replay <topic> <queue-id>` is a preview until you supply the reviewed revision with `--confirm`.{{end}} See the [queue guide](https://github.com/DrBlury/hatch/blob/main/docs/QUEUES.md).
+{{end}}
 Run `hatch trace <correlation-id>` here to see the same events in a terminal. Add `--follow --timeout 15s` to keep watching or `--json` to export a snapshot.{{if or .Submissions .Scenario}} Use the saved receipt’s `correlation_id` to find the original submission.{{end}} Review identifiers before sharing a trace.
 
 Rotate a key with `hatch secrets rotate PROTOFLOW_OPERATIONS_READ_TOKEN` and restart the service. Keep the token out of URLs and shared screenshots.
 {{end}}
 ## Configuration and storage
 
-- Change transport settings, logging and retries in `.env`. {{if eq .Operations "replay"}}Leave `POISON_QUEUE` empty so failures reach the native queue.{{else}}Use `hatch setup --set poison-queue=events.failed` for a separate failure topic.{{end}} Keep credentials out of Git.
+{{if .SQLTransport}}- `PROTOFLOW_RETRY_MAX_RETRIES` controls extra handler calls inside each delivery. `PROTOFLOW_SQL_MAX_DELIVER` includes the initial delivery and allows 1 through 16 SQL deliveries. Use `hatch config` to check both. Successful poison forwarding ends native retries. [Compare retry settings](https://github.com/DrBlury/hatch/blob/main/docs/SETUP.md#choose-how-often-work-can-run).
+{{end}}- Change transport settings, logging and retries in `.env`. {{if eq .Operations "replay"}}Leave `POISON_QUEUE` empty so failures reach the native queue.{{else}}Use `hatch setup --set poison-queue=events.failed` for a separate failure topic.{{end}} Keep credentials out of Git.
 {{if .WithAPIWeaver}}- For a local web frontend, run `hatch setup --set cors=http://localhost:5173` with the exact origin. Use `cors=off` to return to same-origin access.
 {{end -}}
 {{if eq .Transport "channel"}}- The in-process bus delivers to running subscribers. Queued work does not survive a restart.

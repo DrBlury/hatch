@@ -77,7 +77,10 @@ async function capture(p, tag, when) {
   await p.screenshot({
     path: join(captures, tag + "-" + when + ".png"),
     caret: "initial",
-    fullPage: when !== "protobuf" && !(await p.locator("dialog[open]").count()),
+    fullPage:
+      when !== "protobuf" &&
+      when !== "attempts" &&
+      !(await p.locator("dialog[open]").count()),
   });
 }
 const bearer = (token) => ({ Authorization: "Bearer " + token });
@@ -680,9 +683,21 @@ export async function testStudio(t, browser, hatch, name, width) {
   await click("next");
   const queue = p.locator("#runtime-settings-poison-queue");
   await p.locator("#active-settings summary").click();
+  assert.equal(
+    await p.locator("#runtime-settings-sql-max-deliver").inputValue(),
+    "1",
+  );
+  assert.match(
+    await p.locator("#sql-attempts").innerText(),
+    /1 SQL delivery × 6 handler calls = 6 calls/,
+  );
   assert.ok(await queue.isDisabled());
   await p.locator("#runtime-operations").selectOption("read");
   await queue.fill("orders.failed");
+  assert.match(
+    await p.locator("#sql-attempts").innerText(),
+    /poison forwarding/,
+  );
   await ready();
   await p.locator("#runtime-operations").selectOption("replay");
   await ready();
@@ -800,6 +815,28 @@ export async function testStudio(t, browser, hatch, name, width) {
   await ready();
   assert.ok(await p.locator("#notice").isHidden());
   assert.equal(await apiPort.inputValue(), "");
+  const delivery = p.locator("#local-settings-sql-max-deliver");
+  await delivery.fill("17");
+  await p
+    .locator('#local-settings-sql-max-deliver[aria-invalid="true"]')
+    .waitFor();
+  await p.locator("#note").filter({ hasText: "1 to 16" }).waitFor();
+  assert.ok(await p.locator('[data-action="apply"]').isDisabled());
+  await delivery.fill("2");
+  await p.locator("#local-settings-retries").fill("1");
+  await ready();
+  assert.match(
+    await p.locator("#sql-attempts").innerText(),
+    /2 SQL deliveries × 2 handler calls = 4 calls/,
+  );
+  await p
+    .locator("#changes")
+    .filter({ hasText: "PROTOFLOW_SQL_MAX_DELIVER" })
+    .waitFor();
+  await p
+    .locator(".delivery-settings")
+    .evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await capture(p, tag, "attempts");
   await p.locator("#local-settings-level").selectOption("debug");
   await p.locator("#changes").filter({ hasText: "LOGGER_LEVEL" }).waitFor();
   await capture(p, tag, "local");
@@ -812,7 +849,13 @@ export async function testStudio(t, browser, hatch, name, width) {
   await Promise.all(audit);
   assert.ok(
     (await read(".env")) ===
-      original.replace("LOGGER_LEVEL=info", "LOGGER_LEVEL=debug"),
+      original
+        .replace("LOGGER_LEVEL=info", "LOGGER_LEVEL=debug")
+        .replace("PROTOFLOW_SQL_MAX_DELIVER=1", "PROTOFLOW_SQL_MAX_DELIVER=2")
+        .replace(
+          "PROTOFLOW_RETRY_MAX_RETRIES=5",
+          "PROTOFLOW_RETRY_MAX_RETRIES=1",
+        ),
     "local save changed more than the chosen setting",
   );
   assert.equal(await read("hatch.yaml"), yaml);

@@ -359,6 +359,7 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 		p.IOFile = required("IO_FILE")
 	case "sqlite":
 		p.SQLiteFile = required("SQLITE_FILE")
+		p.SQLMaxDeliver = integer("PROTOFLOW_SQL_MAX_DELIVER", 1, 1, 16)
 	case "nats", "nats-jetstream":
 		p.NATSURL = get("NATS_URL", "")
 		p.NATSConsumerGroup = get("NATS_CONSUMER_GROUP", "")
@@ -373,6 +374,7 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 		checkURL("RABBITMQ_URL", p.RabbitMQURL, "amqp", "amqps")
 	case "postgres":
 		p.PostgresURL = get("POSTGRES_URL", "")
+		p.SQLMaxDeliver = integer("PROTOFLOW_SQL_MAX_DELIVER", 4, 1, 16)
 		checkURL("POSTGRES_URL", p.PostgresURL, "postgres", "postgresql")
 	case "kafka":
 		p.KafkaBrokers = strings.FieldsFunc(required("KAFKA_BROKERS"), func(r rune) bool { return r == ' ' || r == ',' })

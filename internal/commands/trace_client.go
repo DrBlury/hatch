@@ -36,17 +36,22 @@ var (
 )
 
 type traceClient struct {
-	address string
-	id      string
-	token   string
-	private []string
-	client  http.Client
+	address  string
+	id       string
+	token    string
+	operator string
+	private  []string
+	client   *http.Client
 }
 
 func projectTrace(ctx context.Context, id string) (*traceClient, error) {
+	return projectDashboard(ctx, id, "trace")
+}
+
+func projectDashboard(ctx context.Context, id, command string) (*traceClient, error) {
 	dir, err := findProjectRoot()
 	if err != nil {
-		return nil, errors.New("run hatch trace inside a generated service")
+		return nil, errors.New("run hatch " + command + " inside a generated service")
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -60,6 +65,9 @@ func projectTrace(ctx context.Context, id string) (*traceClient, error) {
 	p, err := scaffold.DecodeProject(recipe)
 	if err != nil || p.Validate() != nil {
 		return nil, errTraceSettings
+	}
+	if command == "dlq" && (p.Operations() == "off" || !p.WebUIEnabled || !p.SQLTransport()) {
+		return nil, errQueueUnavailable
 	}
 	if p.Operations() == "off" || !p.WebUIEnabled {
 		return nil, errTraceDisabled
@@ -106,11 +114,14 @@ func newTraceClient(ctx context.Context, dir string, p scaffold.Project, values 
 	cfg = publishedConfig(ctx, dir, cfg)
 	client := &traceClient{
 		address: scaffold.LoopbackAddress(cfg.Protoflow.HTTPBindHost, port), id: id, token: token,
-		client: http.Client{
+		client: &http.Client{
 			Timeout:       4 * time.Second,
 			Transport:     &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 32 << 10},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
+	}
+	if p.Operations() == "replay" && operator != reader && operator != get("HATCH_API_TOKEN", "") && len(operator) >= 32 && len(operator) <= 256 && strings.IndexFunc(operator, func(r rune) bool { return r < 33 || r > 126 }) < 0 {
+		client.operator = operator
 	}
 	keys := []string{"HATCH_API_TOKEN", traceReader, traceOperator}
 	for _, s := range p.Secrets() {
@@ -138,24 +149,49 @@ func (c *traceClient) sensitive(s string) bool {
 	return false
 }
 
-func (c *traceClient) read(ctx context.Context) ([]traceEvent, error) {
-	endpoint := "http://" + c.address + "/api/events?limit=" + strconv.Itoa(traceLimit) + "&correlation_id=" + url.QueryEscape(c.id)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+// Replies are local, bounded and never forwarded verbatim. Keep POST
+// requests bodyless, non-redirecting and without any retry middleware.
+func (c *traceClient) dashboard(ctx context.Context, method, path, credential string) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+c.address+path, nil)
 	if err != nil {
-		return nil, errTraceSettings
+		return nil, 0, errTraceSettings
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+credential)
 	req.Header.Set("Accept", "application/json")
 	res, err := c.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, 0, ctx.Err()
 		}
-		return nil, errors.New("the local dashboard did not respond, check hatch status")
+		return nil, 0, errors.New("the local dashboard did not respond, check hatch status")
 	}
 	defer func() { _ = res.Body.Close() }()
-	switch res.StatusCode {
+	if res.StatusCode != http.StatusOK {
+		return nil, res.StatusCode, nil
+	}
+	content, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if err != nil || content != "application/json" || res.ContentLength > traceBytes {
+		return nil, res.StatusCode, errTraceResponse
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, traceBytes+1))
+	if err != nil && ctx.Err() != nil {
+		return nil, res.StatusCode, ctx.Err()
+	}
+	if err != nil || len(data) > traceBytes {
+		return nil, res.StatusCode, errTraceResponse
+	}
+	return data, res.StatusCode, nil
+}
+
+func (c *traceClient) read(ctx context.Context) ([]traceEvent, error) {
+	endpoint := "/api/events?limit=" + strconv.Itoa(traceLimit) + "&correlation_id=" + url.QueryEscape(c.id)
+	data, status, err := c.dashboard(ctx, http.MethodGet, endpoint, c.token)
+	if err != nil {
+		return nil, err
+	}
+	switch status {
 	case http.StatusOK:
+		return c.decode(data)
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return nil, errors.New("the dashboard denied trace access, check hatch setup and restart the service after rotating credentials")
 	case http.StatusNotFound:
@@ -163,20 +199,8 @@ func (c *traceClient) read(ctx context.Context) ([]traceEvent, error) {
 	case http.StatusServiceUnavailable, http.StatusTooManyRequests:
 		return nil, errors.New("the local dashboard is temporarily unavailable, retry later")
 	default:
-		return nil, fmt.Errorf("the local dashboard returned HTTP %d", res.StatusCode)
+		return nil, fmt.Errorf("the local dashboard returned HTTP %d", status)
 	}
-	content, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if err != nil || content != "application/json" || res.ContentLength > traceBytes {
-		return nil, errTraceResponse
-	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, traceBytes+1))
-	if err != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if err != nil || len(data) > traceBytes {
-		return nil, errTraceResponse
-	}
-	return c.decode(data)
 }
 
 // Never pass response text through to the terminal or JSON export. Parse

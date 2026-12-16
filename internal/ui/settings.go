@@ -109,7 +109,7 @@ var portTitles = map[string]string{
 
 var settingTitles = map[string]string{
 	"cors": "Browser origins", "poison-queue": "Poison queue",
-	"message-limit": "HTTP event limit", "log": "Log format", "level": "Log level", "retries": "Retries", "retry-initial": "First retry", "retry-max": "Max retry delay", "timeout": "API timeout", "body-limit": "Body limit (B)", "interval": "Simulator period",
+	"message-limit": "HTTP event limit", "log": "Log format", "level": "Log level", "retries": "Handler retries", "sql-max-deliver": "SQL deliveries", "retry-initial": "First retry", "retry-max": "Max retry delay", "timeout": "API timeout", "body-limit": "Body limit (B)", "interval": "Simulator period",
 	"bind": "Listen address", "metrics-bind": "Metrics address", "kafka-offset": "Kafka offset", "nats-stream": "Stream name", "nats-group": "Consumer group", "nats-ack-wait": "Ack window", "nats-max-deliver": "Max deliveries", "kafka-group": "Kafka group", "kafka-client": "Kafka client",
 }
 
@@ -118,7 +118,8 @@ var settingNotes = map[string]string{
 	"poison-queue":     "Send failed messages here after retries. Use off to disable.",
 	"message-limit":    "Maximum size of a broker message in bytes, up to 64 MiB.",
 	"body-limit":       "Maximum HTTP body in bytes, up to 64 MiB.",
-	"retries":          "How many times to retry a failed event. Use 0 to disable retries.",
+	"retries":          "Extra handler attempts per delivery. Use 0 to disable middleware retries.",
+	"sql-max-deliver":  "1–16 SQL deliveries including the first. A successful poison forward ends delivery.",
 	"timeout":          "Maximum time for each HTTP request, such as 30s.",
 	"interval":         "Time between simulated events, such as 2s or 1m.",
 	"retry-initial":    "Delay before retrying an event, such as 500ms.",
@@ -210,6 +211,11 @@ func (m *wizard) environmentItems() []item {
 			title = opt.ID
 		}
 		note := settingNotes[opt.ID]
+		if opt.ID == "sql-max-deliver" || opt.ID == "retries" {
+			if info := scaffold.SQLAttempts(p.Setting("retries"), p.Setting("sql-max-deliver"), p.Setting("poison-queue")); info != "" {
+				note += " " + info
+			}
+		}
 		if opt.ID == "message-limit" && p.Scenario != "" {
 			note = fmt.Sprintf("Allow %d bytes to 64 MiB per event, including journal fields.", p.MinHTTPMessageBytes())
 		}

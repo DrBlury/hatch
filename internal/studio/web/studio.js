@@ -221,6 +221,8 @@ import { compareBundles } from "./compare.js";
         ports.find((el) => el?.value)
       );
     }
+    if (message.includes("sql-max-deliver must"))
+      return $(prefix + "settings-sql-max-deliver");
     const setting = message.match(/invalid ([\w-]+) setting/);
     if (setting) return $(prefix + "settings-" + setting[1]);
     if (message.includes("space-separated origins"))
@@ -320,7 +322,7 @@ import { compareBundles } from "./compare.js";
           (sample) => !rows.some((r) => r.name === sample.name),
         );
         p[k] = [...added, ...rows.slice(dropSamples ? 1 : 0)];
-      } else p[k] = keep ? rows : p[k] ?? [];
+      } else p[k] = keep ? rows : (p[k] ?? []);
     }
     p.runtime.secrets = keep ? last.runtime.secrets : [];
     p.runtime.ports = {};
@@ -776,7 +778,8 @@ import { compareBundles } from "./compare.js";
     log: "Log format",
     level: "Log level",
     "poison-queue": "Poison queue",
-    retries: "Retries",
+    retries: "Handler retries",
+    "sql-max-deliver": "SQL deliveries",
     "retry-initial": "Initial delay",
     "retry-max": "Maximum delay",
     bind: "Server bind address",
@@ -796,6 +799,57 @@ import { compareBundles } from "./compare.js";
     replay
       ? "SQL replay keeps forwarding off so failed messages stay in the database."
       : "Clear to disable forwarding after retries.";
+  function sqlAttempts(retry, total, poison) {
+    if (
+      !/^\+?\d+$/.test(retry) ||
+      !/^\+?\d+$/.test(total) ||
+      Number(retry) > 1000 ||
+      Number(total) < 1 ||
+      Number(total) > 16
+    ) {
+      return "Choose 1–16 SQL deliveries and 0–1000 handler retries.";
+    }
+    const calls = Number(retry) + 1,
+      deliveries = Number(total);
+    const perDelivery =
+      calls === 1 ? "1 handler call" : calls + " handler calls";
+    if (poison.trim())
+      return (
+        perDelivery +
+        " per delivery if every attempt fails. Successful poison forwarding ends native retries."
+      );
+    return (
+      deliveries +
+      " SQL " +
+      (deliveries === 1 ? "delivery" : "deliveries") +
+      " × " +
+      perDelivery +
+      " = " +
+      deliveries * calls +
+      " " +
+      (deliveries * calls === 1 ? "call" : "calls") +
+      " before dead letters. A crash or manual replay can add work."
+    );
+  }
+  function showAttempts() {
+    const target = $("sql-attempts");
+    if (!target) return;
+    const prefix = mode === "edit" ? "local-settings-" : "runtime-settings-";
+    target.textContent = sqlAttempts(
+      $(prefix + "retries").value,
+      $(prefix + "sql-max-deliver").value,
+      $(prefix + "poison-queue").value,
+    );
+  }
+  function deliveryCard(fields, edit) {
+    if (!fields.some((f) => f.id === "sql-max-deliver")) return "";
+    const data = edit ? local : draft.runtime;
+    const get = (id) =>
+      data.settings?.[id] ?? fields.find((f) => f.id === id)?.value ?? "";
+    const replay =
+      (edit ? catalog.local.operations : draft.runtime.operations) === "replay";
+    return `<aside class="sql-attempts"><strong>If every failure is retryable</strong><span id="sql-attempts" aria-live="polite">${esc(sqlAttempts(get("retries"), get("sql-max-deliver"), replay ? "" : get("poison-queue")))}</span></aside>`;
+  }
   function settingsFields() {
     const edit = mode === "edit";
     const all = edit ? catalog.local.fields : plan?.fields || [];
@@ -815,18 +869,43 @@ import { compareBundles } from "./compare.js";
           ? "Space-separated origins. Clear to turn off."
           : f.id === "poison-queue"
             ? queueHint(replay)
-            : f.key;
+            : f.id === "sql-max-deliver"
+              ? "1–16 total deliveries, including the first."
+              : f.id === "retries"
+                ? "Extra handler attempts per delivery. Use 0 to disable."
+                : f.key;
       return text(
         path,
         label,
-        disabled ? "" : override ?? (f.port ? "" : f.value),
+        disabled ? "" : (override ?? (f.port ? "" : f.value)),
         disabled ? "Off" : f.value || "Off",
         // Let validation reject a six-digit paste instead of truncating it
         // to an unintended (and potentially valid) five-digit port.
-        { hint, disabled, port: f.port, max: f.port ? 32 : 2048 },
+        {
+          hint,
+          disabled,
+          port: f.port,
+          full: hasSQL && f.id === "poison-queue",
+          max: f.port ? 32 : 2048,
+        },
       );
     };
     const ports = all.filter((f) => f.port);
+    const policy = [
+      "retries",
+      "sql-max-deliver",
+      "retry-initial",
+      "retry-max",
+      "poison-queue",
+    ];
+    const hasSQL = all.some((f) => f.id === "sql-max-deliver");
+    const retryFields = hasSQL
+      ? policy.map((id) => all.find((f) => f.id === id)).filter(Boolean)
+      : [];
+    const others = all.filter((f) => !f.port && !retryFields.includes(f));
+    const delivery = hasSQL
+      ? `<section class="delivery-settings" aria-label="Delivery policy"><div class="fields">${retryFields.map(set).join("")}</div>${deliveryCard(all, edit)}</section>`
+      : "";
     const auto = edit ? local.auto : draft.runtime.auto_ports;
     return `${
       ports.length
@@ -837,10 +916,7 @@ import { compareBundles } from "./compare.js";
         : ""
     }
  <details ${edit ? "open" : ""}><summary>Logging, retries & network</summary>
- <div class="fields">${all
-   .filter((f) => !f.port)
-   .map(set)
-   .join("")}</div></details>`;
+ ${delivery}<div class="fields">${others.map(set).join("")}</div></details>`;
   }
   function settings() {
     const d = draft;
@@ -1260,7 +1336,7 @@ import { compareBundles } from "./compare.js";
       queue.placeholder = replay ? "Off" : "messages-poison";
       queue.value = replay
         ? ""
-        : r.settings["poison-queue"] ?? queue.placeholder;
+        : (r.settings["poison-queue"] ?? queue.placeholder);
       queue.closest("label").querySelector(".hint").textContent =
         queueHint(replay);
     }
@@ -1303,6 +1379,7 @@ import { compareBundles } from "./compare.js";
             (!d.transport.startsWith("nats") ||
               (id !== "nats-group" && d.transport === "nats"))) ||
           (id.startsWith("kafka-") && d.transport !== "kafka") ||
+          (id === "sql-max-deliver" && !sql()) ||
           (id === "message-limit" && d.transport !== "http") ||
           (!f.api && ["cors", "body-limit", "timeout"].includes(id)) ||
           (id === "interval" && !f.simulator) ||
@@ -1319,6 +1396,7 @@ import { compareBundles } from "./compare.js";
       path = el.dataset.path;
     if (!path || el.type === "checkbox" || el.tagName === "SELECT") return;
     mutate(path, el.value);
+    if (path.includes(".settings.")) showAttempts();
     if (index === 2) updateEndpoint(path);
     if (path === "name")
       $("module").placeholder = el.value || "Defaults to service name";
@@ -1342,6 +1420,7 @@ import { compareBundles } from "./compare.js";
         render(false, el.id);
       } else if (index === 1) render(false, el.id);
     }
+    showAttempts();
     schedule(true);
   });
   const demo = () => {

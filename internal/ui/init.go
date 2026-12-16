@@ -353,7 +353,7 @@ func (m *wizard) chooseHome(id string) error {
 		m.begin(id, []step{review})
 	case "stack":
 		m.begin(id, []step{stack, review})
-	case "studio", "doctor", "inspect", "dev", "dev-deps", "setup", "config", "live", "diff":
+	case "dlq", "studio", "doctor", "inspect", "dev", "dev-deps", "setup", "config", "live", "diff":
 		m.action = id
 		m.confirmed = true
 	case "quit":

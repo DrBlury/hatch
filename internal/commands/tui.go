@@ -104,6 +104,9 @@ func launch(cmd *cobra.Command, _ []string) error {
 		sub = doctorCmd()
 	case "live":
 		sub = statusCmd()
+	case "dlq":
+		sub = dlqCmd()
+		args = []string{"--interactive"}
 	case "smoke":
 		sub = smokeCmd()
 	case "exercise":

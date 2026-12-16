@@ -84,7 +84,8 @@ The same `--set` flags work on `init` and `setup`. Use positive Go durations up 
 | Scope | Options | Example |
 | --- | --- | --- |
 | Logging | `log`, `level` | `--set log=pretty,level=debug` |
-| Event retries | `retries`, `retry-initial`, `retry-max` | `--set retries=3,retry-initial=250ms,retry-max=4s` |
+| SQL message transport | `sql-max-deliver` | `--set sql-max-deliver=2` |
+| Handler retries | `retries`, `retry-initial`, `retry-max` | `--set retries=3,retry-initial=250ms,retry-max=4s` |
 | Failed events | `poison-queue` | `--set poison-queue=orders.failed` |
 | Browser origins | `cors` | `--set cors=http://localhost:5173` |
 | Application API | `timeout`, `body-limit` | `--set timeout=10s,body-limit=2097152` |
@@ -97,7 +98,30 @@ The same `--set` flags work on `init` and `setup`. Use positive Go durations up 
 
 For a frontend running on another port, set the exact origin including the scheme. Use `hatch setup --set 'cors=http://localhost:5173 https://app.example.org'` to allow two origins. Do not include paths, credentials or wildcards. Browser clients can read `Location` and `ETag` and send `If-Match` on updates. Set `cors=off` for the default same-origin behavior. This setting does not replace bearer authentication.
 
-Hatch sends failures to `messages-poison` after retries. Use `poison-queue=off` to leave failed messages to the transport. The retry delay grows from `retry-initial` up to `retry-max`. Set `retries=0` to disable retries. Allow enough time for processing and retries before a JetStream message is eligible for redelivery. A new consumer group has its own delivery history. Kafka accepts `oldest` or `newest` for a group without committed offsets.
+### Choose how often work can run
+
+Two settings affect a failed handler. **Handler retries** (`retries`) are additional calls within one delivery. **SQL deliveries** (`sql-max-deliver`) count the initial delivery and subsequent deliveries after negative acknowledgements. A retryable failure can invoke a handler several times, while the dashboard records one outcome per delivery.
+
+| Handler retries | SQL deliveries | Calls when every attempt fails with a retryable error | Native redeliveries |
+| --- | --- | --- | --- |
+| 0 | 1 | 1 | 0 |
+| 1 | 2 | 4 | 1 |
+| 0 | 4 | 4 | 3 |
+
+The table assumes normal worker ownership, no manual replay and no poison forwarding. Use the same configuration for workers on the same queue. A crash or lost lease can cause additional work. Keep external effects safe to repeat.
+
+```sh
+hatch init dispatch --from example:parcel-desk --set retries=1,sql-max-deliver=2
+cd dispatch
+hatch config
+hatch setup --set retries=0,sql-max-deliver=1 --dry-run
+```
+
+Set `sql-max-deliver` from 1 through 16 on native SQL transports. New services keep the usual defaults of **one** delivery for SQLite and **four** for PostgreSQL. `retries=0` disables only the generated handler retry middleware. A service that should stop on its first negative acknowledgement needs `sql-max-deliver=1`. Select `--operations replay` or set `poison-queue=off` for native handling. The normal forwarding target is `messages-poison`. Successful forwarding acknowledges the original message and ends native redelivery.
+
+In **Hatch Studio**, open **Logging, retries & network** to see how the two numbers combine. In the terminal, choose **Configure environment** or run `hatch setup -i`. Settings on a checkout update only the private `.env`. A service generated before this control existed needs the new config reader and Protoflow dependency. Generate a separate copy with `hatch init upgrade --from hatch.yaml` and compare the code before migrating. Preserve your hand-written changes, credentials and data.
+
+The handler retry delay grows from `retry-initial` up to `retry-max`. The [SQL transport schedules redelivery independently](https://github.com/DrBlury/protoflow/blob/main/docs/configuration/README.md#sql-delivery-limits). Allow enough time for processing and retries before a JetStream message is eligible for redelivery. A new consumer group has its own delivery history. Kafka accepts `oldest` or `newest` for a group without committed offsets.
 
 ## Follow messages and handle dead letters
 
@@ -115,7 +139,7 @@ hatch init dispatch --profile local --transport sqlite --operations replay --dev
 
 1. From another terminal, enter `dispatch` and run `hatch config`. Open the dashboard and unlock **Live flow** with the read key from `.env`. The dashboard page and `/api/handlers` are public on this listener. Keep it private.
 2. Run `hatch request POST /orders -i --wait -d '{"sku":"glaze","quantity":2,"unit_price_cents":1299}'`. Follow the submission’s `X-Request-ID` in the browser or use [`hatch trace`](TRACE.md). Each process keeps up to 512 recent observations in memory. Payloads are excluded. Review identifiers before sharing exports.
-3. For an exhausted delivery, open **Dead letters** and select the original subscription. A healthy service can have an empty queue. Check the handler, dependency and logs before retrying. To practise with a deliberate failure, [run Hatch’s stock and audit lab](RECOVERY.md) or use [Protoflow’s disposable parcel demo](https://github.com/DrBlury/protoflow/blob/main/docs/operations.md).
+3. For an exhausted delivery on a native SQL message transport, run [`hatch dlq -i`](QUEUES.md) or open **Dead letters** and select the original subscription. A healthy service can have an empty queue. Check the handler, dependency and logs before retrying. To practise with a deliberate failure, [run Hatch’s stock and audit lab](RECOVERY.md) or use [Protoflow’s disposable parcel demo](https://github.com/DrBlury/protoflow/blob/main/docs/operations.md).
 4. Lock the console and unlock with the replay key. Review the selected row and confirm replay. Refresh the trace and check the resulting receipt. A successful replay moves one message back to its queue with its identity intact. A handler can still fail again. If a response is lost, check the queue and timeline before retrying.
 
 Replay requires `sqlite` or `postgres` as the **message transport**. PostgreSQL application storage with JetStream delivery does not provide a SQL delivery queue. Hatch keeps `POISON_QUEUE` empty in replay mode so rejected deliveries can reach the native queue. Separate poison topics, CloudEvents dead-letter channels and broker-managed failure queues use their own recovery paths. Keep downstream writes idempotent and allow for partial fan-out when a destination fails.

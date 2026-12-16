@@ -123,6 +123,12 @@ The default engine is Chromium. CI runs all three engines in the official Playwr
 - Test publication with the [local Git fixture](internal/commands/github_test.go). Avoid granting tests access to a real account. For [bundles](docs/BUNDLES.md), verify archive contents, tampering and byte-for-byte repeatability from a clean checkout.
 - Include documentation and reproducible commands with new features. Capture screenshots from a disposable project with synthetic records. Keep private links, credentials, file paths and real customer identifiers out of browser recordings. Use the [brand kit](assets/brand/README.md) for graphics.
 
+### Queue changes
+
+Keep the metadata boundary in [`internal/queues`](internal/queues). The terminal receives a service interface. Only the dashboard client reads credentials. Exercise `go test -count=1 -run 'DLQ|Queue' ./internal/commands ./internal/ui ./internal/queues` for any change to selection, access, replay or metadata projection. The generated parcel test fails stock, checks the preview, requeues one message and verifies that audit ran once.
+
+Check large decimal string IDs, two deliveries on the same request, a stale revision, a dropped POST response and a read-only session. Never auto-retry a replay or replace a missing revision with an unguarded write. Test the [terminal](docs/QUEUES.md) at 36 × 14 and at normal desktop size with `--no-motion`. Use a disposable service for [the restart drill](docs/RECOVERY.md). Keep generated manifests and template dependency pins in sync.
+
 ### Packaging
 
 `task snapshot` requires GoReleaser v2. It builds archives for macOS, Linux and Windows on amd64 and arm64 plus Linux packages and checksums. Use an empty `dist` directory. The [release workflow](.github/workflows/release.yml) creates a draft only for version tags. Local checks and snapshot builds do not require a tag.

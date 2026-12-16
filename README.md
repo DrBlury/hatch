@@ -148,6 +148,14 @@ Use `hatch config` to find the explorers and dashboard. **Copy trace command** i
 | Was the record saved? | [`hatch receipt`](docs/WORKFLOW.md#resume-a-receipt-check) checks the stored result. |
 | Can I retry one failed delivery? | Choose a SQLite or PostgreSQL **message transport** with [`--operations replay`](docs/SETUP.md#follow-messages-and-handle-dead-letters). A separate operator key unlocks replay. |
 
+### Recover one branch from the terminal
+
+Open [`hatch dlq -i`](docs/QUEUES.md) inside a running SQL queue service. Search by correlation ID, inspect the failed delivery and press `t` to follow its path. A reader can inspect metadata. An operator can confirm one replay after fixing the cause. The shell command `hatch dlq replay <topic> <queue-id>` prints a preview until you supply a reviewed revision.
+
+[Set a delivery limit](docs/SETUP.md#choose-how-often-work-can-run) before rollout. One handler retry on each of two SQL deliveries can run a failing handler four times. Hatch Studio and `hatch config` show how these settings combine.
+
+[![Terminal trace of one stock reservation through publication, failure, replay and successful processing alongside a single audit delivery](assets/terminal-recovery.png)](docs/QUEUES.md)
+
 [Try the recovery lab](docs/RECOVERY.md). Fail the stock branch while audit succeeds, restart the service and replay only the failed delivery. Check the original message and correlation IDs after recovery.
 
 Stop containers with `hatch down`. Your volumes stay intact. To work on Go code, run `hatch dev --deps`. Press `Tab` for local URLs, `/` to filter logs and `q` to stop. Save an edit to rebuild. A compile error leaves the previous service running.

@@ -20,6 +20,10 @@ const Manifest = "hatch.yaml"
 
 // Project records the inputs to generation. No .env values or credentials belong here.
 type Project struct {
+	// This flag applies only to configuration of an existing checkout.
+	// Regenerating a recipe always uses the current set of controls.
+	legacySQL bool
+
 	Version     int      `yaml:"version" json:"version"`
 	ProjectName string   `yaml:"name" json:"name"`
 	Module      string   `yaml:"module" json:"module"`

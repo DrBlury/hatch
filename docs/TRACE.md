@@ -64,6 +64,10 @@ The command exits successfully when it finds matching events, including failed a
 
 Use [the recovery lab](RECOVERY.md) to compare a trace with the same delivery after a process restart and operator replay.
 
+## Find a failed delivery
+
+If the service uses SQLite or PostgreSQL as its message transport, open [`hatch dlq -i`](QUEUES.md) and choose an input topic. Press `/` and enter the correlation ID. You can also select **Find in dead letters** from an eligible failed event in the dashboard. A failure can still be retrying or may have gone to a poison topic. Check the queue before attempting recovery.
+
 ## When a trace is missing
 
 - Each Protoflow process keeps its last 512 completions across all requests. A restart clears the window. A busy service can displace an older trace. If follow mode loses the last event it saw, it stops so that two histories cannot be combined. Run a fresh query.

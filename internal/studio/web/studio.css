@@ -653,6 +653,30 @@ summary {
 details[open] summary {
   margin-bottom: 13px;
 }
+.delivery-settings {
+  margin-bottom: 20px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--stroke);
+}
+.sql-attempts {
+  display: grid;
+  gap: 5px;
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-inline-start: 3px solid var(--selectline);
+  border-radius: 0 10px 10px 0;
+  background: var(--active);
+  color: var(--ink);
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+.sql-attempts strong {
+  color: var(--accent);
+  font-size: 0.88rem;
+}
+#sql-attempts {
+  font-variant-numeric: tabular-nums;
+}
 summary::marker {
   color: var(--soft);
 }
