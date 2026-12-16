@@ -142,7 +142,7 @@ function save(draft, plan) {
  <label id="runner" class="q-check"><input id="installed" type="checkbox" aria-describedby="runner-hint">Use my installed Hatch</label>
  <p class="hint" id="runner-hint" hidden>If your CLI doesn’t recognize a field, uncheck this box for the matching Go command.</p>
  ${command("Start the service", "run-local")}
- <p>Hatch picks free ports and saves keys in <code>.env</code>. Keep it private. Press <kbd>q</kbd> to stop.${shared ? " Run <code>hatch down</code> to stop the local database." : ""}</p>
+ <p>Hatch picks free ports and saves keys in <code>.env</code>. Keep it private. Press <kbd>q</kbd> to stop the service.${shared ? " PostgreSQL keeps running until you stop it below." : ""}</p>
  ${
    first && api
      ? `<div class="q-first"><h3>Try it in the same terminal</h3>
@@ -157,6 +157,12 @@ function save(draft, plan) {
  <p>Open a second terminal in the same folder to run an isolated test. It won’t appear in the running dashboard.</p>`
        : ""
  }
+ ${shared ? `<details class="q-extra"><summary>Stop the local database</summary>
+ <p>Press <kbd>q</kbd> in the console first. Run this in the same folder to stop the containers. Docker keeps the database volume for your next session.</p>
+ ${command("Stop Compose", "run-shutdown")}</details>` : ""}
+ ${draft.target === "kubernetes" ? `<details class="q-extra"><summary>Plan a Kubernetes deployment</summary>
+ <p>Check which credentials and database connections you’ll need. This reads the project locally and leaves your cluster untouched. Follow <code>deploy/README.md</code> to deploy.</p>
+ ${command("Review cluster requirements", "run-cluster")}</details>` : ""}
  <details class="q-extra"><summary>Port already in use?</summary>
  <p>Leave your other projects running. Press <kbd>q</kbd> if this project’s console is open. In its folder run this once, then start the service again.</p>
  ${command("Find available ports", "run-ports")}
@@ -173,6 +179,8 @@ function save(draft, plan) {
     $("runner-hint").hidden = !installed;
     const cli = installed ? "hatch" : go;
     $("run-local").textContent = cli + " dev" + (shared ? " --deps" : "");
+    if (shared) $("run-shutdown").textContent = cli + " down";
+    if (draft.target === "kubernetes") $("run-cluster").textContent = cli + " cluster";
     $("run-ports").textContent = cli + " setup --auto-ports";
     if (first) $("run-test").textContent = first.replace(/^hatch /, cli + " ");
   };

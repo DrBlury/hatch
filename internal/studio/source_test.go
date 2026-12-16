@@ -11,6 +11,43 @@ import (
 	"github.com/drblury/hatch/internal/scaffold"
 )
 
+func TestSourceTimestampsDistinguishSameSizeEdits(t *testing.T) {
+	archive := func(module string) map[string]*zip.File {
+		t.Helper()
+		d := newPlan().Create
+		d.Module = module
+		raw, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, data, err := Source(t.Context(), raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := make(map[string]*zip.File)
+		for _, f := range z.File {
+			files[strings.TrimPrefix(f.Name, d.Name+"/")] = f
+		}
+		return files
+	}
+	first, next := archive("example.org/team/alpha"), archive("example.org/team/bravo")
+	a, b := first["go.mod"], next["go.mod"]
+	if a == nil || b == nil || a.UncompressedSize64 != b.UncompressedSize64 || a.CRC32 == b.CRC32 {
+		t.Fatal("expected a same-size go.mod edit")
+	}
+	if a.Modified.Equal(b.Modified) || (a.ModifiedDate == b.ModifiedDate && a.ModifiedTime == b.ModifiedTime) {
+		t.Fatal("same-size module edit kept the same archive timestamp")
+	}
+	a, b = first[".gitignore"], next[".gitignore"]
+	if a == nil || b == nil || a.CRC32 != b.CRC32 || !a.Modified.Equal(b.Modified) {
+		t.Fatal("an unrelated file changed")
+	}
+}
+
 func TestSourceIsTheReviewedTreeWithoutCredentials(t *testing.T) {
 	d := newPlan().Create
 	raw, err := json.Marshal(d)

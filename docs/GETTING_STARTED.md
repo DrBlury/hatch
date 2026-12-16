@@ -11,7 +11,7 @@ To download a project first, try [Hatch Starter in your browser](STUDIO.md#downl
 Use Go 1.26 or newer. A working C compiler is also needed for native SQLite builds and Go's race detector. Docker Compose v2 and [Task](https://taskfile.dev) are optional for local development.
 
 ```sh
-go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216162903-9e8878d84ada
+go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216193138-c38f88fe3f3f
 hatch --version
 hatch profiles
 hatch examples

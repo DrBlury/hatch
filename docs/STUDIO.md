@@ -15,7 +15,7 @@ The published Starter is a separate downloadable build. If its form lacks these 
 [Hatch Starter](https://csr.sh/hatch) builds a downloadable project in your browser. [Try it without installing Hatch](#download-a-source-project). Use local Studio to design a Go service, inspect its files and share the recipe. In an existing project, Studio can also configure that checkout’s private environment.
 
 ```sh
-go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216162903-9e8878d84ada
+go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216193138-c38f88fe3f3f
 hatch studio
 ```
 
@@ -30,10 +30,14 @@ Run this from the directory where you want the new folder. Use **Hatch Studio** 
 3. Copy **Start the service** from the download window. It uses a specific version of Hatch that understands this project, even when your Go proxy has cached an earlier build. If you have a compatible CLI, **Use my installed Hatch** switches the commands to `hatch dev` and related shortcuts.
 
 ```sh
-go run github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216162903-9e8878d84ada dev
+go run github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216193138-c38f88fe3f3f dev
 ```
 
 4. When you see **running**, press `o` to [edit your own request in the API explorer](CHARM_INTEGRATION.md#use-your-own-request). For a quick test in the terminal instead, press `t` to review a sample. Press `Enter` to send it once or `Esc` to cancel. A successful record creation returns HTTP 201. For a webhook expect HTTP 202. Use `f` to [follow a publication](CHARM_INTEGRATION.md#test-a-request), `Tab` for addresses and `q` to stop. If the shortcut is missing, expand **Use a second terminal instead** after download. If you disabled HTTP, the suggested `try` command runs in isolation.
+
+For a shared or Kubernetes service the first command adds `--deps`. PostgreSQL keeps running after you press `q`. Open **Stop the local database** for the matching shutdown command. Docker retains your data volume. For Kubernetes, **Plan a Kubernetes deployment** lists the required credentials and connection budget offline. Use the generated `deploy/README.md` for the cluster steps.
+
+Always extract into a fresh directory to protect local edits. File dates in a download are deterministic hints derived from the contents, so build tools can notice same-size changes. They do not indicate when the project was created. To compare two versions, use a diff or compare checksums.
 
 If an installed CLI reports an unknown field in `hatch.yaml`, leave the file intact. Clear **Use my installed Hatch** and copy the Go command again. Use the same version for the test request and port setup.
 

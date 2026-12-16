@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -34,6 +36,16 @@ func lockSource(p scaffold.Project, files scaffold.Files, modules []SourceModule
 		}
 	}
 	return errors.New("this dependency set is unavailable in the browser. Open the full local Studio")
+}
+
+// sourceTime preserves reproducible downloads while distinguishing same-size
+// edits for build context syncs that check path, size and mtime before reading
+// the bytes. Stay within the two-second resolution of DOS ZIP timestamps.
+// These historical dates are cache hints, never a proof of file integrity.
+func sourceTime(data []byte) time.Time {
+	sum := sha256.Sum256(data)
+	slot := binary.BigEndian.Uint32(sum[:4]) % (24 * 365 * 24 * 60 * 30)
+	return time.Date(1998, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(slot) * 2 * time.Second)
 }
 
 // Source runs Studio's checks on an in-memory plan without a workspace.
@@ -69,7 +81,7 @@ func Source(ctx context.Context, data []byte, modules []SourceModule) (string, [
 	for _, name := range out.Files {
 		hdr := &zip.FileHeader{
 			Name: r.project.ProjectName + "/" + name, Method: zip.Deflate,
-			Modified: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC),
+			Modified: sourceTime(files[name]),
 		}
 		hdr.SetMode(0644)
 		dst, err := writer.CreateHeader(hdr)

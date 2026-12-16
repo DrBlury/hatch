@@ -391,6 +391,7 @@ export async function testStarter(t, browser, hatch, pagePath) {
   let recipe = await download("recipe", "hatch.yaml");
   let file = await download("next", "log.zip");
   await checkLink("#modal", "#run");
+  assert.equal(await l("#run-shutdown, #run-cluster").count(), 0);
   // A soft wrap on a phone must not introduce a newline into the terminal.
   // Exercise both copy paths without reading or changing the system clipboard.
   const copy = l('[data-copy="run-local"]');
@@ -781,6 +782,18 @@ export async function testStarter(t, browser, hatch, pagePath) {
   recipe = await download("recipe", "hatch.yaml");
   file = await download("next", "parcel-intake.zip");
   assert.equal(await l("#run-local").textContent(), go + " dev --deps");
+  for (const [id, cmd] of [["shutdown", "down"], ["cluster", "cluster"]]) {
+    const code = l("#run-" + id);
+    await l("details").filter({ has: code }).locator("summary").click();
+    assert.ok(await code.isVisible());
+    assert.equal(await code.textContent(), go + " " + cmd);
+    await l("#installed").check();
+    assert.equal(await code.textContent(), "hatch " + cmd);
+    await l("#installed").uncheck();
+    assert.equal(await code.textContent(), go + " " + cmd);
+    await width();
+    assert.ok(await l("#modal").evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  }
   assert.match(await l("#run-test").textContent(), /POST \/v3\/scans --key/);
   const deployed = load(recipe.toString());
   assert.equal(deployed.target, "kubernetes");
@@ -809,6 +822,8 @@ export async function testStarter(t, browser, hatch, pagePath) {
   recipe = await download("recipe", "hatch.yaml");
   file = await download("next", "multi-worker.zip");
   assert.equal(load(recipe.toString()).target, "shared");
+  assert.equal(await l("#run-shutdown").textContent(), go + " down");
+  assert.equal(await l("#run-cluster").count(), 0);
   assert.equal(load(recipe.toString()).features.api, false);
   assert.equal(unzipSync(file)["multi-worker/deploy/helm/Chart.yaml"], undefined);
   assert.equal(load(recipe.toString()).handlers.length, 1);
