@@ -9,9 +9,12 @@ import autoscale
 import cases
 import partners
 import outages
+import reinstall
+import repeated
 import replay
 import stalled
 import standby
+import transfers
 from client import apis, ready_pods
 from cluster import ephemeral, HERE
 from faults import interrupt, replacements
@@ -97,6 +100,8 @@ def main():
     parser.add_argument("--cases", action="store_true", help="Build and run a custom API and ordered inventory service")
     parser.add_argument("--node-stall", action="store_true", help="Also pause one node in a separate two-node cluster")
     parser.add_argument("--failover", action="store_true", help="Promote a synchronous PostgreSQL standby on another lab node")
+    parser.add_argument("--interruptions", action="store_true",
+                        help="Lose a whole release, repeat a mid-order crash and interrupt dead-letter transfers")
     parser.add_argument("--report", type=pathlib.Path, help="Optional path for a new non-secret JSON result")
     options = parser.parse_args()
     if not 50 <= options.orders <= 15000 or not 1 <= options.kills <= 6:
@@ -110,6 +115,11 @@ def main():
         result["node_stall"] = stalled.exercise()
     if options.failover:
         result["failover"] = standby.exercise()
+    if options.interruptions:
+        # Keep independent databases and totals, including their own kill counts.
+        result["reinstall"] = reinstall.exercise()
+        result["repeated"] = repeated.exercise()
+        result["transfers"] = transfers.exercise()
     result["elapsed_seconds"] = round(time.monotonic() - start, 1)
     report = json.dumps(result, indent=2)
     if options.report:

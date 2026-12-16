@@ -41,7 +41,7 @@ func TestSharedDeliveryStack(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		if _, err := docker(ctx, "down", "-v"); err != nil {
+		if _, err := docker(ctx, "down", "--volumes", "--rmi", "local", "--timeout", "10"); err != nil {
 			t.Errorf("cleanup %s: %v", project, err)
 		}
 	})

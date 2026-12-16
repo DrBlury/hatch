@@ -86,7 +86,8 @@ jobs:
   recovery:
     name: Kubernetes worker recovery
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # The manual run also waits for ten consecutive real leases on one order.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -106,7 +107,7 @@ jobs:
           helm version --short
           args=(--orders 250 --kills 2 --cases)
           if [[ "$FULL" == true ]]; then
-            args=(--orders 10000 --kills 5 --cases --keda --node-stall --failover)
+            args=(--orders 10000 --kills 5 --cases --keda --node-stall --failover --interruptions)
           fi
           python3 -B tests/kubernetes/run.py "${args[@]}" --report "$RUNNER_TEMP/recovery.json"
           {

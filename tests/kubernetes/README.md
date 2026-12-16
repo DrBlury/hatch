@@ -14,7 +14,7 @@ python3 -B tests/kubernetes/run.py --orders 250 --kills 2 --cases
 
 # Full recovery exercise
 python3 -B tests/kubernetes/run.py --orders 10000 --kills 5 --seed 8531 \
-  --cases --keda --node-stall --failover --report /tmp/hatch-recovery-result.json
+  --cases --keda --node-stall --failover --interruptions --report /tmp/hatch-recovery-result.json
 ```
 
 Choose a **new** file for `--report`. The script refuses to overwrite an existing report. A manual CI dispatch runs the larger workload with the default seed and records the result in the job summary. The seed selects payloads and active workers. Scheduling and timing vary. A failed assertion fails the run. There is no option to point the test at an existing cluster.
@@ -47,6 +47,18 @@ The attempt counters use PostgreSQL sequences that advance even when the transac
 - **`--failover`** creates [another two-node cluster](standby.py) with PostgreSQL 16 on separate volumes and nodes. A temporary replication role runs [pg_basebackup](https://www.postgresql.org/docs/16/app-pgbasebackup.html) over verified TLS. The primary waits for synchronous replay. The controller checks three simultaneous SQL barriers and confirms five inbox records, two leased inputs and one receipt on the standby. It removes the primary pod, routes clients to the still read-only standby, confirms all five application pods are unready and checks that writes get 503. It verifies the old server is absent before promotion. It then retries all three keys. Two must replay their original identities and the interrupted admission must commit once. The result must be three matching receipts, nine inbox entries, nine units and 4,040 cents. No app restarts, dead letters or queued rows are allowed. Run just this check with `python3 -B tests/kubernetes/standby.py`.
 
 Read `primary` for the initial requested batch and `including_partner` for the final cumulative result when running all cases. `final` includes the supplemental replay, scaling and outage orders before the cross-service test. Never add cumulative totals together. `node_stall` is an independent database and two additional orders. Its failover time includes lease expiry and explicit startup of a second worker. It does not measure automatic node eviction or an availability target. The `failover` result uses a third database with three independent orders. The run reports cluster-wide worker and API kill counts separately from the primary batch.
+
+## Interruptions
+
+Add `--interruptions` to the main command or run **only these three tests** with `task recovery:interruptions`. Each uses an independent, single-node kind cluster and fresh data. Run any one directly with `python3 -B tests/kubernetes/<file>.py`. The real lease waits take several minutes. Read the separate `reinstall`, `repeated` and `transfers` result objects. Their order and kill counts are independent of the primary batch.
+
+| Case | What the test interrupts | Required evidence |
+| --- | --- | --- |
+| [Full reinstall](reinstall.py) | Kill three workers and two APIs with five transactions or settlements paused. Remove the Helm release. Let every lease expire with zero application pods present. | Five new pod identities, six matching receipts and six traces. Of two unread HTTP replies, one submission had committed and the other had to be admitted on retry. |
+| [One delivery, ten deaths](repeated.py) | Inject three SQL errors. Kill five workers after a sales increment but before commit, then five more during acknowledgement. Submit retries, changed requests and competing sales. | The original queue identity and three recorded failures persist. Nine receipt attempts and six acknowledgement attempts produce one sale of 11 units. Both APIs and aggregate counters must agree on all 21 orders. |
+| [Interrupted dead-letter transfers](transfers.py) | Kill a worker while moving a failed delivery to the dead-letter queue and an API while restoring it. Race twelve operator requests through two replicas. Kill the worker acknowledging the repaired sale. | Each interrupted move preserves the source. Replay restores the exact message ID, payload and metadata once. One operator succeeds, eleven find the entry gone. One seven-unit sale remains. |
+
+The tests use temporary SQL triggers and sequences in the lab database. PostgreSQL sequences count attempts outside rollback. The tests read the committed state from a different session and compare it with expected business changes. A delivery can outlive the configured error limit if workers keep dying before that failure is recorded. See the [operator runbook](../../docs/KUBERNETES.md#when-workers-keep-restarting).
 
 ## What this cannot demonstrate
 

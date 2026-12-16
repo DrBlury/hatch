@@ -36,24 +36,61 @@ def load_barriers(lab):
     return [tuple(line.split("|")) for line in rows.splitlines()]
 
 
+class AppContainer:
+    """Identify an application task in our private cluster before any signal."""
+
+    def __init__(self, lab, pod, role, release="shop"):
+        if not __debug__:
+            raise RuntimeError("run the lab with assertions enabled")
+        if release not in ("shop", "inventorylab", "reservations") or role not in ("api", "worker"):
+            raise ValueError("unexpected lab target")
+        lab.guard()
+        self.lab = lab
+        self.name = pod["metadata"]["name"]
+        assert self.name.startswith(f"{release}-{role}-")
+        assert pod["metadata"]["namespace"] == NS and pod["spec"]["nodeName"] == lab.node
+        assert all("configMap" in v for v in pod["spec"].get("volumes", []))
+        spec, = pod["spec"]["containers"]
+        assert spec["name"] == "service" and spec["securityContext"]["readOnlyRootFilesystem"]
+        self.uid = pod["metadata"]["uid"]
+        task, = pod["status"]["containerStatuses"]
+        self.cid = task["containerID"].removeprefix("containerd://")
+        assert re.fullmatch("[a-f0-9]{64}", self.cid)
+        self.check_running()
+
+    def status(self):
+        info = json.loads(self.lab.run("docker", "exec", self.lab.node, "crictl",
+                                       "inspect", "-o", "json", self.cid))["status"]
+        labels = info["labels"]
+        if (info["id"] != self.cid or labels["io.kubernetes.pod.uid"] != self.uid
+                or labels["io.kubernetes.pod.namespace"] != NS or labels["io.kubernetes.pod.name"] != self.name
+                or labels["io.kubernetes.container.name"] != "service"):
+            raise RuntimeError("no matching test container")
+        return info
+
+    def check_running(self):
+        if self.status()["state"] != "CONTAINER_RUNNING":
+            raise RuntimeError("the expected container is no longer running")
+
+    def kill(self):
+        self.lab.run("docker", "exec", self.lab.node, "ctr", "-n", "k8s.io",
+                     "tasks", "kill", "--signal", "SIGKILL", self.cid)
+
+        def dead():
+            value = self.status()
+            return value.get("exitCode") if value["state"] == "CONTAINER_EXITED" else None
+
+        code = until("killed container", dead, 10, 0.1)
+        if code != 137:
+            raise RuntimeError(f"unexpected exit code {code} for {self.name}")
+        return code
+
+
 def stop_worker(lab, ip, phase, release="shop", role="worker", *, barrier=None):
-    lab.guard()
     if role not in ("api", "worker") or (role == "api" and release != "inventorylab"):
         raise ValueError("expected an application container in the test release")
     pod, = [x for x in pods(lab, role, release) if x["status"].get("podIP") == ip]
-    name = pod["metadata"]["name"]
-    assert pod["spec"]["nodeName"] == lab.node and name.startswith(release + "-" + role + "-")
-    assert all("configMap" in v for v in pod["spec"].get("volumes", []))
-    assert pod["spec"]["containers"][0]["securityContext"]["readOnlyRootFilesystem"]
-    uid = pod["metadata"]["uid"]
-    container = pod["status"]["containerStatuses"][0]["containerID"].removeprefix("containerd://")
-    assert re.fullmatch("[a-f0-9]{64}", container)
-    info = json.loads(lab.run("docker", "exec", lab.node, "crictl", "inspect", "-o", "json", container))["status"]
-    labels = info["labels"]
-    if (info["id"] != container or labels["io.kubernetes.pod.uid"] != uid
-            or labels["io.kubernetes.pod.namespace"] != NS or labels["io.kubernetes.pod.name"] != name
-            or labels["io.kubernetes.container.name"] != "service"):
-        raise RuntimeError("no matching test container")
+    task = AppContainer(lab, pod, role, release)
     checked = time.monotonic()
     if barrier is not None:
         assert phase == "load" and release == "shop" and role == "worker" and barrier[0] == ip
@@ -61,21 +98,16 @@ def stop_worker(lab, ip, phase, release="shop", role="worker", *, barrier=None):
             return None  # The statement aged out before a signal. Select a fresh barrier.
     elif ip not in blocked(lab, release):
         raise RuntimeError("no matching suspended test session")
-    print(f"SIGKILL {phase} {name} while processing", flush=True)
-    lab.run("docker", "exec", lab.node, "ctr", "-n", "k8s.io", "tasks", "kill", "--signal", "SIGKILL", container)
+    print(f"SIGKILL {phase} {task.name} while processing", flush=True)
+    task.kill()
 
     if barrier is not None and time.monotonic() - checked >= 4:
         raise RuntimeError("could not confirm SIGKILL within the active receipt barrier")
 
-    def dead():
-        status = json.loads(lab.run("docker", "exec", lab.node, "crictl", "inspect", "-o", "json", container))["status"]
-        return status.get("exitCode") if status["state"] == "CONTAINER_EXITED" else None
-
-    assert until("killed container", dead, 10, 0.1) == 137
     # Delete the Pod too. A container restart alone could still see an emptyDir.
-    lab.kube("delete", "pod", name, "--wait=false")
+    lab.kube("delete", "pod", task.name, "--wait=false")
     until("database backend detected the disconnect", lambda: ip not in blocked(lab, release), 10, 0.2)
-    return uid
+    return task.uid
 
 
 def interrupt(lab, client, phase):

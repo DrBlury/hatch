@@ -62,7 +62,7 @@ def drained(lab):
     return lab.sql("SELECT count(*) FROM protoflow.messages") == "0"
 
 
-def verify(lab, expected):
+def verify_ledger(lab, expected):
     until("all inputs to settle", lambda: drained(lab), 600, 2)
     pending, failed, inbox = map(int, lab.sql("""
         SELECT (SELECT count(*) FROM protoflow.messages),
@@ -70,13 +70,6 @@ def verify(lab, expected):
                (SELECT count(*) FROM protoflow.inbox)
     """).split("|"))
     assert (pending, failed, inbox) == (0, 0, 3 * len(expected)), (pending, failed, inbox)
-    attempts = lab.sql("""
-        SELECT (SELECT last_value FROM test_submit), (SELECT last_value FROM test_before),
-               (SELECT last_value FROM test_after), (SELECT last_value FROM test_delete)
-    """)
-    # At least one real retry on both sides. No handler re-entry on committed work.
-    publish, before, after, ack = map(int, attempts.split("|"))
-    assert (publish, before, after, ack) == (2, 2, 1, 2), attempts
     entries = [json.loads(row) for row in lab.sql(
         "SELECT convert_from(data,'UTF8') FROM hatch_receipts ORDER BY id").splitlines()]
     by_id = {entry["id"]: entry for entry in expected}
@@ -102,8 +95,20 @@ def verify(lab, expected):
     return dict(orders=len(expected), receipts=len(entries), units=sum(o["quantity"] for o in expected),
                 cents=sum(o["total_cents"] for o in expected), missing=0, duplicate_effects=0,
                 pending=pending, dead_letters=failed, inbox=inbox, activity_rows=int(counts[0]),
-                instances_in_activity=int(counts[1]), app_tls=True, publish_attempts=publish,
-                precommit_attempts=before, postcommit_attempts=after, postcommit_ack_attempts=ack)
+                instances_in_activity=int(counts[1]), app_tls=True)
+
+
+def verify(lab, expected):
+    record = verify_ledger(lab, expected)
+    attempts = lab.sql("""
+        SELECT (SELECT last_value FROM test_submit), (SELECT last_value FROM test_before),
+               (SELECT last_value FROM test_after), (SELECT last_value FROM test_delete)
+    """)
+    # At least one real retry on both sides. No handler re-entry on committed work.
+    publish, before, after, ack = map(int, attempts.split("|"))
+    assert (publish, before, after, ack) == (2, 2, 1, 2), attempts
+    return dict(publish_attempts=publish, precommit_attempts=before, postcommit_attempts=after,
+                postcommit_ack_attempts=ack, **record)
 
 
 def trace(lab, entry):

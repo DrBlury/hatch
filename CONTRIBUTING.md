@@ -126,7 +126,7 @@ On GitHub-hosted Linux runners the three Docker jobs use a [job-local Docker con
 
 ### Kubernetes recovery
 
-Read [the prerequisites and test boundaries](tests/kubernetes/README.md) first. Run `task recovery` for the branch check or `task recovery:full` for the manual CI workload. The latter runs the 10,000-order test, KEDA, frozen-node recovery and synchronous database promotion. Both commands create their own local kind clusters. They do not operate on a configured application cluster. Reconcile receipts, business values and identities when adding a test. Counting successful responses alone can miss partial effects or duplicate updates.
+Read [the prerequisites and test boundaries](tests/kubernetes/README.md) first. Run `task recovery` for the branch check. Use `task recovery:interruptions` after changing leases, replay, inbox processing or shutdown. It tests a full reinstall, repeated worker deaths and interrupted dead-letter transfers. `task recovery:full` matches manual CI and includes those cases plus the 10,000-order test, KEDA, frozen-node recovery and synchronous database promotion. All three commands create their own local kind clusters. They do not operate on a configured application cluster. Reconcile receipts, business values and identities when adding a test. Counting successful responses alone can miss partial effects or duplicate updates.
 
 ### Browser tests
 

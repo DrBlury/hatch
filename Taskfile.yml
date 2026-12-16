@@ -56,10 +56,16 @@ tasks:
     desc: Exercise 250 orders, pod loss and custom services in a disposable kind cluster
     cmds:
       - python3 -B tests/kubernetes/run.py --orders 250 --kills 2 --cases
-  recovery:full:
-    desc: Test 10000 orders, KEDA, a frozen node and PostgreSQL promotion in disposable clusters
+  recovery:interruptions:
+    desc: Replace all pods, lose ten workers on one order and interrupt dead-letter transfers
     cmds:
-      - python3 -B tests/kubernetes/run.py --orders 10000 --kills 5 --cases --keda --node-stall --failover
+      - python3 -B tests/kubernetes/reinstall.py
+      - python3 -B tests/kubernetes/repeated.py
+      - python3 -B tests/kubernetes/transfers.py
+  recovery:full:
+    desc: Test 10000 orders, KEDA, node and database failures, repeated losses and interrupted replay
+    cmds:
+      - python3 -B tests/kubernetes/run.py --orders 10000 --kills 5 --cases --keda --node-stall --failover --interruptions
   test-coverage:
     desc: Write coverage.out and coverage.html
     cmds:
