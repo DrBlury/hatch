@@ -554,6 +554,34 @@ test("field editor explains bounds before requesting a preview", () => {
   }
 });
 
+test("Only editable rules link to a control for a client comparison", () => {
+  const shape = readShape(
+    '{"order":"sample","units":3,"lines":[{"paid":true}]}',
+  )[0].fields;
+  shape[0].nonblank = true;
+  shape[1].min = "1";
+  shape[1].max = "4";
+  const issue = (body, limit = 4096) => inspectBody(body, shape, limit)[0];
+  const check = (patch) =>
+    issue(
+      JSON.stringify({
+        order: "unit",
+        units: 2,
+        lines: [{ paid: true }],
+        ...patch,
+      }),
+    );
+  assert.equal(check({ order: " " }).rule, "nonblank");
+  assert.equal(check({ units: 0 }).rule, "min");
+  assert.equal(check({ units: 5 }).rule, "max");
+  assert.equal(check({ units: 2.4 }).rule, "type");
+  assert.equal(check({ lines: [{}] }).rule, "required");
+  assert.equal(check({ memo: true }).rule, "add");
+  assert.equal(check({ lines: [{ paid: true, memo: true }] }).rule, undefined);
+  assert.equal(issue('{"valid":true}', 3).rule, "size");
+  assert.equal(issue("[").rule, undefined);
+  assert.equal(issue('{"pad":"' + "x".repeat(524288) + '"}').rule, undefined);
+});
 test("Shipping fields retain only the schema rules and choices", () => {
   const [shape] = readShape(
     readFileSync(new URL("./testdata/shipping.yaml", import.meta.url), "utf8"),

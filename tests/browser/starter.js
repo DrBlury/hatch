@@ -555,6 +555,54 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await l("#q-body").press("2");
   await choose("check");
   assert.match(await l("#q-feedback").innerText(), /matches/);
+  // A body the client accepts can be stricter than the user's first
+  // request suggested. Recheck the exact string, including whitespace,
+  // and focus the matching control inside the list.
+  await p.setViewportSize({ width: 320, height: 568 });
+  const retry = JSON.stringify(draft, null, 2).replace(
+    '"quantity": 0',
+    '"quantity": 1',
+  );
+  await l("#q-body").fill(retry);
+  await choose("check");
+  assert.equal(await l("#q-mismatch").innerText(), "My app accepts this");
+  await l("#q-mismatch").press("Enter");
+  await l("#q-target:focus").waitFor();
+  assert.equal(
+    await l("#q-target option:checked").textContent(),
+    "items[].quantity",
+  );
+  await width();
+  await l("#q-edit-rule").press("Enter");
+  await l("#f-min-2-1:focus").waitFor();
+  assert.match(await l("#q-next").innerText(), /Review and retest/);
+  await choose("next");
+  await l("#q-feedback:focus").waitFor();
+  assert.match(await l("#q-feedback").innerText(), /Still rejected/);
+  await l("#q-mismatch").click();
+  await l("#q-edit-rule").click();
+  await l("#f-min-2-1").fill("1");
+  await choose("next");
+  await l("#q-feedback:focus").waitFor();
+  assert.equal(await l("#q-body").inputValue(), retry);
+  assert.match(await l("#q-feedback").innerText(), /Accepted as expected/);
+  await l("#q-finish").click();
+  assert.doesNotMatch(await l("#q-body").inputValue(), /private-test-value/);
+  await l("#q-body").fill("[");
+  await choose("check");
+  assert.ok(await l("#q-mismatch").isHidden());
+  await l("#q-body").fill(retry);
+  await choose("check");
+  await l("#q-mismatch").click();
+  await l("#q-target").selectOption({ label: "items[].quantity" });
+  await l("#q-edit-rule").click();
+  await l("#f-min-2-1").fill("2");
+  await choose("next");
+  await l("#q-feedback:focus").waitFor();
+  assert.match(await l("#q-feedback").innerText(), /Rejected as expected/);
+  assert.equal(await l("#q-body").inputValue(), retry);
+  await width();
+  await p.setViewportSize({ width: 1280, height: 840 });
   recipe = await download("recipe", "hatch.yaml");
   assert.doesNotMatch(recipe.toString(), /private-test-value/);
   const fields = load(recipe.toString()).schemas[0].fields;

@@ -291,11 +291,12 @@ const nonBlankPattern = String.raw`[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000
 // Check the small field editor's rules only. No service is running and this
 // text never becomes part of a plan, command or source archive.
 export function inspectBody(source, fields, limit) {
-  const invalid = (message) => [{ message }];
+  const invalid = (message, rule) => [{ message, rule }];
   const size = new TextEncoder().encode(source).length;
   if (size > limit)
     return invalid(
       `This request uses ${size} bytes. The service limit is ${limit} bytes.`,
+      size <= 512 * 1024 ? "size" : undefined,
     );
   if (size > 512 * 1024)
     return invalid(
@@ -322,7 +323,10 @@ export function inspectBody(source, fields, limit) {
   return problems;
 }
 function checkObject(body, fields, prefix, problems) {
-  const report = (path, message) => problems.push({ path, message });
+  // A rule identifies an editable control. Keep the guidance separate from
+  // the user-facing wording and never retain the submitted value.
+  const report = (path, message, rule) =>
+    problems.push({ path, message, rule });
   const known = new Set(fields.map((f) => f.name.trim()));
   const extra = Object.keys(body).filter((key) => !known.has(key));
   if (extra.length) {
@@ -338,6 +342,7 @@ function checkObject(body, fields, prefix, problems) {
         (prefix
           ? ", or import an updated definition for this object."
           : ", or add the fields in the previous step."),
+      !prefix && fields.length < 32 ? "add" : undefined,
     );
   }
   for (const f of fields) {
@@ -346,7 +351,11 @@ function checkObject(body, fields, prefix, problems) {
       key = prefix + name;
     if (!Object.hasOwn(body, name)) {
       if (f.required)
-        report(key, key + " is required. Add the field or make it optional.");
+        report(
+          key,
+          key + " is required. Add the field or make it optional.",
+          "required",
+        );
       continue;
     }
     const v = body[name];
@@ -380,9 +389,17 @@ function checkObject(body, fields, prefix, problems) {
         ok = typeof v === "string";
         if (ok) measure = Array.from(v).length;
         if (ok && f.choices && !f.choices.includes(v))
-          report(key, key + " must be one of " + f.choices.join(", ") + ".");
+          report(
+            key,
+            key + " must be one of " + f.choices.join(", ") + ".",
+            "choices",
+          );
         if (ok && f.nonblank && !new RegExp(nonBlankPattern).test(v))
-          report(key, key + " needs a character other than whitespace.");
+          report(
+            key,
+            key + " needs a character other than whitespace.",
+            "nonblank",
+          );
         unit = " characters";
         break;
       case "number":
@@ -426,6 +443,7 @@ function checkObject(body, fields, prefix, problems) {
             : Number.isInteger(v) && !Number.isSafeInteger(v)
               ? ". Use text for long identifiers."
               : "."),
+        !prefix && !f.fields ? "type" : undefined,
       );
     } else if (f.min.trim() && measure < Number(f.min)) {
       report(
@@ -435,6 +453,7 @@ function checkObject(body, fields, prefix, problems) {
           f.min.trim() +
           (Number(f.min) === 1 ? unit.slice(0, -1) : unit) +
           ".",
+        "min",
       );
     } else if (f.max.trim() && measure > Number(f.max)) {
       report(
@@ -444,6 +463,7 @@ function checkObject(body, fields, prefix, problems) {
           f.max.trim() +
           (Number(f.max) === 1 ? unit.slice(0, -1) : unit) +
           ".",
+        "max",
       );
     }
   }

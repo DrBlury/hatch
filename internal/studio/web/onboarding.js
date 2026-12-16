@@ -292,6 +292,7 @@ export function onboarding({
     plan,
     busy = false,
     shapeBackup,
+    comparison,
     direct = false,
     selectedShapes;
   const label = (
@@ -578,12 +579,154 @@ export function onboarding({
   function bodyCheck() {
     return `<details id="q-try" class="q-extra">
       <summary>Check a JSON body</summary>
-      <p class="sub" id="q-try-note">Start with the sample or paste test data without secrets. This stays in the tab. It won’t change your service or send a request.</p>
+      <p class="sub" id="q-try-note">Try a body your app accepts, then one it rejects. Use test data without secrets. This stays in the tab and sends no request.</p>
       <label class="label" for="q-body">Request body</label>
       <div class="q-body-field"><textarea id="q-body" rows="${structured(state.fields) ? 12 : 6}" spellcheck="false" autocomplete="off" aria-describedby="q-try-note">${esc(bodySample())}</textarea></div>
       <div class="q-try-actions">${btn("check", "Check JSON", "ghost")}${btn("reset-body", "Restore sample", "link")}</div>
-      <div role="status" aria-live="polite" aria-atomic="true" id="q-feedback"></div>
+      <div id="q-verdict">
+        <div role="status" aria-live="polite" aria-atomic="true" tabindex="-1" id="q-feedback"></div>
+        <button id="q-mismatch" type="button" class="link" aria-controls="q-adjust" aria-expanded="false" hidden></button>
+        ${btn("finish", "Finish comparison", "link", 'id="q-finish" hidden')}
+      </div>
+      <div id="q-adjust" hidden>
+        <label class="label" for="q-target">Which rule needs a closer look?</label>
+        <select id="q-target" aria-describedby="q-target-help"></select>
+        <p id="q-target-help" class="hint"></p>
+        <p class="sub">Use the same rule as your app. Hatch retests this body in the tab when you review.</p>
+        <button type="button" class="ghost" id="q-edit-rule">Edit rule ${icon("right")}</button>
+      </div>
     </details>`;
+  }
+  function ruleHint(field) {
+    switch (field.type) {
+      case "string":
+        return "Check length, blank text or allowed values.";
+      case "objects":
+      case "array":
+        return "Check the number of items.";
+      case "boolean":
+      case "object":
+        return "Check whether the field is required.";
+      default:
+        return "Check the minimum and maximum.";
+    }
+  }
+  function comparisonResult(result, valid) {
+    const matched = valid === comparison.expectValid;
+    result.className = matched ? "q-pass" : "q-revise";
+    const outcome = document.createElement("strong");
+    if (valid) {
+      outcome.textContent = matched
+        ? "Accepted as expected in this preview."
+        : "Still accepted. Your app rejects this request.";
+      result.replaceChildren(outcome);
+    } else {
+      outcome.textContent = matched
+        ? "Rejected as expected in this preview."
+        : "Still rejected. Your app accepts this request.";
+      result.prepend(outcome);
+    }
+    return matched;
+  }
+  // This is a local expectation for one request. Never place the body in
+  // state, the preview sent to Studio, or a generated sample.
+  function offerComparison(source, errors) {
+    const issue = errors[0];
+    const valid = !issue;
+    const mismatch = $("q-mismatch"),
+      panel = $("q-adjust"),
+      selector = $("q-target");
+    mismatch.hidden = true;
+    panel.hidden = true;
+    mismatch.setAttribute("aria-expanded", "false");
+    $("q-finish").hidden = !comparison;
+    if (comparison && comparisonResult($("q-feedback"), valid)) return;
+    if (issue && !issue.rule) return;
+    // The byte limit is checked before decoding. A syntax error or a
+    // browser-only size limit cannot be fixed by changing the service.
+    if (
+      issue?.rule === "size" &&
+      inspectBody(source.value, null, 512 * 1024).length
+    )
+      return;
+    const choices =
+      state.kind === "worker" ? [] : Array.from(descendants(state.fields));
+    const first = issue?.path?.replace(/\[\d+\]/g, "[]");
+    const selected = choices.find(({ path }) => path === first);
+    selector.replaceChildren();
+    for (const { id, path } of choices) selector.add(new Option(path, id));
+    selector.add(new Option("Maximum request size", "size"));
+    if (issue?.rule === "add") {
+      selector.add(new Option("Add a missing field", "add"));
+      selector.value = "add";
+    } else if (
+      issue?.rule === "size" ||
+      (!issue && comparison?.path === null)
+    ) {
+      selector.value = "size";
+    } else {
+      const field =
+        selected || choices.find(({ path }) => path === comparison?.path);
+      if (field) selector.value = field.id;
+    }
+    const choice = () => choices.find(({ id }) => id === selector.value);
+    const hint = () => {
+      const current = choice();
+      const label = $("q-target-help");
+      if (current)
+        label.textContent = current.path + " · " + ruleHint(current.f);
+      else if (selector.value === "add")
+        label.textContent =
+          "Add the field from your test. Use the same name and type as your app.";
+      else
+        label.textContent =
+          "This body uses " +
+          new TextEncoder().encode(source.value).length +
+          " bytes. One KiB is 1,024 bytes.";
+    };
+    selector.onchange = hint;
+    hint();
+    mismatch.hidden = false;
+    mismatch.textContent = comparison
+      ? "Review another rule"
+      : valid
+        ? "My app rejects this"
+        : "My app accepts this";
+    mismatch.onclick = () => {
+      panel.hidden = !panel.hidden;
+      mismatch.setAttribute("aria-expanded", String(!panel.hidden));
+      if (!panel.hidden) {
+        selector.focus({ preventScroll: true });
+        panel.scrollIntoView({ block: "nearest" });
+      }
+    };
+    $("q-edit-rule").onclick = () => {
+      const id = selector.value;
+      comparison = {
+        body: source.value,
+        expectValid: !valid,
+        path: choice()?.path ?? null,
+      };
+      step = 1;
+      draw(false);
+      if (id === "size") revealControl($("q-limit"));
+      else if (id === "add")
+        revealControl(root.querySelector('[data-quick="add"]'));
+      else {
+        const rule = id === selected?.id ? issue.rule : "min";
+        revealControl($("f-" + rule + "-" + id) || $("f-required-" + id));
+      }
+    };
+  }
+  function revealControl(input) {
+    for (
+      let d = input.closest("details");
+      d;
+      d = d.parentElement?.closest("details")
+    )
+      d.open = true;
+    input.focus({ preventScroll: true });
+    input.scrollIntoView({ block: "center" });
   }
   function revealField(source, path) {
     const range = locateField(source.value, path);
@@ -604,17 +747,30 @@ export function onboarding({
     }
     source.scrollIntoView({ block: "nearest" });
   }
+  function clearTest() {
+    comparison = null;
+    $("q-feedback").replaceChildren();
+    $("q-mismatch").hidden = $("q-adjust").hidden = $("q-finish").hidden = true;
+    $("q-mismatch").setAttribute("aria-expanded", "false");
+    $("q-mismatch").onclick =
+      $("q-edit-rule").onclick =
+      $("q-target").onchange =
+        null;
+    $("q-body").removeAttribute("aria-invalid");
+    $("q-body").removeAttribute("aria-errormessage");
+  }
   function testBody(reset) {
     const source = $("q-body"),
       feedback = $("q-feedback");
-    feedback.replaceChildren();
-    source.removeAttribute("aria-invalid");
-    source.removeAttribute("aria-errormessage");
     if (reset) {
+      clearTest();
       source.value = bodySample();
       source.focus();
       return;
     }
+    feedback.replaceChildren();
+    source.removeAttribute("aria-invalid");
+    source.removeAttribute("aria-errormessage");
     const worker = state.kind === "worker";
     const errors = inspectBody(
       source.value,
@@ -649,10 +805,14 @@ export function onboarding({
         list.append(li);
       }
       feedback.append(list);
-      source.setAttribute("aria-invalid", "true");
-      source.setAttribute("aria-errormessage", "q-feedback");
+      if (!comparison || comparison.expectValid) {
+        source.setAttribute("aria-invalid", "true");
+        source.setAttribute("aria-errormessage", "q-feedback");
+      }
     }
-    feedback.scrollIntoView({ block: "nearest" });
+    offerComparison(source, errors);
+    if (comparison) feedback.focus({ preventScroll: true });
+    $("q-verdict").scrollIntoView({ block: "nearest" });
   }
   function review() {
     const { path, inputs, outputs } = addresses(state),
@@ -700,7 +860,9 @@ export function onboarding({
           ? "Choose topics"
           : "Choose fields"
         : step === 1
-          ? "Review service"
+          ? comparison
+            ? "Review and retest"
+            : "Review service"
           : portable
             ? "Download ZIP"
             : "Create service";
@@ -710,6 +872,7 @@ export function onboarding({
     ${portable ? btn("help", icon("terminal") + "How to run", "link") : btn("advanced", icon("settings") + "Full builder", "link")}
    </div>
    <h1 id="q-heading" tabindex="-1">${titles[step]}</h1>
+   ${step === 1 && comparison ? `<div id="q-rechecking" class="q-loaded"><p>You expect this body to be ${comparison.expectValid ? "accepted" : "rejected"}. Choose <b>Review and retest</b> to check it again.</p>${btn("forget", "Forget test", "link")}</div>` : ""}
    ${step === 0 ? entry() : step === 1 ? routing() : review()}
    <div id="q-issue" role="alert" hidden></div>
    <div class="actions">
@@ -727,7 +890,11 @@ export function onboarding({
    </aside>`;
     summary();
     document.title = titles[step] + (portable ? " · Hatch" : " · Hatch Studio");
-    if (focus) {
+    if (step === 2 && comparison && $("q-body")) {
+      $("q-try").open = true;
+      $("q-body").value = comparison.body;
+      testBody(false);
+    } else if (focus) {
       $("q-heading").focus({ preventScroll: true });
       window.scrollTo(0, 0);
     }
@@ -776,12 +943,6 @@ export function onboarding({
     target.hidden = false;
     target.classList.remove("q-sr");
     if (input) {
-      for (
-        let d = input.closest("details");
-        d;
-        d = d.parentElement?.closest("details")
-      )
-        d.open = true;
       const inline = document.createElement("span");
       inline.textContent = message;
       inline.id = "q-inline-error";
@@ -790,8 +951,7 @@ export function onboarding({
       target.classList.add("q-sr");
       input.setAttribute("aria-invalid", "true");
       input.setAttribute("aria-errormessage", "q-issue");
-      input.focus({ preventScroll: true });
-      input.scrollIntoView({ block: "center" });
+      revealControl(input);
     } else target.scrollIntoView({ block: "nearest" });
     return false;
   }
@@ -1125,6 +1285,7 @@ export function onboarding({
           `<button type="button" class="primary" id="q-use">Use these fields ${icon("check")}</button>`,
         );
       $("q-use").onclick = () => {
+        comparison = null;
         shapeBackup = {
           fromStart,
           direct,
@@ -1335,6 +1496,7 @@ export function onboarding({
     if (!apply) draft = project(state);
     busy = true;
     root.inert = true;
+    const nextLabel = $("q-next").innerHTML;
     $("q-next").textContent = apply ? "Creating service…" : "Checking service…";
     $("q-progress").textContent = $("q-next").textContent;
     let result;
@@ -1348,8 +1510,7 @@ export function onboarding({
     } finally {
       root.inert = false;
       busy = false;
-      $("q-next").innerHTML =
-        (apply ? "Create service" : "Review service") + icon("right");
+      $("q-next").innerHTML = nextLabel;
       $("q-progress").textContent = "";
     }
     if (portable && result.cancelled) {
@@ -1365,7 +1526,10 @@ export function onboarding({
           : result.review)
     )
       return report(result);
-    if (apply) return created(draft, result);
+    if (apply) {
+      comparison = null;
+      return created(draft, result);
+    }
     const limit = draft.runtime.settings["body-limit"];
     const data = result.body;
     if (limit && data && new TextEncoder().encode(data).length > Number(limit))
@@ -1394,9 +1558,7 @@ export function onboarding({
   root.addEventListener("input", (ev) => {
     if (busy) return;
     if (ev.target.id === "q-body") {
-      $("q-feedback").replaceChildren();
-      ev.target.removeAttribute("aria-invalid");
-      ev.target.removeAttribute("aria-errormessage");
+      clearTest();
       return;
     }
     read();
@@ -1464,11 +1626,17 @@ export function onboarding({
         .querySelector('[data-quick="goal:' + id + '"]')
         .focus({ preventScroll: true });
     } else if (action === "next") next();
-    else if (action === "back") {
+    else if (action === "forget") {
+      comparison = null;
+      $("q-rechecking").remove();
+      $("q-next").innerHTML = "Review service" + icon("right");
+      $("q-heading").focus();
+    } else if (action === "back") {
       step--;
+      if (step === 0) comparison = null;
       draw();
-    } else if (action === "check" || action === "reset-body")
-      testBody(action === "reset-body");
+    } else if (["check", "reset-body", "finish"].includes(action))
+      testBody(action !== "check");
     else if (action === "help") portable.help();
     else if (action === "recipe") portable.recipe(plan);
     else if (action === "library") library();
@@ -1481,6 +1649,7 @@ export function onboarding({
     else if (action === "start-request") pickFields(true);
     else if (action === "import") pickFields();
     else if (action === "restore") {
+      comparison = null;
       Object.assign(state, shapeBackup.previous);
       direct = shapeBackup.direct;
       if (shapeBackup.fromStart) step = 0;
@@ -1523,6 +1692,7 @@ export function onboarding({
   });
 
   function show(active) {
+    if (!active) comparison = null;
     $("main").classList.toggle("guided", active);
     if (portable) {
       root.hidden = !active;
@@ -1545,7 +1715,7 @@ export function onboarding({
         state = defaults("records");
         step = 0;
         direct = false;
-        shapeBackup = plan = draft = null;
+        comparison = shapeBackup = plan = draft = null;
       }
       show(true);
       draw();

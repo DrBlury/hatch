@@ -568,6 +568,46 @@ details.q-limits[open] summary {
 #q-feedback li + li {
   margin-top: 6px;
 }
+#q-mismatch,
+#q-finish,
+#q-rechecking button {
+  min-height: 40px;
+  padding-inline: 0;
+  white-space: normal;
+  text-align: left;
+}
+#q-finish {
+  display: block;
+}
+#q-verdict,
+#q-adjust {
+  scroll-margin-block: 16px;
+}
+#q-feedback strong + ul {
+  margin-top: 4px;
+}
+#q-adjust {
+  padding-top: 2px;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+#q-adjust select {
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+#q-target-help,
+#q-adjust .sub {
+  overflow-wrap: anywhere;
+  margin: 8px 0 12px;
+}
+#q-rechecking p {
+  margin: 0;
+}
+#q-feedback:focus {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
 .q-pass {
   color: var(--good);
 }

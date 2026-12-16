@@ -101,6 +101,19 @@ The checker accepts one JSON object up to 512 KiB. It checks the reviewed fields
 
 </details>
 
+### When the preview disagrees with your app
+
+A sample can show the type of a field. It cannot tell Hatch the smallest order you accept. Before downloading, try one body your app accepts and another it rejects. Use test data without credentials.
+
+1. Open **Check a JSON body** on the review screen. Paste just the body from the request you want to test, then choose **Check JSON**.
+2. Suppose your app refuses a quantity of zero, but the preview accepts it. Choose **My app rejects this**. Pick `items[].quantity` or the field in your request and choose **Edit rule**. Hatch opens that field, even when it is nested inside a list.
+3. Enter `1` under **Minimum value** if that is the actual rule. Choose **Review and retest**. Hatch checks the same body again. Look at the reason for the rejection. Try a quantity of one as well.
+4. If Hatch rejects a body your app accepts, use **My app accepts this**. For a required field, review the **Required** check box. For a limit, review the highlighted bound. Choose **Maximum request size** for a limit on the complete body.
+
+**Finish comparison** restores a generated sample. **Forget test** drops the pending check while you edit the service. Typing a different body starts a fresh check. The test stays in this tab. The rules you enter become part of the service.
+
+A matching preview only covers the supported JSON checks. Confirm the status code, response body, authentication and side effects with a running service. [See how the shipping rules work](#match-a-client-without-an-openapi-file).
+
 ### Save data from a form
 
 Suppose an estimate form can submit a plan with or without extra work. Keep the existing calculation in the app. Use a new service to save each selection.

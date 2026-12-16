@@ -533,7 +533,32 @@ export async function companion(p, dir, hatch, live, shot) {
   await choose("reset-body");
   await choose("check");
   assert.match(await l("#q-feedback").innerText(), /matches/);
-  await fill("q-body", '{"machine":"private-synthetic","hours":3}');
+  const integrationCase = '{"machine":"private-synthetic","hours":3}';
+  await fill("q-body", integrationCase);
+  await choose("check");
+  assert.equal(await l("#q-mismatch").innerText(), "My app rejects this");
+  await l("#q-mismatch").click();
+  await l("#q-target").selectOption({ label: "hours" });
+  await l("#q-edit-rule").click();
+  await l("#f-min-1:focus").waitFor();
+  await fill("f-max-1", "2");
+  await review();
+  await l("#q-feedback:focus").waitFor();
+  assert.match(await l("#q-feedback").innerText(), /Rejected as expected/);
+  assert.match(await l("#q-feedback").innerText(), /hours allows at most 2/);
+  assert.equal(await value("q-body"), integrationCase);
+  // A fresh check has no inherited expectation. Focus the upper bound.
+  await l("#q-finish").click();
+  await fill("q-body", integrationCase);
+  await choose("check");
+  await l("#q-mismatch").click();
+  await l("#q-edit-rule").click();
+  await l("#f-max-1:focus").waitFor();
+  await fill("f-max-1", "");
+  await review();
+  await l("#q-feedback:focus").waitFor();
+  assert.match(await l("#q-feedback").innerText(), /Accepted as expected/);
+  assert.equal(await value("q-body"), integrationCase);
   assert.equal((await readdir(dir)).length, 3);
   const command = await l("#quick pre").textContent();
   assert.match(
