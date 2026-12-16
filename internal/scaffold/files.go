@@ -100,6 +100,8 @@ func (f Files) WriteNew(dir string) error {
 
 type Change func(Files) error
 
+const readme = "README.md"
+
 // Edit opens only the project sources needed by the operation. Refuse symlinks
 // and lost updates, and undo replacements if a later commit fails.
 func Edit(dir string, folders []string, dryRun bool, change Change) ([]string, error) {
@@ -141,6 +143,13 @@ func Edit(dir string, folders []string, dryRun bool, change Change) ([]string, e
 		})
 		if err != nil {
 			return nil, err
+		}
+	}
+	// A starter guide is optional. Leave deleted, linked and large custom
+	// documents alone instead of treating them as required project sources.
+	if info, e := root.Lstat(readme); e == nil && info.Mode().IsRegular() && info.Size() <= 1<<20 {
+		if data, e := root.ReadFile(readme); e == nil {
+			before[readme], modes[readme] = data, info.Mode().Perm()
 		}
 	}
 	plan := maps.Clone(before)
@@ -213,7 +222,14 @@ func Edit(dir string, folders []string, dryRun bool, change Change) ([]string, e
 	return names, nil
 }
 
-func (f Files) record(edit func(*Project)) error {
+// Capture the original bytes before inserting into a generated source. If
+// the owner edited it, keep that insertion instead of replacing their file.
+type originalSource struct {
+	name string
+	data []byte
+}
+
+func (f Files) record(edit func(*Project), originals ...originalSource) error {
 	raw, ok := f[Manifest]
 	if !ok {
 		return nil
@@ -223,12 +239,13 @@ func (f Files) record(edit func(*Project)) error {
 		return fmt.Errorf("%s: %w", Manifest, err)
 	}
 	managed := f[eventEmbed] != nil || f[AsyncAPIFile] != nil
+	var previous Files
 	if managed && f[AsyncAPIFile] != nil {
-		current, err := p.AsyncAPI()
+		previous, err = p.Render()
 		if err != nil {
 			return err
 		}
-		if !sameGeneratedText(current, f[AsyncAPIFile]) {
+		if !sameGeneratedText(previous[AsyncAPIFile], f[AsyncAPIFile]) {
 			return staleEvents()
 		}
 	}
@@ -241,10 +258,31 @@ func (f Files) record(edit func(*Project)) error {
 		return err
 	}
 	f[Manifest], err = withComments(raw, encoded)
-	if err == nil && managed {
-		err = WriteEvents(f)
+	if err != nil || !managed {
+		return err
 	}
-	return err
+	next, err := p.Render()
+	if err != nil {
+		return err
+	}
+	if err = f.applyEvents(next); err != nil {
+		return err
+	}
+	// Reuse the two renders from the event check. The first handler or
+	// collection can also change the runnable examples in the starter guide.
+	for _, src := range append(originals, originalSource{readme, f[readme]}) {
+		old, fresh := previous[src.name], next[src.name]
+		if old == nil || fresh == nil || !sameGeneratedText(src.data, old) || sameGeneratedText(old, fresh) {
+			continue
+		}
+		crlf, lf := []byte("\r\n"), []byte("\n")
+		fresh = bytes.ReplaceAll(fresh, crlf, lf)
+		if bytes.Contains(src.data, crlf) {
+			fresh = bytes.ReplaceAll(fresh, lf, crlf)
+		}
+		f[src.name] = fresh
+	}
+	return nil
 }
 
 // A Windows checkout may have CRLF line endings even when the committed

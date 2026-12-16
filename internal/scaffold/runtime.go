@@ -3,6 +3,7 @@ package scaffold
 import (
 	"fmt"
 	"maps"
+	"net"
 	"regexp"
 	"slices"
 	"strconv"
@@ -216,6 +217,17 @@ func (p Project) SettingChoices(id string) []string {
 	}
 	return nil
 }
+
+// LoopbackAddress selects the local client address for a native listener.
+// A wildcard bind selects a family, never a remote destination.
+func LoopbackAddress(bind string, port int) string {
+	host := "127.0.0.1"
+	if strings.Contains(bind, ":") {
+		host = "::1"
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
 func (p Project) Setting(id string) string {
 	if v, ok := p.Runtime.Settings[id]; ok {
 		return v

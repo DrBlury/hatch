@@ -9,7 +9,7 @@ import (
 )
 
 func TestEditRollbackAndDryRun(t *testing.T) {
-	f := render(t, "worker")
+	f := render(t, "minimal")
 	root := t.TempDir()
 	if err := f.WriteNew(root); err != nil {
 		t.Fatal(err)
@@ -33,11 +33,11 @@ func TestEditRollbackAndDryRun(t *testing.T) {
 	}
 	add := Handler{Name: "Charge", Type: "json", Consume: "charge.events"}.Add
 	names, err := Edit(root, []string{"handlers"}, true, add)
-	if err != nil || len(names) != 4 {
+	if err != nil || len(names) != 5 {
 		t.Fatalf("preview %v: %v", names, err)
 	}
-	if !bytes.Equal(read(registry), f[registry]) || !bytes.Equal(read(AsyncAPIFile), f[AsyncAPIFile]) {
-		t.Fatal("dry run wrote the registry or event contract")
+	if !bytes.Equal(read(registry), f[registry]) || !bytes.Equal(read(AsyncAPIFile), f[AsyncAPIFile]) || !bytes.Equal(read(readme), f[readme]) {
+		t.Fatal("dry run wrote the registry, event contract or guide")
 	}
 	// A collision on the last write must roll back earlier replacements.
 	conflict := filepath.Join(root, "z.txt")
@@ -53,7 +53,8 @@ func TestEditRollbackAndDryRun(t *testing.T) {
 	if err == nil {
 		t.Fatal("overwrote a file outside the edit snapshot")
 	}
-	if !bytes.Equal(read(registry), f[registry]) || !bytes.Equal(read(Manifest), f[Manifest]) || !bytes.Equal(read(AsyncAPIFile), f[AsyncAPIFile]) || string(read("z.txt")) != "mine" {
+	if !bytes.Equal(read(registry), f[registry]) || !bytes.Equal(read(Manifest), f[Manifest]) || !bytes.Equal(read(AsyncAPIFile), f[AsyncAPIFile]) ||
+		!bytes.Equal(read(readme), f[readme]) || string(read("z.txt")) != "mine" {
 		t.Fatal("failed commit was not rolled back")
 	}
 	if _, err = os.Stat(filepath.Join(root, "handlers", "charge.go")); !os.IsNotExist(err) {

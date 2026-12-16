@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -21,7 +20,7 @@ type object = map[string]any
 // Generate requests from the checked routes. Never copy a server URL, an
 // authorization value, scripts, cookies or arbitrary example headers.
 func collection(p scaffold.Project, spec *openapi3.T, routes []scaffold.HTTPRoute) ([]byte, error) {
-	vars := map[string]string{"base_url": fmt.Sprintf("http://127.0.0.1:%d", p.Port("api"))}
+	vars := map[string]string{"base_url": "http://" + scaffold.LoopbackAddress(p.Setting("bind"), p.Port("api"))}
 	items := make([]json.RawMessage, 0, len(routes))
 	total := 0
 	for _, r := range routes {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/drblury/hatch/internal/gomodule"
+	"github.com/drblury/hatch/internal/scaffold"
 )
 
 // Keep the service binary, credentials and all listeners local to the test.
@@ -57,7 +58,7 @@ func TestTraceGeneratedService(t *testing.T) {
 			t.Error("generated service exited with a race detector failure")
 		}
 	}()
-	api := &localAPI{address: localAddress("127.0.0.1", selected[0]), client: http.Client{
+	api := &localAPI{address: scaffold.LoopbackAddress("127.0.0.1", selected[0]), client: http.Client{
 		Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true},
 	}}
 	awaitReadiness(t, api, http.StatusOK)

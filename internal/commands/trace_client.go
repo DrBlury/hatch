@@ -105,7 +105,7 @@ func newTraceClient(ctx context.Context, dir string, p scaffold.Project, values 
 	cfg.Protoflow.HTTPBindHost = get("APP_BIND_HOST", "127.0.0.1")
 	cfg = publishedConfig(ctx, dir, cfg)
 	client := &traceClient{
-		address: localAddress(cfg.Protoflow.HTTPBindHost, port), id: id, token: token,
+		address: scaffold.LoopbackAddress(cfg.Protoflow.HTTPBindHost, port), id: id, token: token,
 		client: http.Client{
 			Timeout:       4 * time.Second,
 			Transport:     &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 32 << 10},

@@ -56,7 +56,7 @@ Open the dashboard address from `hatch config`. Select **Live flow** and unlock 
 
 ![A real parcel submission with six observations across the incoming message and two outputs](../assets/studio-fanout.png)
 
-From the terminal you can [query the same timeline](TRACE.md) with `hatch trace <request-id>`. Use [the operations guide](SETUP.md#follow-messages-and-handle-dead-letters) to inspect a failed delivery. An accepted POST proves the message was published. Check both consumers before counting the work as complete.
+From the terminal you can [query the same timeline](TRACE.md) with `hatch trace <request-id>`. Use [the operations guide](SETUP.md#follow-messages-and-handle-dead-letters) to inspect a failed delivery. For a deliberate stock failure, follow [the recovery lab](RECOVERY.md) in a separate project. An accepted POST from these parcel endpoints reports that the publisher accepted the message. Check both consumers before counting the work as complete.
 
 ## Configure an existing checkout
 

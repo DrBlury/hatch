@@ -62,6 +62,8 @@ The export contains `captured_at` and `items`. Each item has `id`, `at`, `kind`,
 
 The command exits successfully when it finds matching events, including failed attempts. A successful read with no matches produces an empty `items` array in JSON mode and a nonzero exit. Access errors, invalid responses and interrupted history also return nonzero. Diagnostics go to standard error.
 
+Use [the recovery lab](RECOVERY.md) to compare a trace with the same delivery after a process restart and operator replay.
+
 ## When a trace is missing
 
 - Each Protoflow process keeps its last 512 completions across all requests. A restart clears the window. A busy service can displace an older trace. If follow mode loses the last event it saw, it stops so that two histories cannot be combined. Run a fresh query.

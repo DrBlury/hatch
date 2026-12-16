@@ -29,16 +29,6 @@ type liveCheck struct {
 	Result  string `json:"result"`
 }
 
-// Only probe local published ports. Never request a configured external URL,
-// send credentials, use a proxy or follow a redirect.
-func localAddress(bind string, port int) string {
-	host := "127.0.0.1"
-	if strings.Contains(bind, ":") {
-		host = "::1"
-	}
-	return net.JoinHostPort(host, strconv.Itoa(port))
-}
-
 // Native listeners may use IPv6. The generated Compose service publishes
 // to IPv4 loopback even for those projects. Only prefer that address when
 // this project's service is running, never retry a request at another host.
@@ -100,7 +90,7 @@ func localChecks(p scaffold.Project, c *serviceconfig.Config) ([]liveCheck, erro
 		case "mailpit":
 			path = "/livez"
 		}
-		checks = append(checks, liveCheck{Name: b.ID, Address: localAddress(bind, port), Path: path})
+		checks = append(checks, liveCheck{Name: b.ID, Address: scaffold.LoopbackAddress(bind, port), Path: path})
 	}
 	return checks, nil
 }

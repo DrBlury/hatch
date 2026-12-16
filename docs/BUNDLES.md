@@ -52,7 +52,7 @@ Use a fresh filename for the redirected output. Replay generates starter code fr
 ## Use the client collection
 
 1. After verification, extract `hatch.postman_collection.json` and import it into Postman. OpenAPI clients can import `openapi.json` directly.
-2. Check `base_url`. It defaults to loopback and the API port from the recipe. Override it for auto-assigned ports or a different environment. Set `HATCH_API_TOKEN` privately in your Postman environment for protected HTTP requests. Dashboard credentials have a separate purpose.
+2. Check `base_url`. It uses the native loopback family and API port from the recipe. An IPv6 bind uses `http://[::1]:PORT`. Compose publishes to `127.0.0.1`. For containers, auto-assigned ports or local overrides, set it to the address shown by `hatch config` for the running service. Set `HATCH_API_TOKEN` privately in your Postman environment for protected HTTP requests. Dashboard credentials have a separate purpose.
 3. Set `path_scope` to a fresh warehouse such as `sample-01`. Open `POST /warehouses/{scope}/commands/validate` to check the sample without submitting it. Review requests individually before sending writes.
 4. For `POST /warehouses/{scope}/commands`, set `idempotency_key` to a new value for each distinct submission. Keep it unchanged when retrying the same body. Copy the returned operation ID into `path_id` to use `GET /operations/{id}`.
 

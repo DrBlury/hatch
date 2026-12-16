@@ -130,6 +130,8 @@ Use `hatch config` to find the explorers and dashboard. **Copy trace command** i
 | Was the record saved? | [`hatch receipt`](docs/WORKFLOW.md#resume-a-receipt-check) checks the stored result. |
 | Can I retry one failed delivery? | Choose a SQLite or PostgreSQL **message transport** with [`--operations replay`](docs/SETUP.md#follow-messages-and-handle-dead-letters). A separate operator key unlocks replay. |
 
+[Try the recovery lab](docs/RECOVERY.md). Fail the stock branch while audit succeeds, restart the service and replay only the failed delivery. Check the original message and correlation IDs after recovery.
+
 Stop containers with `hatch down`. Your volumes stay intact. To work on Go code, run `hatch dev --deps`. Press `Tab` for local URLs, `/` to filter logs and `q` to stop. Save an edit to rebuild. A compile error leaves the previous service running.
 
 ## Share with a team

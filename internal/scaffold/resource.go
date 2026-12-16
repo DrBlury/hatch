@@ -30,10 +30,14 @@ func (r Resource) Add(f Files) error {
 	if err != nil {
 		return err
 	}
+	// A fresh render mounts collections before custom endpoints, independent
+	// of the order in which the user added them.
+	const routes = apiHandlers + "/api.go"
+	original := originalSource{routes, f[routes]}
 	if err = r.generate(f, p); err != nil {
 		return err
 	}
-	return f.record(func(p *Project) { p.Resources = append(p.Resources, r) })
+	return f.record(func(p *Project) { p.Resources = append(p.Resources, r) }, original)
 }
 
 func (r Resource) generate(f Files, p Project) error {

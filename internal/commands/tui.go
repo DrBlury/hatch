@@ -310,6 +310,9 @@ func printAddresses(cmd *cobra.Command, p scaffold.Project, dir string, live boo
 	}
 	local := p
 	local.Tools = nil
+	if live {
+		cfg = publishedConfig(cmd.Context(), dir, cfg)
+	}
 	for _, link := range devLinks(local, cfg, nil) {
 		cmd.Printf("  %-18s %s\n", link.Name, link.URL)
 	}

@@ -295,7 +295,7 @@ func showConfig(cmd *cobra.Command, dir string, p scaffold.Project, machine bool
 	if p.Bearer() {
 		auth = "bearer"
 	}
-	links := devLinks(p, cfg, values)
+	links := devLinks(p, publishedConfig(cmd.Context(), dir, cfg), values)
 	if machine {
 		urls := map[string]string{}
 		for _, link := range links {

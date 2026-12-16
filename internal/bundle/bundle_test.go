@@ -43,6 +43,45 @@ func documents(t *testing.T, name string) (scaffold.Project, []byte, []byte) {
 	return p, api, plan[scaffold.AsyncAPIFile]
 }
 
+func TestPostmanNativeLoopback(t *testing.T) {
+	p, api, events := documents(t, "orders")
+	for bind, host := range map[string]string{"127.0.0.1": "127.0.0.1", "0.0.0.0": "127.0.0.1", "::1": "[::1]", "::": "[::1]"} {
+		t.Run(bind, func(t *testing.T) {
+			p.Runtime.Settings = map[string]string{"bind": bind}
+			p.Runtime.Ports = map[string]int{"api": 52495}
+			path := filepath.Join(t.TempDir(), "service.zip")
+			meta, err := Write(t.Context(), path, p, api, events)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Verify(t.Context(), path, meta.SHA256); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries, err := unpack(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result struct{ Variable []struct{ Key, Value string } }
+			if err := json.Unmarshal(entries[collectionName], &result); err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range result.Variable {
+				if v.Key == "base_url" {
+					if v.Value != "http://"+host+":52495" {
+						t.Fatalf("base_url for %s: %q", bind, v.Value)
+					}
+					return
+				}
+			}
+			t.Fatal("missing base URL")
+		})
+	}
+}
+
 func TestRoundTripAllStartersAndScenarios(t *testing.T) {
 	for _, name := range slices.Concat(scaffold.StarterNames(), scaffold.ScenarioNames()) {
 		t.Run(name, func(t *testing.T) {

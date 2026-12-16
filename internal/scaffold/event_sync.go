@@ -32,6 +32,10 @@ func WriteEvents(f Files) error {
 	if err != nil {
 		return err
 	}
+	return f.applyEvents(plan)
+}
+
+func (f Files) applyEvents(plan Files) error {
 	if f[eventEmbed] == nil {
 		if err := f.create(eventEmbed, plan[eventEmbed]); err != nil {
 			return err

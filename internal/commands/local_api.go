@@ -44,7 +44,7 @@ func projectAPI(ctx context.Context, dir string, p scaffold.Project) (*localAPI,
 		return nil, errors.New("set a fixed API port with hatch setup --port api=8080")
 	}
 	cfg = publishedConfig(ctx, dir, cfg)
-	api := &localAPI{address: localAddress(cfg.Protoflow.HTTPBindHost, cfg.ServerPort), commandBase: p.ScenarioPath(),
+	api := &localAPI{address: scaffold.LoopbackAddress(cfg.Protoflow.HTTPBindHost, cfg.ServerPort), commandBase: p.ScenarioPath(),
 		client: http.Client{
 			Timeout:   cfg.ServerTimeout + time.Second,
 			Transport: &http.Transport{DisableKeepAlives: true},

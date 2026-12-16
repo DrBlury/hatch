@@ -212,3 +212,19 @@ func TestRejectMultilineFlagsBeforeWriting(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigLinksFollowNativeBindFamilies(t *testing.T) {
+	t.Chdir(t.TempDir())
+	// Simulate a system without containers so even an existing Compose project
+	// cannot redirect this offline configuration check to IPv4.
+	t.Setenv("PATH", t.TempDir())
+	out := runCLI(t, "init", "v6demo", "--profile", "local", "--skip-tidy", "--port", "api=52495,dashboard=52496,metrics=52497", "--set", "bind=::1,metrics-bind=0.0.0.0")
+	t.Chdir("v6demo")
+	for _, result := range []string{out, runCLI(t, "config", "--json")} {
+		for _, want := range []string{"http://[::1]:52495/info/openapi.html", "http://[::1]:52496/", "http://127.0.0.1:52497/metrics"} {
+			if !strings.Contains(result, want) {
+				t.Errorf("missing %s", want)
+			}
+		}
+	}
+}

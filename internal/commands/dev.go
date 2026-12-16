@@ -89,27 +89,31 @@ func developProject(cmd *cobra.Command, dir string, deps, watch, plain bool) err
 // secrets and must stay in the environment.
 func devLinks(p scaffold.Project, c *serviceconfig.Config, values map[string]string) []dev.Link {
 	var links []dev.Link
-	add := func(name string, port int, path string) {
+	add := func(name string, port int, path, bind string) {
 		if port > 0 && port <= 65535 {
-			links = append(links, dev.Link{Name: name, URL: fmt.Sprintf("http://localhost:%d%s", port, path)})
+			address := scaffold.LoopbackAddress(bind, port)
+			if bind == "" {
+				address = fmt.Sprintf("localhost:%d", port)
+			}
+			links = append(links, dev.Link{Name: name, URL: "http://" + address + path})
 		}
 	}
 	if c.Protoflow.WebUIEnabled {
-		add("Dashboard", c.Protoflow.WebUIPort, "/")
+		add("Dashboard", c.Protoflow.WebUIPort, "/", c.Protoflow.HTTPBindHost)
 	}
 	if p.WithInfraEndpoints {
-		add("API explorer", c.ServerPort, "/info/openapi.html")
-		add("Event explorer", c.ServerPort, "/info/asyncapi.html")
-		add("Readiness", c.ServerPort, "/readyz")
+		add("API explorer", c.ServerPort, "/info/openapi.html", c.Protoflow.HTTPBindHost)
+		add("Event explorer", c.ServerPort, "/info/asyncapi.html", c.Protoflow.HTTPBindHost)
+		add("Readiness", c.ServerPort, "/readyz", c.Protoflow.HTTPBindHost)
 	} else if p.WithAPIWeaver {
-		add("API base", c.ServerPort, "/")
+		add("API base", c.ServerPort, "/", c.Protoflow.HTTPBindHost)
 	}
 	if c.Protoflow.MetricsEnabled {
-		add("Metrics", c.Protoflow.MetricsPort, "/metrics")
+		add("Metrics", c.Protoflow.MetricsPort, "/metrics", c.Protoflow.MetricsBindHost)
 	}
 	for _, tool := range scaffold.DeveloperTools {
 		if p.Tool(tool.ID) {
-			add(tool.Name, toolPort(tool.ID, values), "/")
+			add(tool.Name, toolPort(tool.ID, values), "/", "")
 		}
 	}
 	return links
