@@ -5,6 +5,57 @@ import (
 	"testing"
 )
 
+func TestYourOwnRequestComesBeforeOptionalTools(t *testing.T) {
+	p := project(t, "minimal")
+	p.WithAPIWeaver, p.WithInfraEndpoints, p.WithKVAPI = true, true, true
+	p.KV = "redis"
+	p.Transport = "rabbitmq"
+	p.SelectDatabase("postgres")
+	p.Resources = []Resource{{Name: "Entry", Path: "/estimate-plans", Properties: "service:string:required,extras:array:required", Publish: "plans.changed"}}
+	p.Handlers = []Handler{{Name: "Watch", Consume: "plans.changed", Type: "json"}}
+	if first := p.FirstRequest(); first.Method != "POST" || first.Path != "/estimate-plans" || first.Status != 201 || !first.Publishes || first.WaitsForReceipt || !strings.Contains(first.Body, `"extras"`) {
+		t.Fatalf("first record request was %+v", first)
+	}
+	files, err := p.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme := string(files["README.md"])
+	if !strings.Contains(readme, "RabbitMQ, PostgreSQL and Redis") || !strings.Contains(readme, "hatch request POST /estimate-plans -i ") || strings.Index(readme, "hatch request PUT /kv") < strings.Index(readme, "hatch request POST /estimate-plans") {
+		t.Fatal("project guide should name the local services, lead with its collection and still explain the key-value API")
+	}
+	if !strings.Contains(string(files["taskfile.yml"]), "--wait broker database kv") {
+		t.Fatal("Compose uses service identifiers")
+	}
+	p.Resources = nil
+	p.Endpoints = []Endpoint{{Name: "Receive", Method: "post", Path: "/intake", Publish: "plans.changed"}}
+	if first := p.FirstRequest(); first.Path != "/intake" || !first.Publishes || first.Status != 202 || first.WaitsForReceipt {
+		t.Fatal(first)
+	}
+	p.WithExamples = true
+	if first := p.FirstRequest(); first.Path != "/intake" || !first.Publishes || first.Status != 202 || first.WaitsForReceipt {
+		t.Fatal(first)
+	}
+	p.Endpoints = nil
+	if first := p.FirstRequest(); first.Path != "/examples" || !first.WaitsForReceipt {
+		t.Fatal(first)
+	}
+	p.WithExamples = false
+	if first := p.FirstRequest(); first.Path != "/kv/greeting" || first.Method != "PUT" || first.Status != 204 || first.Publishes {
+		t.Fatal(first)
+	}
+	for id, path := range map[string]string{"cache": "/kv/greeting", "orders": "/orders", "api": "/examples", "catalog": "/products"} {
+		t.Run(id, func(t *testing.T) {
+			p := project(t, id)
+			p.KV, p.WithKVAPI = "redis", true
+			p.Endpoints = []Endpoint{{Name: "Other", Method: "post", Path: "/custom"}}
+			if first := p.FirstRequest(); first.Path != path {
+				t.Fatalf("explicit starter: %+v", first)
+			}
+		})
+	}
+}
+
 func TestSamplesUseApplicationInput(t *testing.T) {
 	p, err := Preset("minimal")
 	if err != nil {
@@ -38,6 +89,9 @@ func TestSamplesUseApplicationInput(t *testing.T) {
 		t.Fatal(got)
 	}
 	p.Endpoints[2] = Endpoint{Name: "History", Method: "GET", Path: "/history"}
+	if first := p.FirstRequest(); first.Status != 200 || first.Publishes {
+		t.Fatal(first)
+	}
 	if got := p.SampleRequest(); got != "hatch request /history" {
 		t.Fatal(got)
 	}

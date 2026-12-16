@@ -13,6 +13,19 @@ type Integration struct {
 	Description string `json:"description"`
 }
 
+var transportNames = map[string]string{
+	"channel": "In-process channel", "io": "File", "sqlite": "SQLite", "postgres": "PostgreSQL",
+	"nats": "NATS Core", "nats-jetstream": "NATS JetStream", "kafka": "Apache Kafka",
+	"rabbitmq": "RabbitMQ", "http": "HTTP", "aws": "AWS SNS + SQS",
+}
+
+func TransportName(id string) string {
+	if label := transportNames[id]; label != "" {
+		return label
+	}
+	return id
+}
+
 var Databases = []Integration{
 	{"memory", "Memory", "No server. Discard local records on exit."},
 	{"optional", "MongoDB on demand", "Start in memory and connect when MONGO_URL is set."},
@@ -257,5 +270,48 @@ func (p Project) Dependencies() []string {
 	}
 	return append(deps, p.Tools...)
 }
+
+// DependencyLabels is for people. Docker commands use the original service IDs.
+func (p Project) DependencyLabels() []string {
+	name := func(id string, options []Integration) string {
+		for _, opt := range options {
+			if opt.ID == id {
+				return opt.Name
+			}
+		}
+		return id
+	}
+	labels := p.Dependencies()
+	for i, key := range labels {
+		switch key {
+		case "broker":
+			switch p.Transport {
+			case "aws":
+				labels[i] = "Moto (SNS and SQS)"
+			case "postgres":
+				labels[i] = "PostgreSQL queue"
+			default:
+				labels[i] = TransportName(p.Transport)
+			}
+		case "database", "mongo":
+			labels[i] = name(p.DB(), Databases)
+		case "kv":
+			labels[i] = name(p.KVName(), KeyValues)
+		default:
+			labels[i] = name(key, DeveloperTools)
+		}
+	}
+	return labels
+}
+
+func (p Project) DependencySummary() string {
+	labels := p.DependencyLabels()
+	if len(labels) < 2 {
+		return strings.Join(labels, "")
+	}
+	last := len(labels) - 1
+	return strings.Join(labels[:last], ", ") + " and " + labels[last]
+}
+
 func (p Project) DependencyNames() string { return strings.Join(p.Dependencies(), " ") }
 func (p Project) HasServices() bool       { return len(p.Dependencies()) > 0 }

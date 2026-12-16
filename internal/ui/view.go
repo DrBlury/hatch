@@ -845,7 +845,7 @@ func (m *wizard) planSidebar(w, h int) []string {
 	}
 	parts = append(parts, faint.Render("├─ ")+".env "+mint.Render("· private"))
 	parts = append(parts, faint.Render("└─ ")+"docker-compose.yml", "", muted.Render("LOCAL STACK"), "")
-	deps := p.Dependencies()
+	deps := p.DependencyLabels()
 	if len(deps) == 0 {
 		parts = append(parts, mint.Render("No server required"))
 	}
@@ -854,7 +854,7 @@ func (m *wizard) planSidebar(w, h int) []string {
 			parts = append(parts, muted.Render(fmt.Sprintf("+ %d more", len(deps)-i)))
 			break
 		}
-		parts = append(parts, mint.Render("●  ")+dep)
+		parts = append(parts, mint.Render("●  ")+trim(dep, w-9))
 	}
 	return section(parts, w-5, h)
 }

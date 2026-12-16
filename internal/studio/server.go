@@ -245,6 +245,7 @@ func (s *Server) catalog() map[string]any {
 				data["local"] = map[string]any{"name": p.ProjectName, "revision": revision, "fresh": fresh, "auto": actual.Runtime.AutoPorts,
 					"operations": p.Operations(), "fields": fields(actual), "transport": p.Transport,
 					"links": serviceLinks(actual, fresh), "sample": p.SampleMessage(), "request": p.SampleRequest(), "cgo": p.CGO(),
+					"dependency_labels": p.DependencyLabels(), "first": p.FirstRequest(),
 					"dependencies": p.Dependencies(), "secrets": p.Secrets(), "module": p.Module}
 			}
 		}

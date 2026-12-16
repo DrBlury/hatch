@@ -25,7 +25,7 @@ The editor loads first. On a slow connection you can already choose fields and t
 
 The generator runs in a local WebAssembly worker. It uses no remote API. The browser can generate a project from a saved copy of the page while offline. Go may need the network for modules and the CLI at startup. The generated project has a blank `.env.example`. The first `dev` run picks ports and creates private credentials on this machine.
 
-**Already using a broker or database?** Choose **Save hatch.yaml for Studio**. Run `hatch studio` in a parent folder and open the YAML file. Select the integration, review and generate a new folder. A source project ZIP is meant to be extracted. Use its `hatch.yaml` for Studio, or a [contract bundle](BUNDLES.md) to share interfaces separately.
+**Already using a broker or database?** Choose **Save hatch.yaml for Studio**. Run `hatch studio` in a parent folder and open the YAML file. [Choose your infrastructure](#add-a-database-a-queue-and-a-cache-later), review and generate a new folder. A source project ZIP is meant to be extracted. Use its `hatch.yaml` for Studio, or a [contract bundle](BUNDLES.md) to share interfaces separately.
 
 ## Start with your own service
 
@@ -114,6 +114,24 @@ hatch request /estimate-plans
 Look for HTTP 201 and a record with the submitted values under `data`. With **Keep records after restart** enabled, restart the service and run the second command again. The record should still be there.
 
 **How examples combine.** Start with a JSON object or a literal cURL POST. The second sample must be a JSON body for the same operation. The path comes from the first request. A field missing from a request or list item starts as optional. Whole numbers and decimal numbers widen to a decimal when both occur. Incompatible values need review. A field with `null` is different from an omitted field. Use the actual wire format your client can send. Special rules such as allowed values and maximum counts need an explicit schema or manual limits.
+
+### Add a database, a queue and a cache later
+
+Start with the form above. Keep SQLite if you just want to try your client. For a local test with separate services, install [Hatch](https://github.com/DrBlury/hatch#quick-start) and Docker Compose v2.
+
+1. On the review screen in Starter, choose **Save hatch.yaml for Studio**. Run `hatch studio` in a folder where `estimate-plans/` does not exist. Choose **Open recipe or ZIP**, select the file, then choose **Check service → Use recipe → Continue**. If you started in local Studio, **Full builder** takes your draft straight to the stack.
+2. In **Stack**, set **Message transport** to **RabbitMQ**, **Application storage** to **PostgreSQL** and **Key-value store** to **Redis**. Enable **Key-value API** if you want to test expiring keys. Leave **Dashboard access** on **Read only**.
+3. In **Routes**, check for `estimate-plans.changed`. In **Settings**, keep automatic ports and bearer authentication. If your application needs a separate key, enter `SESSION_KEY` under **Additional secret names**. Hatch writes fresh values into the new service’s `.env`. Your application decides how to use the extra key.
+4. Choose **Review → Create service**. Run the following in a terminal in the folder where you started Studio.
+
+```sh
+cd estimate-plans
+hatch dev --deps
+```
+
+5. When the console says **running**, press `t`. Check for `POST /estimate-plans`. Press `Enter` once and look for HTTP 201. Press `f` to check delivery of `estimate-plans.changed`. In a second terminal in the service folder, run `hatch request /estimate-plans` to read the saved data. When finished, return to the logs with `Esc`, press `q` and run `hatch down`.
+
+This creates a separate local project. Existing databases, records and application code stay where they are. Redis holds only keys written to the key-value API. Adding it does not cache requests to the collection.
 
 ### Review a nested request
 

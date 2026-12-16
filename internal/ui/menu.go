@@ -48,11 +48,6 @@ func (m *wizard) toggles() []toggle {
 	}
 }
 
-var transportNames = map[string]string{
-	"channel": "In-process channel", "io": "File", "sqlite": "SQLite", "postgres": "PostgreSQL",
-	"nats": "NATS Core", "nats-jetstream": "NATS JetStream", "kafka": "Apache Kafka",
-	"rabbitmq": "RabbitMQ", "http": "HTTP", "aws": "AWS SNS + SQS",
-}
 var descriptions = map[string]string{
 	"channel": "No setup. Events stay in this process.", "io": "Append messages to a local file.",
 	"sqlite": "A file-backed queue. Requires CGO.", "postgres": "SQL queue with a local PostgreSQL container.",
@@ -194,7 +189,7 @@ func (m *wizard) items() []item {
 			options("tools", scaffold.DeveloperTools)
 		}
 		for _, key := range serviceconfig.Transports {
-			row := item{id: key, label: transportNames[key], note: descriptions[key]}
+			row := item{id: key, label: scaffold.TransportName(key), note: descriptions[key]}
 			if current == discover {
 				row.id = "transport/" + key
 				row.detail = "transport"

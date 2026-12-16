@@ -882,7 +882,7 @@ import { compareBundles } from "./compare.js";
  <p class="sub">A new folder in <code>${esc(catalog.folder)}/</code>. ${draft.offline ? "Dependency resolution is deferred." : "Hatch will use go mod tidy to resolve dependencies."} Creation won’t start containers or publish a repository.</p>
  <dl><div><dt>Starting point</dt><dd>${esc(starterName())}</dd></div><div><dt>Application API</dt><dd>${draft.features.api ? pretty(draft.runtime.auth || "none") : "Disabled"}</dd></div><div><dt>Flow access</dt><dd>${draft.features.dashboard ? pretty(draft.runtime.operations || "off") : "Disabled"}</dd></div></dl>
  ${plan.cgo ? '<p class="sub">Native SQLite builds require CGO and a C compiler.</p>' : ""}
- ${plan.dependencies?.length ? tags(plan.dependencies) : ""}
+ ${plan.dependencies?.length ? tags(plan.dependency_labels || plan.dependencies) : ""}
  </section>
  ${sharing.inventory(plan)}
  ${keyPanel(plan.secrets)}
@@ -1001,7 +1001,8 @@ import { compareBundles } from "./compare.js";
     if (!edit && plan?.files && !pending) {
       meta += `<div class="summary"><span class="pinline">${icon("file")}${plan.files.length} files</span>${btn("viewRecipe", "View recipe " + icon("right"), "link")}</div>`;
     }
-    const deps = (edit ? p : plan)?.dependencies;
+    const current = edit ? p : plan;
+    const deps = current?.dependency_labels || current?.dependencies;
     if (deps?.length)
       meta += `<span class="eyebrow">Docker Compose</span>${tags(deps)}`;
     if (!edit && plan?.files && !deps?.length)
@@ -1019,10 +1020,9 @@ import { compareBundles } from "./compare.js";
       url
         ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer"><span class="icon-tile">${icon(symbol)}</span><span><b>${title}</b><small>${hint}</small></span>${icon("right")}</a>`
         : "";
-    const route = p.routes?.find((r) =>
-      p.request?.startsWith(
-        "hatch request " + r.method.toUpperCase() + " " + r.path + " ",
-      ),
+    const route = p.routes?.find(
+      (r) =>
+        r.method.toUpperCase() === p.first?.method && r.path === p.first.path,
     );
     const explorer =
       from.explorer && route?.operation_id
@@ -1058,8 +1058,8 @@ import { compareBundles } from "./compare.js";
       ? "Open a terminal in the folder where you launched Studio."
       : "Run these commands here in the project folder.";
     const hint = dep
-      ? "Starts dependencies with Docker Compose. Use Ctrl+C to stop the service, then hatch down to stop the stack."
-      : "Stop the service with Ctrl+C.";
+      ? "Starts dependencies with Docker Compose. Press q in the console to stop the service, then run hatch down to stop the dependencies."
+      : "Press q in the console to stop the service.";
     const key = p.secrets?.some((k) => k.Key === "HATCH_API_TOKEN");
     const probe = p.request === "hatch request /readyz";
     const intro = `<p class="sub">${parent} You’ll need ${tools}.</p>`;
@@ -1069,13 +1069,19 @@ import { compareBundles } from "./compare.js";
       <p class="hint">This runs your Go handler in a separate process with an in-memory queue. No running service is needed. The dashboard of a running service won’t receive this test.</p>
       ${code("2 · Start the service", cd + "hatch dev" + (dep ? " --deps" : ""), prefix + "start")}<p class="hint">${hint}</p>${localPages(p)}`;
     if (p.request?.startsWith("hatch request ")) {
-      const flow =
-        p.links?.dashboard?.endsWith("#stream") &&
-        p.request.startsWith("hatch request POST ");
+      const first = p.first;
+      const flow = p.links?.dashboard?.endsWith("#stream") && first?.publishes;
+      const meaning = {
+        201: "Created",
+        202: "Accepted for processing",
+        204: "Saved without a response body",
+        200: "OK",
+      }[first?.status];
       return `${intro}${dev}
       <div class="q-tip"><b>2 · Test in the same terminal</b>
       <p>Once you see <b>running</b>, press <kbd>t</kbd> to review a sample. Press <kbd>Enter</kbd> to send it once or <kbd>Esc</kbd> to cancel.${key ? " Hatch reads your local API key." : ""}</p>
-      ${flow ? "<p>If the request publishes a message, look for <kbd>f</kbd> to follow the handlers. HTTP 202 confirms acceptance. Check the results before sending it again.</p>" : ""}</div>
+      ${meaning ? `<p><code>${esc(first.method)} ${esc(first.path)}</code> · Expect <b>HTTP ${esc(first.status)} ${meaning}</b>.</p>` : ""}
+      ${flow ? "<p>Press <kbd>f</kbd> on the response to follow the message. Check the results before sending it again.</p>" : ""}</div>
       <details class="q-extra"><summary>Use a second terminal instead</summary>
       <p>Run this once while your service is running. This sends a new request each time.</p>
       ${code(probe ? "Check readiness" : "Send a request", cd + p.request, prefix + "sample")}</details>

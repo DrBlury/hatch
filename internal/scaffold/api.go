@@ -170,6 +170,16 @@ func (e Endpoint) defaults() Endpoint {
 	return e
 }
 
+func (e Endpoint) successStatus() int {
+	if e.Publish != "" {
+		return http.StatusAccepted
+	}
+	if e.Method == "post" {
+		return http.StatusCreated
+	}
+	return http.StatusOK
+}
+
 func (e Endpoint) Add(project Files) error {
 	// Stage the route and indexes together so the response can be resolved
 	// through its actual OpenAPI references before committing the change.
@@ -247,13 +257,7 @@ func (e Endpoint) Add(project Files) error {
 		}
 		return object{"application/json": object{"schema": schema}}
 	}
-	status := http.StatusOK
-	if e.Method == "post" {
-		status = http.StatusCreated
-	}
-	if e.Publish != "" {
-		status = http.StatusAccepted
-	}
+	status := e.successStatus()
 	problem := func(description string) object {
 		response := object{"description": description}
 		if types["ProblemDetails"] != nil {

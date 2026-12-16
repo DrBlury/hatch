@@ -366,6 +366,54 @@ export async function originalService(dir) {
   };
 }
 
+// Keep the app's first request when someone adds a cache, SQL and a broker.
+// Generation is offline. No external service or container is needed here.
+export async function expandedStack(p, click, ready) {
+  const { l, choose, fill } = controls(p);
+  await fill("q-name", "Estimate Plans");
+  await choose("start-request");
+  await fill("q-source", '{"scope":"release","extras":[]}');
+  await l("#q-add-example").click();
+  await fill("q-another", '{"scope":"release","extras":["accounts"]}');
+  await l("#q-inspect").click();
+  await l("#q-goal").selectOption("records");
+  await l("#q-use").click();
+  await l("#q-extra summary").click();
+  await l("#q-offline").check();
+  await choose("advanced");
+  await ready();
+  for (const [key, value] of Object.entries({
+    transport: "rabbitmq",
+    database: "postgres",
+    kv: "redis",
+  })) {
+    await l("#" + key).selectOption(value);
+    await ready();
+  }
+  await l("#features-kv_api").check();
+  await ready();
+  await click("step:4");
+  const review = await l("#form").innerText();
+  for (const label of ["RabbitMQ", "PostgreSQL", "Redis"])
+    assert.ok(review.includes(label), label);
+  await click("apply");
+  await l("#heading").filter({ hasText: "estimate-plans is ready" }).waitFor();
+  const tip = await l("#form .q-tip").innerText();
+  assert.match(tip, /POST \/estimate-plans.*HTTP 201/);
+  assert.doesNotMatch(tip, /HTTP 202/);
+  const steps = await l("#form .code pre").allTextContents();
+  assert.match(steps[0], /go mod tidy\nhatch dev --deps/);
+  assert.match(
+    steps[1],
+    /hatch request POST \/estimate-plans -i --data .*"extras"/,
+  );
+  assert.doesNotMatch(steps[1], /accounts|release/);
+  assert.match(
+    await l(".service-links a").first().getAttribute("href"),
+    /#createEntry$/,
+  );
+}
+
 export async function companion(p, dir, hatch, live, shot) {
   const { l, choose, fill, value, review } = controls(p);
   await l(".q-module").filter({ hasText: "Go module found" }).waitFor();
@@ -439,6 +487,10 @@ export async function companion(p, dir, hatch, live, shot) {
   assert.equal(
     await l("#form .code pre").nth(1).textContent(),
     "cd repair-desk\n" + command,
+  );
+  assert.match(
+    await l("#form .q-tip").innerText(),
+    /POST \/v2\/repairs.*HTTP 202/,
   );
   await shot("own-created");
   const cwd = join(dir, "repair-desk"),

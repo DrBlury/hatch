@@ -1,6 +1,11 @@
 // Start the real CLI with a private pipe. Invitations and credentials are
 // asserted in memory, never printed, persisted as traces or sent as query data.
-import { companion, guidedStart, originalService } from "./onboarding.js";
+import {
+  companion,
+  expandedStack,
+  guidedStart,
+  originalService,
+} from "./onboarding.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -1001,6 +1006,8 @@ export async function testStudio(t, browser, hatch, name, width) {
   await companion(p, existing, hatch, live, (when) => capture(p, tag, when));
   if (live) await runCompanion(t, p, hatch, existing, allow);
   await verifyOriginal();
+  await p.goto(studio.url);
+  await expandedStack(p, click, ready);
   if (live) await startDispatch(t, hatch, dir, p, allow, keys, tag);
   await clean();
 }

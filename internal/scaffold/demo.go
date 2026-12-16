@@ -3,6 +3,7 @@ package scaffold
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 )
 
@@ -103,8 +104,13 @@ func (p Project) SampleMessage() string {
 // RequestExample is an application request with synthetic values. The console
 // sends these fields directly. Only the CLI hints need shell formatting.
 type RequestExample struct {
-	Method, Path, Body string
-	flags              string
+	Method          string `json:"method"`
+	Path            string `json:"path"`
+	Status          int    `json:"status"`
+	Publishes       bool   `json:"publishes"`
+	Body            string `json:"-"`
+	WaitsForReceipt bool   `json:"-"`
+	flags           string
 }
 
 func (p Project) SampleRequest() string {
@@ -118,7 +124,11 @@ func (p Project) SampleRequest() string {
 	if r.Method == "GET" {
 		return "hatch request " + r.Path
 	}
-	cmd := fmt.Sprintf("hatch request %s %s%s", r.Method, r.Path, r.flags)
+	cmd := fmt.Sprintf("hatch request %s %s", r.Method, r.Path)
+	if r.WaitsForReceipt {
+		cmd += " --wait"
+	}
+	cmd += r.flags
 	if len(r.Body) > inlineExampleLimit {
 		return cmd + " --sample"
 	}
@@ -129,29 +139,35 @@ func (p Project) SampleRequest() string {
 }
 
 func (p Project) FirstRequest() RequestExample {
-	switch {
-	case p.Scenario != "" || !p.WithAPIWeaver:
+	if p.Scenario != "" || !p.WithAPIWeaver {
 		return RequestExample{}
+	}
+	// An explicitly selected template keeps its own introductory operation.
+	// Optional example handlers and Redis must not replace a caller's POST.
+	submit := func(path, body string) RequestExample {
+		return RequestExample{Method: "POST", Path: path, Body: body, flags: " -i", WaitsForReceipt: true, Status: http.StatusAccepted, Publishes: true}
+	}
+	example := func() RequestExample { return submit("/examples", `{"name":"hello"}`) }
+	greeting := RequestExample{Method: "PUT", Path: "/kv/greeting", flags: " --include", Body: `{"value":"hello","ttl_seconds":60}`, Status: http.StatusNoContent}
+	switch {
 	case p.Orders():
-		return RequestExample{Method: "POST", Path: "/orders", flags: " --wait -i", Body: `{"sku":"clay","quantity":3,"unit_price_cents":1299}`}
-	case p.Examples():
-		return RequestExample{Method: "POST", Path: "/examples", flags: " --wait -i", Body: `{"name":"hello"}`}
-	case p.WithKVAPI:
-		return RequestExample{Method: "PUT", Path: "/kv/greeting", flags: " --include", Body: `{"value":"hello","ttl_seconds":60}`}
-	case len(p.Resources) > 0:
-		if p.CatalogProducts() {
-			return RequestExample{Method: "POST", Path: "/products", Body: `{"sku":"clay","title":"Sculpting clay","price_cents":1299}`}
-		}
-		r := p.Resources[0]
+		return submit("/orders", `{"sku":"clay","quantity":3,"unit_price_cents":1299}`)
+	case p.Template == "api" && p.Examples():
+		return example()
+	case p.Template == "cache" && p.WithKVAPI:
+		return greeting
+	case p.CatalogProducts():
+		return RequestExample{Method: "POST", Path: "/products", Body: `{"sku":"clay","title":"Sculpting clay","price_cents":1299}`, Status: http.StatusCreated, Publishes: true}
+	}
+	for _, r := range p.Resources {
 		if params, err := pathParams(r.Route()); err == nil && len(params) == 0 {
 			if data := exampleBody(Schema{Name: r.Name + "Input", Properties: r.Properties, Fields: r.Fields, Type: "requests"}); data != "" {
-				return RequestExample{Method: "POST", Path: r.Route(), flags: " -i", Body: data}
+				return RequestExample{Method: "POST", Path: r.Route(), flags: " -i", Body: data, Status: http.StatusCreated, Publishes: r.Publish != ""}
 			}
-			return RequestExample{Method: "GET", Path: r.Route()}
+			return RequestExample{Method: "GET", Path: r.Route(), Status: http.StatusOK}
 		}
 	}
-	// Prefer a real application endpoint to the readiness check. Never
-	// suggest an update, deletion or a guessed path parameter on first run.
+	// Never guess a path parameter or suggest a destructive operation.
 	for _, method := range []string{"post", "get"} {
 		for _, raw := range p.Endpoints {
 			if ValidateIdentifier(raw.Name) != nil {
@@ -165,18 +181,26 @@ func (p Project) FirstRequest() RequestExample {
 				continue
 			}
 			if method == "get" {
-				return RequestExample{Method: "GET", Path: e.Path}
+				return RequestExample{Method: "GET", Path: e.Path, Status: http.StatusOK}
 			}
-			if !e.RequestBody {
-				return RequestExample{Method: "POST", Path: e.Path, flags: " -i"}
+			r := RequestExample{Method: "POST", Path: e.Path, flags: " -i", Status: e.successStatus(), Publishes: e.Publish != ""}
+			if e.RequestBody {
+				r.Body = p.sampleBody(e)
+				if r.Body == "" {
+					continue
+				}
 			}
-			if data := p.sampleBody(e); data != "" {
-				return RequestExample{Method: "POST", Path: e.Path, flags: " -i", Body: data}
-			}
+			return r
 		}
 	}
+	if p.Examples() {
+		return example()
+	}
+	if p.WithKVAPI {
+		return greeting
+	}
 	if p.WithInfraEndpoints {
-		return RequestExample{Method: "GET", Path: "/readyz"}
+		return RequestExample{Method: "GET", Path: "/readyz", Status: http.StatusOK}
 	}
 	return RequestExample{}
 }

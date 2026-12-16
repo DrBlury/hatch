@@ -54,26 +54,28 @@ type field struct {
 	Port    bool     `json:"port,omitempty"`
 }
 type preview struct {
-	Routes       []scaffold.HTTPRoute `json:"routes,omitempty"`
-	Topics       []bundle.Topic       `json:"topics,omitempty"`
-	Name         string               `json:"name"`
-	Fields       []field              `json:"fields"`
-	Files        []string             `json:"files,omitempty"`
-	Recipe       string               `json:"recipe,omitempty"`
-	Secrets      []scaffold.Secret    `json:"secrets,omitempty"`
-	Dependencies []string             `json:"dependencies,omitempty"`
-	Changes      []string             `json:"changes,omitempty"`
-	Fresh        bool                 `json:"fresh,omitempty"`
-	Permissions  bool                 `json:"permissions,omitempty"`
-	Sample       string               `json:"sample,omitempty"`
-	Request      string               `json:"request,omitempty"`
-	Body         string               `json:"body,omitempty"`
-	Issue        string               `json:"issue,omitempty"`
-	Invalid      string               `json:"invalid,omitempty"`
-	Review       string               `json:"review,omitempty"`
-	Saved        bool                 `json:"saved,omitempty"`
-	Links        *localLinks          `json:"links,omitempty"`
-	CGO          bool                 `json:"cgo,omitempty"`
+	Routes           []scaffold.HTTPRoute    `json:"routes,omitempty"`
+	Topics           []bundle.Topic          `json:"topics,omitempty"`
+	Name             string                  `json:"name"`
+	Fields           []field                 `json:"fields"`
+	Files            []string                `json:"files,omitempty"`
+	Recipe           string                  `json:"recipe,omitempty"`
+	Secrets          []scaffold.Secret       `json:"secrets,omitempty"`
+	Dependencies     []string                `json:"dependencies,omitempty"`
+	DependencyLabels []string                `json:"dependency_labels,omitempty"`
+	First            scaffold.RequestExample `json:"first"`
+	Changes          []string                `json:"changes,omitempty"`
+	Fresh            bool                    `json:"fresh,omitempty"`
+	Permissions      bool                    `json:"permissions,omitempty"`
+	Sample           string                  `json:"sample,omitempty"`
+	Request          string                  `json:"request,omitempty"`
+	Body             string                  `json:"body,omitempty"`
+	Issue            string                  `json:"issue,omitempty"`
+	Invalid          string                  `json:"invalid,omitempty"`
+	Review           string                  `json:"review,omitempty"`
+	Saved            bool                    `json:"saved,omitempty"`
+	Links            *localLinks             `json:"links,omitempty"`
+	CGO              bool                    `json:"cgo,omitempty"`
 }
 
 // Connect only to loopback. Auto-allocated ports are known after installation
@@ -249,7 +251,9 @@ func (d draft) render(ctx context.Context, out *preview) (*render, error) {
 	}
 	out.CGO = p.CGO()
 	out.Sample, out.Request = p.SampleMessage(), p.SampleRequest()
-	out.Body = p.FirstRequest().Body
+	out.First = p.FirstRequest()
+	out.Body = out.First.Body
+	out.DependencyLabels = p.DependencyLabels()
 	out.Secrets = p.Secrets()
 	out.Dependencies = p.Dependencies()
 	out.Recipe = string(files[scaffold.Manifest])

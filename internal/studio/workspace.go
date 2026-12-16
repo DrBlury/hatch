@@ -67,6 +67,7 @@ func (s *Server) configure(d settings, out *preview) (func() error, error) {
 		return nil, errors.New("check this checkout with hatch setup --dry-run before saving")
 	}
 	out.Name, out.Dependencies, out.Secrets = p.ProjectName, p.Dependencies(), p.Secrets()
+	out.DependencyLabels = p.DependencyLabels()
 	out.Changes, out.Fresh, out.Permissions = result.Changed, result.Created, result.Permissions
 	return func() error {
 		if _, now, e := s.local(); e != nil || now != revision {
