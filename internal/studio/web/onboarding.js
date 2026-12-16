@@ -44,6 +44,7 @@ const defaults = (kind) => ({
   bridge: true,
   limit: "",
   success: [],
+  notes: [],
   offline: false,
 });
 function slug(name) {
@@ -83,9 +84,13 @@ function addresses(state) {
     outputs: state.forward.trim() ? split(state.forward) : [],
   };
 }
-function limits({ min, max, type, nonblank }) {
+function limits({ min = "", max = "", type, nonblank }) {
   const scale =
-    type === "string" ? " characters" : type === "array" ? " items" : "";
+    type === "string"
+      ? " characters"
+      : ["array", "objects"].includes(type)
+        ? " items"
+        : "";
   min = min.trim();
   max = max.trim();
   const bounds =
@@ -100,6 +105,49 @@ function limits({ min, max, type, nonblank }) {
     .filter(Boolean)
     .join(" · ");
 }
+// Paths in this tree are positions, never user-provided identifiers. The
+// import and review screens can explain a nested rule without showing its data.
+function* descendants(fields, prefix = "", idPrefix = "") {
+  for (const [i, f] of fields.entries()) {
+    const id = idPrefix + i,
+      path = prefix + f.name;
+    yield { f, id, path };
+    if (f.fields)
+      yield* descendants(
+        f.fields,
+        path + (f.type === "objects" ? "[]." : "."),
+        id + "-",
+      );
+  }
+}
+function structured(fields) {
+  return fields.some((f) => f.fields || f.choices);
+}
+function toRules(fields) {
+  return fields.map((f) => ({
+    ...f,
+    name: f.name.trim(),
+    min: f.min.trim(),
+    max: f.max.trim(),
+    ...(f.fields ? { fields: toRules(f.fields) } : {}),
+  }));
+}
+
+export function fieldSummary(fields, esc, all = false) {
+  const rows = Array.from(descendants(fields));
+  const items = all
+    ? rows
+    : rows.filter(({ id, f }) => id.includes("-") || f.choices);
+  if (!items.length) return "";
+  const title = all
+    ? "Review " + rows.length + " fields"
+    : "Review nested fields and choices";
+  return `<details class="q-structure"><summary>${title}</summary><ul>${items.map(({ f, path }) => `<li><strong>${esc(path)}</strong><span>${esc([kinds[f.type], f.required ? "required" : "optional", limits(f)].filter(Boolean).join(" · "))}</span>${f.choices ? choiceList(f, esc) : ""}</li>`).join("")}</ul></details>`;
+}
+function choiceList(f, esc) {
+  return `<div class="q-tags q-choices"><b>Allowed values</b>${f.choices.map((value) => `<span>${esc(value)}</span>`).join("")}</div>`;
+}
+
 function signature(fields) {
   return fields
     .map(({ name, type, required, nonblank, min, max }) =>
@@ -118,6 +166,10 @@ function signature(fields) {
 }
 // An existing app can use the same request shape while relying on a
 // different success status or response. Keep that visible before import.
+function differences(notes, esc) {
+  if (!notes?.length) return "";
+  return `<details class="q-scope"><summary>What changes for my client?</summary>${notes.map((note) => `<p>${esc(note)}</p>`).join("")}</details>`;
+}
 function responseHint(kind, success) {
   const records = kind === "records";
   const code = records ? "201" : "202";
@@ -186,7 +238,9 @@ function project(state) {
     const row = {
       name: records ? "Entry" : "Receive",
       path,
-      properties: signature(state.fields),
+      ...(structured(state.fields)
+        ? { fields: toRules(state.fields) }
+        : { properties: signature(state.fields) }),
       publish: inputs,
     };
     draft[records ? "resources" : "inputs"].push(row);
@@ -269,23 +323,69 @@ export function onboarding({
     .join("")}
   </div>${naming()}`;
   }
+  function rules(f, i, path) {
+    const caption = esc(limits(f) || "Add limits");
+    const boundLabel =
+      f.type === "string"
+        ? "characters"
+        : ["array", "objects"].includes(f.type)
+          ? "items"
+          : "value";
+    const hint = esc(path);
+    const constraints = ["boolean", "object"].includes(f.type)
+      ? ""
+      : `<details class="q-limits"><summary>${caption}</summary>
+    <div class="fields">
+    ${label("f-min-" + i, "Minimum " + boundLabel, f.min, "No minimum", "", "maxlength=30")}
+    ${label("f-max-" + i, "Maximum " + boundLabel, f.max, "No maximum", "", "maxlength=30")}
+    </div>
+    ${f.type === "string" ? `<label class="q-check"><input id="f-nonblank-${i}" type="checkbox" ${f.nonblank ? "checked" : ""} aria-label="${hint} reject blank text">Reject empty or whitespace-only text</label>` : ""}
+    </details>`;
+    return (f.choices ? choiceList(f, esc) : "") + constraints;
+  }
+  function inside(f, i) {
+    if (!f.fields) return "";
+    const entries = Array.from(
+      descendants(
+        f.fields,
+        f.name + (f.type === "objects" ? "[]." : "."),
+        i + "-",
+      ),
+    );
+    return `<details class="q-structure q-children" id="f-in-${i}">
+ <summary>${entries.length} nested field${entries.length === 1 ? "" : "s"} · ${esc(
+   f.fields
+     .map((item) => item.name)
+     .slice(0, 3)
+     .join(", "),
+ )}${f.fields.length > 3 ? "…" : ""}</summary>
+ <p class="hint">Check what each ${f.type === "objects" ? "item" : "object"} needs. Uncheck Required if a caller can leave a field out.</p>
+ ${entries
+   .map(
+     ({
+       f: item,
+       id,
+       path,
+     }) => `<div class="q-child" data-nested="${id}" role="group" aria-labelledby="n-label-${id}">
+ <div class="q-child-row"><div><strong id="n-label-${id}">${esc(path)}</strong><span>${kinds[item.type]}</span></div>
+ <label class="q-check"><input id="f-required-${id}" type="checkbox" ${item.required ? "checked" : ""}>Required</label></div>
+ ${rules(item, id, path)}
+ </div>`,
+   )
+   .join("")}
+ </details>`;
+  }
   function rows() {
     return state.fields
       .map((f, i) => {
-        const bounded = !["object", "boolean"].includes(f.type),
-          boundLabel =
-            f.type === "string"
-              ? "characters"
-              : f.type === "array"
-                ? "items"
-                : "value";
-        const caption = esc(limits(f) || "Add limits");
+        const fixed = f.fields || f.choices;
         return `<div class="q-row" data-row="${i}">
-    <div class="q-grid">${label("f-name-" + i, "Field name", f.name, "e.g. priority", "", `aria-label="Field ${i + 1} name" maxlength="80"`)}
+    <div class="q-grid">${label("f-name-" + i, "Field name", f.name, "e.g. priority", "", `aria-label="Field ${i + 1} name" maxlength="80" ${fixed ? "readonly" : ""}`)}
     <label class="q-label"><span class="label">Type</span>
-    <select id="f-type-${i}" aria-label="Field ${i + 1} type">${Object.entries(
+    <select id="f-type-${i}" aria-label="Field ${i + 1} type" ${fixed ? "disabled" : ""}>${Object.entries(
       kinds,
     )
+      .filter(([id]) => (fixed ? id === f.type : id !== "objects"))
       .map(
         ([id, text]) =>
           `<option value="${id}" ${f.type === id ? "selected" : ""}>${text}</option>`,
@@ -294,17 +394,8 @@ export function onboarding({
     <label class="q-check"><input id="f-required-${i}" type="checkbox" ${f.required ? "checked" : ""} aria-label="Field ${i + 1} required">Required</label>
     ${btn("remove:" + i, icon("x"), "icon", `title="Remove field" aria-label="Remove field ${i + 1}" ${state.fields.length < 2 ? "disabled" : ""}`)}
     </div>
-    ${
-      bounded
-        ? `<details class="q-limits"><summary>${caption}</summary>
-    <div class="fields">
-    ${label("f-min-" + i, "Minimum " + boundLabel, f.min, "No minimum", "", "maxlength=30")}
-    ${label("f-max-" + i, "Maximum " + boundLabel, f.max, "No maximum", "", "maxlength=30")}
-    </div>
-    ${f.type === "string" ? `<label class="q-check"><input id="f-nonblank-${i}" type="checkbox" ${f.nonblank ? "checked" : ""} aria-label="Field ${i + 1} reject blank text">Reject empty or whitespace-only text</label>` : ""}
-    </details>`
-        : ""
-    }
+    ${rules(f, i, "Field " + (i + 1))}
+    ${inside(f, i)}
     </div>`;
       })
       .join("");
@@ -436,12 +527,24 @@ export function onboarding({
         ? "SQLite stores records on disk. Requires Go, CGO and a C compiler."
         : "In-memory records disappear when you stop the service.";
   }
+  function bodySample() {
+    // Whitespace counts against the configured request limit. Keep the compact
+    // example if formatting would cross that limit or change a number.
+    const raw = plan.body;
+    const data = JSON.parse(raw);
+    const display = JSON.stringify(data, null, 2);
+    return JSON.stringify(data) === raw &&
+      new TextEncoder().encode(display).length <=
+        Number(draft.runtime.settings["body-limit"] || 1048576)
+      ? display
+      : raw;
+  }
   function bodyCheck() {
     return `<details id="q-try" class="q-extra">
       <summary>Check a JSON body</summary>
       <p class="sub" id="q-try-note">Start with the sample or paste test data without secrets. This stays in the tab. It won’t change your service or send a request.</p>
       <label class="label" for="q-body">Request body</label>
-      <textarea id="q-body" rows="6" spellcheck="false" autocomplete="off" aria-describedby="q-try-note">${esc(plan.body)}</textarea>
+      <textarea id="q-body" rows="${structured(state.fields) ? 12 : 6}" spellcheck="false" autocomplete="off" aria-describedby="q-try-note">${esc(bodySample())}</textarea>
       <div class="q-try-actions">${btn("check", "Check JSON", "ghost")}${btn("reset-body", "Restore sample", "link")}</div>
       <div role="status" aria-live="polite" aria-atomic="true" id="q-feedback"></div>
     </details>`;
@@ -453,7 +556,7 @@ export function onboarding({
     source.removeAttribute("aria-invalid");
     source.removeAttribute("aria-errormessage");
     if (reset) {
-      source.value = plan.body;
+      source.value = bodySample();
       source.focus();
       return;
     }
@@ -468,7 +571,7 @@ export function onboarding({
       feedback.textContent =
         (worker
           ? "This is a JSON object within the size limit."
-          : "This matches the top-level fields and limits.") +
+          : "This matches the fields and limits you reviewed.") +
         " Run the service to test authentication and behavior.";
     } else {
       feedback.className = "q-revise";
@@ -502,9 +605,9 @@ export function onboarding({
           : `Each of these topics starts the handler independently. <code>${esc(inputs)}</code>`
         : `<code>POST ${esc(path)}</code>${records ? " creates a record. Use GET to list records or read one by ID." : shapeBackup ? " checks the request and publishes a message." : " validates the request. HTTP 202 means the message was accepted."}`
     }</p>
-     ${!worker && shapeBackup ? `<p class="q-import-note">${esc(responseHint(state.kind, state.success))}</p>` : ""}
+     ${!worker && shapeBackup ? `<p class="q-import-note">${esc(responseHint(state.kind, state.success))}</p>${differences(state.notes, esc)}` : ""}
      ${http && state.limit.trim() ? `<p>Maximum HTTP body · ${Number(state.limit)} KiB</p>` : ""}
-     ${worker ? (http ? `<div class="q-tags">${draft.endpoints.map((e) => `<span>POST ${esc(e.path)}</span>`).join("")}</div>` : "") : `<div class="q-tags">${state.fields.map((f) => `<span>${esc(f.name.trim())} · ${kinds[f.type]}${f.required ? "" : " · optional"}${limits(f) ? " · " + esc(limits(f)) : ""}</span>`).join("")}</div>`}</div></li>
+     ${worker ? (http ? `<div class="q-tags">${draft.endpoints.map((e) => `<span>POST ${esc(e.path)}</span>`).join("")}</div>` : "") : `<div class="q-tags">${state.fields.map((f) => `<span>${esc(f.name.trim())} · ${kinds[f.type]}${f.required ? "" : " · optional"}${limits(f) ? " · " + esc(limits(f)) : ""}</span>`).join("")}</div>`}${worker ? "" : fieldSummary(state.fields, esc)}</div></li>
     <li><div><b>${outputs.length ? "Route to " + outputs.length + " destinations" : "Run a background handler"}</b>
       <p>${worker ? "The local transport stays inside the process." : `An in-process message on <code>${esc(inputs)}</code> triggers the handler.`}
        ${outputs.length ? `It forwards a copy to <code>${esc(outputs.join(", "))}</code>.` : ""} The generated handlers log deliveries. Add your business logic in <code>internal/usecase</code>.</p></div></li>
@@ -569,18 +672,23 @@ export function onboarding({
       if ($("q-" + key)) state[key] = $("q-" + key).value;
     for (const key of ["keep", "offline", "bridge"])
       if ($("q-" + key)) state[key] = $("q-" + key).checked;
-    if (state.kind !== "worker")
-      state.fields = state.fields.map((old, i) => {
-        const type = $("f-type-" + i).value;
-        return {
-          name: $("f-name-" + i).value,
-          required: $("f-required-" + i).checked,
-          nonblank: type === "string" && !!$("f-nonblank-" + i)?.checked,
-          type,
-          min: old.type === type ? $("f-min-" + i)?.value ?? "" : "",
-          max: old.type === type ? $("f-max-" + i)?.value ?? "" : "",
-        };
-      });
+    if (state.kind !== "worker") state.fields = readFields(state.fields);
+  }
+  function readFields(fields, prefix = "") {
+    return fields.map((old, index) => {
+      const i = prefix + index;
+      const type = $("f-type-" + i)?.value ?? old.type;
+      return {
+        ...old,
+        name: $("f-name-" + i)?.value ?? old.name,
+        required: $("f-required-" + i).checked,
+        nonblank: type === "string" && !!$("f-nonblank-" + i)?.checked,
+        type,
+        min: old.type === type ? $("f-min-" + i)?.value ?? "" : "",
+        max: old.type === type ? $("f-max-" + i)?.value ?? "" : "",
+        ...(old.fields ? { fields: readFields(old.fields, i + "-") } : {}),
+      };
+    });
   }
   function clear() {
     const target = $("q-issue");
@@ -599,8 +707,12 @@ export function onboarding({
     target.hidden = false;
     target.classList.remove("q-sr");
     if (input) {
-      const details = input.closest("details");
-      if (details) details.open = true;
+      for (
+        let d = input.closest("details");
+        d;
+        d = d.parentElement?.closest("details")
+      )
+        d.open = true;
       const inline = document.createElement("span");
       inline.textContent = message;
       inline.id = "q-inline-error";
@@ -646,12 +758,36 @@ export function onboarding({
             "f-name-" + i,
           );
         used.add(key);
+      }
+      const list = Array.from(descendants(state.fields));
+      if (list.length > 64)
+        return problem(
+          "Use at most 64 fields including nested fields.",
+          "f-name-0",
+        );
+      for (const { f, id: i } of list) {
         for (const bound of ["min", "max"]) {
           const value = f[bound].trim();
           if (!value) continue;
           const error = boundError(f.type, bound, value);
           if (error) return problem(error, "f-" + bound + "-" + i);
         }
+        if (f.choices)
+          for (const bound of ["min", "max"]) {
+            const value = f[bound].trim();
+            if (
+              value &&
+              f.choices.some((item) =>
+                bound === "min"
+                  ? item.length < Number(value)
+                  : item.length > Number(value),
+              )
+            )
+              return problem(
+                "Allow enough room for every text choice.",
+                "f-" + bound + "-" + i,
+              );
+          }
         if (f.nonblank && f.max.trim() && Number(f.max) === 0)
           return problem(
             "Allow at least one character or turn off the blank text check.",
@@ -724,7 +860,7 @@ export function onboarding({
     <button class="link" id="q-choose" type="button">${icon("folder")}Open file</button>
     <input type="file" id="q-file" accept=".json,.yml,.yaml,application/json,application/yaml,text/yaml" hidden></div>
     <textarea id="q-source" spellcheck="false" autocomplete="off" placeholder='{"machine":"Press 7","hours":2,"urgent":false}'></textarea>
-    <p class="hint">Only field names, types, required flags, supported limits and the chosen path go into the plan. Sample values stay in this tab.</p>
+    <p class="hint">Only field rules, including text choices, and the chosen path go into the plan. Sample values stay in this tab.</p>
     <div id="q-failed" role="alert" hidden></div></div>
     <button class="link" id="q-edit-source" type="button" hidden>${icon("left")}Edit request or change file</button>
     <div id="q-choices" hidden></div>
@@ -782,16 +918,19 @@ export function onboarding({
         ? (picked.path
             ? `Use POST ${esc(picked.path)}. The command stays in this tab and never runs. `
             : "") +
-          "All fields start as required. You can make any of them optional."
+          "Check required fields. Fields missing from some items start as optional."
         : "This replaces the path and fields. You can undo it.";
       $("q-shape").innerHTML =
         `<h3>${picked.fields.length} field${picked.fields.length === 1 ? "" : "s"} to review</h3>
       <div class="q-tags">${picked.fields.map((f) => `<span>${esc(f.name)} · ${kinds[f.type]}${f.required ? "" : " · optional"}${f.nonblank ? " · nonblank" : ""}</span>`).join("")}</div>
       <p class="sub">${fromStart ? `New webhook · <b>${esc(slug(name))}</b> · POST <code>${esc(picked.path || defaultPath(slug(name)))}</code>. Review the name and fields next.` : message}</p>
+      ${fieldSummary(picked.fields, esc)}
       <p class="q-import-note">${esc(responseHint(kind, picked.success))}</p>
+      ${differences(picked.notes, esc)}
+      ${Array.from(descendants(picked.fields)).some(({ f }) => f.choices) ? '<p class="sub">Text choices become part of the service. Check the allowed values before using these fields.</p>' : ""}
       <details class="q-scope"><summary>What should I check?</summary>
         <p>Use Add limits under a text field to reject blanks. Open HTTP limit to cap the total request size.</p>
-        <p>Check nested objects, access and business rules separately. Sample values stay in this tab. You can undo the import.</p>
+        <p>Check access, formats, responses and business rules separately. Named fields reject extra properties. Sample values stay in this tab. You can undo the import.</p>
       </details>`;
       inspect.hidden = true;
       if (!$("q-use"))
@@ -807,6 +946,7 @@ export function onboarding({
             path: state.path,
             fields: state.fields,
             success: state.success,
+            notes: state.notes,
             ...(fromStart ? { name: state.name, kind: state.kind } : {}),
           },
         };
@@ -818,6 +958,7 @@ export function onboarding({
           state.path = picked.path || "";
         }
         state.success = picked.success ?? [];
+        state.notes = picked.notes ?? [];
         state.fields = picked.fields;
         if (picked.path) state.path = picked.path;
         $("dialog").close();
@@ -988,9 +1129,12 @@ export function onboarding({
     summary();
     const id = ev.target.id;
     if (/^f-(min|max|nonblank)-/.test(id)) {
-      const row = ev.target.closest(".q-row");
-      row.querySelector("summary").textContent =
-        limits(state.fields[Number(row.dataset.row)]) || "Add limits";
+      const key = id.split("-").slice(2).join("-");
+      const current = Array.from(descendants(state.fields)).find(
+        ({ id }) => id === key,
+      );
+      ev.target.closest(".q-limits").querySelector("summary").textContent =
+        limits(current.f) || "Add limits";
     }
     if (id.startsWith("f-type-")) {
       const index = Number(id.slice(7));

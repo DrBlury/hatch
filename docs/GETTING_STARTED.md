@@ -189,6 +189,27 @@ Use `:min=` and `:max=` with `--properties` for an inclusive range. For example,
 - For `integer` set whole-number bounds within ±9,007,199,254,740,991. For `number` use finite JSON numbers. Boolean and object properties take no bounds.
 - A bound alone leaves a field optional. Add `:required` for presence. With `:min=1` a single space counts as a character. Use `id:string:required:nonblank` to require at least one character outside Unicode whitespace. This leaves surrounding whitespace in the value. A field with `:nonblank` alone may be omitted. This rule appears as a fixed pattern in OpenAPI and the matching event schema.
 
+**What if a request has a list of records?** [Import the POST from your own API](STUDIO.md#review-a-nested-request) and inspect `hatch.yaml`. A request schema or resource can use `fields` in place of `properties`. Use one of these per schema or resource. This fragment belongs inside a schema.
+
+```yaml
+fields:
+  - name: service
+    type: string
+    required: true
+    choices: [ground, priority, overnight]
+  - name: items
+    type: objects
+    required: true
+    min: "1"
+    max: "12"
+    fields:
+      - {name: sku, type: string, required: true, min: "1"}
+      - {name: quantity, type: integer, required: true, min: "1"}
+      - {name: fragile, type: boolean}
+```
+
+Use `object` for one record and `objects` for a list. A bare `object` allows arbitrary keys. Named fields restrict the keys at that level. Omitting `required` makes a field optional. Each choice must have 1–64 ASCII characters, starting with a letter or digit. Letters, digits, dots, underscores, hyphens and interior spaces are allowed. Keep the generated example under 56 KiB, including any repeated items. The full builder preserves nested field definitions when you import a plan. Change their structure in the source document and import it again.
+
 For a Protobuf consumer, match the request to its ProtoJSON field names and types. Use `pieces:int32:required` for a signed 32-bit quantity or `sequence:uint32` for an unsigned one. Hatch adds explicit minimum and maximum values to the HTTP schema and to the corresponding event payload. A bare `integer` has no 32-bit limit. For example, `2147483648` fits a `uint32` but would fail in an `int32` consumer. Match the rest of the message too, including optional fields and nested objects.
 
 A standalone `add-endpoint` creates an editable Go handler. A JSON input can be echoed, while a distinct `--response` schema supplies an example response until you implement the data source. A parameterized GET without a response schema reports its operation and path values. Use `add-resource` for stored records. Use `--operation-id` when multiple operations would share an identifier.

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
 import { unzipSync } from "fflate";
 import { load } from "js-yaml";
 import { once } from "node:events";
@@ -309,6 +309,51 @@ export async function testStarter(t, browser, hatch, pagePath) {
   );
   await compare(hatch, dir, file, recipe);
   await l("#close").click();
+
+  await p.reload();
+  await choose("start-request");
+  await l("#q-file").setInputFiles(
+    fileURLToPath(new URL("./testdata/shipping.yaml", import.meta.url)),
+  );
+  await l("#q-shape .q-structure > summary").click();
+  assert.match(await l("#q-shape").innerText(), /items\[\]\.quantity/);
+  await l("#q-use").click();
+  assert.equal(await l("#q-name").inputValue(), "shipments-intake");
+  assert.equal(await l("#f-type-2").inputValue(), "objects");
+  await l("#f-in-2 > summary").click();
+  assert.equal(await l("#f-required-2-2").isChecked(), false);
+  await l("#f-required-2-2").check();
+  await l("#f-in-2 [data-nested='2-1'] summary").click();
+  await l("#f-min-2-1").fill("1001");
+  await l("#f-in-2 > summary").click();
+  await choose("next");
+  await l("#f-max-2-1:focus").waitFor();
+  await l("#f-min-2-1").fill("2");
+  await width();
+  await choose("next");
+  await l("#q-try summary").click();
+  const draft = JSON.parse(await l("#q-body").inputValue());
+  assert.equal(draft.items[0].quantity, 2);
+  assert.equal(draft.service, "ground");
+  await choose("check");
+  assert.match(await l("#q-feedback").innerText(), /matches/);
+  draft.items.push({ quantity: 1, sku: "private-test-value" });
+  await l("#q-body").fill(JSON.stringify(draft));
+  await choose("check");
+  assert.match(await l("#q-feedback").innerText(), /items\[1\].quantity.*2/);
+  assert.match(
+    await l("#q-feedback").innerText(),
+    /items\[1\].fragile is required/,
+  );
+  recipe = await download("recipe", "hatch.yaml");
+  assert.doesNotMatch(recipe.toString(), /private-test-value/);
+  const fields = load(recipe.toString()).schemas[0].fields;
+  assert.deepEqual(fields[0].choices, ["ground", "priority", "overnight"]);
+  assert.equal(fields[2].fields[2].required, true);
+  file = await download("next", "shipments-intake.zip");
+  await compare(hatch, dir, file, recipe);
+  await l("#close").click();
+
   await p.reload();
   await choose("goal:worker");
   await l("#q-name").fill("Sorter");

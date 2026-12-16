@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"reflect"
 	"slices"
 	"unicode/utf8"
 
@@ -125,9 +126,9 @@ func importDraft(p scaffold.Project) (draft, error) {
 	for len(d.Endpoints) > 0 && len(d.Schemas) > 0 {
 		i, j := len(d.Endpoints)-1, len(d.Schemas)-1
 		e, s := d.Endpoints[i], d.Schemas[j]
-		v := input{Name: e.Name, Path: e.Path, Publish: e.Publish, Properties: s.Properties}
+		v := input{Name: e.Name, Path: e.Path, Publish: e.Publish, Properties: s.Properties, Fields: s.Fields}
 		schema, endpoint := v.definitions()
-		if e != endpoint || s != schema || e.Publish == "" || e.Path == "" || s.Properties == "" {
+		if e != endpoint || !reflect.DeepEqual(s, schema) || e.Publish == "" || e.Path == "" || (s.Properties == "" && len(s.Fields) == 0) {
 			break
 		}
 		d.Inputs = append(d.Inputs, v)

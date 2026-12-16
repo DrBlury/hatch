@@ -86,8 +86,8 @@ github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/dnwe/otelsarama v0.0.0-20240308230250-9388d9d40bc0 h1:R2zQhFwSCyyd7L43igYjDrH0wkC/i+QBPELuY0HOu84=
 github.com/dnwe/otelsarama v0.0.0-20240308230250-9388d9d40bc0/go.mod h1:2MqLKYJfjs3UriXXF9Fd0Qmh/lhxi/6tHXkqtXxyIHc=
-github.com/drblury/apiweaver v0.2.4-0.20261216055218-270735c03960 h1:QJzA7XXsETaOlNfkPcqqeyZb05uvghXDKM7VpdgOods=
-github.com/drblury/apiweaver v0.2.4-0.20261216055218-270735c03960/go.mod h1:K4jyrw7e39YDaIouT932jviJoUQ3H962NG1ib0yb7hE=
+github.com/drblury/apiweaver v0.2.4-0.20261216080737-63e906937d99 h1:lHGz3xu+7eP/mJ+36CwopiGPPZvfm6DvmoDsX+5JINY=
+github.com/drblury/apiweaver v0.2.4-0.20261216080737-63e906937d99/go.mod h1:K4jyrw7e39YDaIouT932jviJoUQ3H962NG1ib0yb7hE=
 github.com/drblury/protoflow v0.5.2-0.20261216052015-a38bea5b99fa h1:tKWjqJrrAQnjQLd85GuMIffkxSN9dbDtQu+JXwGz4Vo=
 github.com/drblury/protoflow v0.5.2-0.20261216052015-a38bea5b99fa/go.mod h1:zrzzA3bQeMhP+mVdV4bwn9kLS+3xKQ0+3a8EemYKpK8=
 github.com/eapache/go-resiliency v1.7.0 h1:n3NRTnBn5N0Cbi/IeOHuQn9s2UwVUH7Ga0ZWcP+9JTA=

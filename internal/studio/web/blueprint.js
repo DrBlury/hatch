@@ -9,6 +9,7 @@ export const kinds = {
   number: "Decimal",
   boolean: "True / false",
   array: "List of text",
+  objects: "List of objects",
   object: "JSON object",
   int32: "Signed 32-bit",
   uint32: "Unsigned 32-bit",
@@ -98,38 +99,87 @@ function nameFor(key) {
   return key;
 }
 
-function checkCount(fields) {
-  if (!fields.length || fields.length > 32)
-    fail(
-      "Use between 1 and 32 fields. You can model more in the full builder.",
+// Treat each list element as another observation of the same record.
+// A missing field is optional. Do not retain or infer enums from examples.
+function observations(records, budget, depth = 1, prefix = "") {
+  const keys = new Set();
+  for (const record of records)
+    for (const key of Object.keys(record)) {
+      keys.add(key);
+      if (keys.size > 32) fail("Use up to 32 fields per object.");
+    }
+  takeFields(budget, depth, keys.size);
+  return Array.from(keys, (key) => {
+    const name = nameFor(key),
+      path = prefix + name;
+    const values = records
+      .filter((r) => Object.hasOwn(r, key))
+      .map((r) => r[key]);
+    const f = {
+      name,
+      type: "",
+      required: values.length === records.length,
+      min: "",
+      max: "",
+    };
+    const types = new Set(
+      values.map((v) =>
+        v === null ? "null" : Array.isArray(v) ? "array" : typeof v,
+      ),
     );
-  return fields;
-}
-
-function sample(data) {
-  const fields = Object.entries(data).map(([key, value]) => {
-    const name = nameFor(key);
-    let type = typeof value;
-    if (value === null)
+    if (types.has("null"))
       fail(
-        "Replace null with a value that shows the field type, or add that field by hand.",
+        path +
+          " is null. Use a value that shows its type, or omit the field and add it as optional.",
       );
-    if (Array.isArray(value)) {
-      if (!value.length || value.some((v) => typeof v !== "string"))
-        fail(
-          "Lists need one or more sample strings. Use a single object for structured data.",
-        );
-      type = "array";
-    } else if (type === "number") {
-      if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER)
+    if (types.size !== 1)
+      fail(path + " has different types. Use the same type in every item.");
+    f.type = types.values().next().value;
+    if (f.type === "number") {
+      if (
+        values.some(
+          (v) => !Number.isFinite(v) || Math.abs(v) > Number.MAX_SAFE_INTEGER,
+        )
+      )
         fail(
           "Use text for long identifiers. Put quotation marks around that value.",
         );
-      if (Number.isSafeInteger(value)) type = "integer";
+      if (values.every(Number.isSafeInteger)) f.type = "integer";
+    } else if (f.type === "object") {
+      if (values.some((v) => Object.keys(v).length))
+        f.fields = observations(values, budget, depth + 1, path + ".");
+    } else if (f.type === "array") {
+      const entries = values.flat();
+      if (!entries.length)
+        fail(
+          path +
+            " is empty. Include a text value or one object to show the item type.",
+        );
+      if (entries.every(isMap)) {
+        f.type = "objects";
+        f.fields = observations(entries, budget, depth + 1, path + "[].");
+      } else if (!entries.every((v) => typeof v === "string"))
+        fail(
+          path +
+            " needs a list of strings or a list of objects. Use the same type for every item.",
+        );
     }
-    return { name, type, required: true, min: "", max: "" };
+    return f;
   });
-  return { fields: checkCount(fields), path: "", example: true };
+}
+function takeFields(budget, depth, n) {
+  if (n < 1 || n > 32) fail("Use between 1 and 32 fields in each object.");
+  if (depth > 5 || (budget.remaining -= n) < 0)
+    fail(
+      "Use up to 64 fields across five levels. Check the document for circular references.",
+    );
+}
+function sample(data) {
+  return {
+    fields: observations([data], { remaining: 64 }),
+    path: "",
+    example: true,
+  };
 }
 
 function resolve(root, item) {
@@ -166,6 +216,7 @@ function resolve(root, item) {
 // sizes. The server remains authoritative for every plan.
 export function boundError(type, bound, value) {
   if (!value) return "";
+  if (type === "objects") type = "array";
   const size = ["array", "string"].includes(type);
   const number = Number(value);
   if (type === "number") {
@@ -220,12 +271,17 @@ export function checkBody(source, fields, limit) {
   }
   if (!fields) return [];
   const problems = [];
+  checkObject(body, fields, "", problems);
+  return problems;
+}
+function checkObject(body, fields, prefix, problems) {
   const known = new Set(fields.map((f) => f.name.trim()));
   const extra = Object.keys(body).filter((key) => !known.has(key));
   if (extra.length) {
     const safe = extra.filter((key) => !checkName(key)).slice(0, 3);
     problems.push(
-      "Remove " +
+      (prefix ? prefix.slice(0, -1) + " · " : "") +
+        "Remove " +
         extra.length +
         " unlisted field" +
         (extra.length > 1 ? "s" : "") +
@@ -234,17 +290,36 @@ export function checkBody(source, fields, limit) {
     );
   }
   for (const f of fields) {
-    const key = f.name.trim();
-    if (!Object.hasOwn(body, key)) {
+    if (problems.length >= 10) return;
+    const name = f.name.trim(),
+      key = prefix + name;
+    if (!Object.hasOwn(body, name)) {
       if (f.required)
         problems.push(key + " is required. Add the field or make it optional.");
       continue;
     }
-    const v = body[key];
+    const v = body[name];
     let ok,
       measure,
       unit = "";
     switch (f.type) {
+      case "objects":
+        ok = Array.isArray(v);
+        if (ok) {
+          measure = v.length;
+          for (
+            let index = 0;
+            index < v.length && problems.length < 10;
+            index++
+          ) {
+            const item = key + "[" + index + "]";
+            if (!isMap(v[index]))
+              problems.push(item + " expects a JSON object.");
+            else checkObject(v[index], f.fields, item + ".", problems);
+          }
+        }
+        unit = " items";
+        break;
       case "array":
         ok = Array.isArray(v) && v.every((item) => typeof item === "string");
         if (ok) measure = v.length;
@@ -253,6 +328,8 @@ export function checkBody(source, fields, limit) {
       case "string":
         ok = typeof v === "string";
         if (ok) measure = Array.from(v).length;
+        if (ok && f.choices && !f.choices.includes(v))
+          problems.push(key + " must be one of " + f.choices.join(", ") + ".");
         if (ok && f.nonblank && !new RegExp(nonBlankPattern).test(v))
           problems.push(key + " needs a character other than whitespace.");
         unit = " characters";
@@ -274,6 +351,7 @@ export function checkBody(source, fields, limit) {
         break;
       case "object":
         ok = isMap(v);
+        if (ok && f.fields) checkObject(v, f.fields, key + ".", problems);
         break;
     }
     if (!ok) {
@@ -287,6 +365,7 @@ export function checkBody(source, fields, limit) {
             uint32: "an unsigned 32-bit integer",
             boolean: "true or false",
             array: "a list of text",
+            objects: "a list of objects",
             object: "a JSON object",
             number: "a number",
           }[f.type] +
@@ -314,13 +393,17 @@ export function checkBody(source, fields, limit) {
       );
     }
   }
-  return problems;
 }
 
 function supportedRules(rule, textField = false) {
   return (
     ![
-      "enum",
+      ...(textField ? [] : ["enum"]),
+      "minProperties",
+      "maxProperties",
+      "patternProperties",
+      "unevaluatedProperties",
+      "propertyNames",
       "oneOf",
       "anyOf",
       "allOf",
@@ -348,19 +431,47 @@ function supportedRules(rule, textField = false) {
   );
 }
 
-function objectSchema(root, request) {
-  const body = resolve(root, request);
+// The contract can require more than the body we can transport. Explain
+// discrepancies locally without copying parameter examples or header values.
+function importDetails(root, entry) {
+  const context = { remaining: 64, loose: false, formats: [] };
+  const body = resolve(root, entry.post.requestBody);
   const media = body.content?.["application/json"];
-  const schema = resolve(root, media?.schema);
+  const fields = schemaFields(root, resolve(root, media?.schema), context);
+  const notes = [];
+  if (
+    [entry, entry.post].some(
+      (op) => Array.isArray(op.parameters) && op.parameters.length,
+    )
+  )
+    notes.push(
+      "URL parameters, cookies and header rules stay with the original API. Check the client before switching.",
+    );
+  if (context.formats.length)
+    notes.push(
+      "Check custom formats separately for " +
+        context.formats.slice(0, 3).join(", ") +
+        (context.formats.length > 3 ? " and other fields." : "."),
+    );
+  if (context.loose)
+    notes.push(
+      "Hatch rejects extra keys in objects with named fields. Your contract can allow them.",
+    );
+  return { fields, ...(notes.length ? { notes } : {}) };
+}
+
+function schemaFields(root, schema, budget, depth = 1, prefix = "") {
   if (
     !isMap(schema.properties) ||
     (schema.type && schema.type !== "object") ||
-    !supportedRules(schema)
+    !supportedRules(schema) ||
+    typeof schema.additionalProperties === "object"
   )
     fail(
       "Use one object with named fields. Composed schemas need a manual review.",
     );
-  checkCount(Object.keys(schema.properties));
+  if (schema.additionalProperties !== false) budget.loose = true;
+  takeFields(budget, depth, Object.keys(schema.properties).length);
   const required = schema.required ?? [];
   if (
     !Array.isArray(required) ||
@@ -372,34 +483,55 @@ function objectSchema(root, request) {
     )
   )
     fail("Check the required fields in the request schema.");
-  const fields = Object.entries(schema.properties).map(([key, property]) => {
-    const name = nameFor(key);
+  return Object.entries(schema.properties).map(([key, property]) => {
+    const name = nameFor(key),
+      path = prefix + name;
     const rule = resolve(root, property);
     let type = rule.type;
+    const text = type === "string";
     if (
       typeof type !== "string" ||
       !Object.hasOwn(kinds, type) ||
-      !supportedRules(rule, type === "string")
+      type === "objects" ||
+      !supportedRules(rule, text)
     )
       fail(
-        "This request uses constraints that the field editor cannot represent. Choose a simpler operation or define its fields manually.",
+        path +
+          " uses a rule Hatch cannot represent. Choose a simpler operation or paste a test request to start from its structure.",
       );
     if (type === "integer" && rule.format === "int32") type = "int32";
+    else if (rule.format) budget.formats.push(path);
+    let children;
+    if (type === "object") {
+      if (Object.hasOwn(rule, "properties"))
+        children = schemaFields(root, rule, budget, depth + 1, path + ".");
+      else if (
+        rule.required ||
+        rule.additionalProperties === false ||
+        typeof rule.additionalProperties === "object"
+      )
+        fail(path + " needs an object with named fields.");
+    }
     if (type === "array") {
       const item = resolve(root, rule.items);
-      if (
+      if (item.type === "object" || (!item.type && isMap(item.properties))) {
+        type = "objects";
+        children = schemaFields(root, item, budget, depth + 1, path + "[].");
+      } else if (
         item.type !== "string" ||
         !supportedRules(item) ||
         Object.hasOwn(item, "maxLength") ||
         Object.hasOwn(item, "minLength") ||
         item.format
       )
-        fail("Only lists of plain text are supported here.");
+        fail(
+          path + " needs a list of plain text or objects with named fields.",
+        );
     }
     const metric =
       type === "string"
         ? ["minLength", "maxLength"]
-        : type === "array"
+        : type === "array" || type === "objects"
           ? ["minItems", "maxItems"]
           : ["boolean", "object"].includes(type)
             ? []
@@ -420,23 +552,45 @@ function objectSchema(root, request) {
         k === metric[0] ? "min" : "max",
         String(value),
       );
-      if (error) fail("Check the limit on " + name + ". " + error);
+      if (error) fail("Check the limit on " + path + ". " + error);
       return String(value);
     });
     if (rule.pattern === nonBlankPattern && Number(bounds[1] || 1) === 0)
       fail("Nonblank text needs space for at least one character.");
     if (bounds[0] && bounds[1] && Number(bounds[0]) > Number(bounds[1]))
-      fail("Check the minimum and maximum on " + name + ".");
+      fail("Check the minimum and maximum on " + path + ".");
+    if (Object.hasOwn(rule, "enum")) {
+      const options = rule.enum;
+      if (
+        !text ||
+        !Array.isArray(options) ||
+        !options.length ||
+        options.length > 32 ||
+        new Set(options).size !== options.length ||
+        options.some(
+          (v) =>
+            typeof v !== "string" ||
+            !/^[A-Za-z0-9](?:[A-Za-z0-9_. -]{0,62}[A-Za-z0-9_.-])?$/.test(v) ||
+            v.length < Number(bounds[0]) ||
+            (bounds[1] && v.length > Number(bounds[1])),
+        )
+      )
+        fail(
+          path +
+            " needs 1 to 32 distinct text choices. Use up to 64 letters, digits, spaces, dots, underscores or hyphens, beginning with a letter or digit. Check the length limits.",
+        );
+    }
     return {
       name,
       type,
       required: required.includes(key),
+      ...(children ? { fields: children } : {}),
+      ...(rule.enum ? { choices: rule.enum } : {}),
       ...(rule.pattern === nonBlankPattern ? { nonblank: true } : {}),
       min: bounds[0] ?? "",
       max: bounds[1] ?? "",
     };
   });
-  return checkCount(fields);
 }
 
 // Read a small, literal subset of cURL as text. Never execute it, expand
@@ -613,7 +767,7 @@ export function readShape(text) {
         );
       choices.push({
         path,
-        fields: objectSchema(data, entry.post.requestBody),
+        ...importDetails(data, entry),
         // Only show numeric success codes to the author. A request import
         // does not generate any of the original response bodies.
         success: isMap(entry.post.responses)

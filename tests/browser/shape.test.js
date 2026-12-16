@@ -1,4 +1,5 @@
 // The same parser runs in the tab in the six Studio browser journeys.
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -88,7 +89,7 @@ const build = (property, overrides = {}) =>
       },
     },
   });
-test("request bodies keep only editable top-level types", () => {
+test("request bodies keep only field names, types and structure", () => {
   const [s] = readShape(
     '{"name":"never transmit","unit":42,"temp":0.1,"active":false,"zones":["east"],"extra":{"free":"note"}}',
   );
@@ -202,7 +203,7 @@ test("only fixed JSON POST shapes with representable rules are selectable", () =
     { type: "number", exclusiveMinimum: 0 },
     { type: "integer", minimum: 10, maximum: 8 },
     { type: "integer", maximum: 9007199254740992 },
-    { type: "string", enum: ["a"] },
+    { type: "integer", enum: [1] },
     { type: "string", format: "password" },
     { type: "string", minLength: 1025 },
     { type: "object", oneOf: [{}] },
@@ -293,4 +294,129 @@ test("field editor explains bounds before requesting a preview", () => {
     assert.equal(boundError(type, "min", good), "");
     assert.ok(boundError(type, "min", bad));
   }
+});
+
+test("Shipping fields retain only the schema rules and choices", () => {
+  const [shape] = readShape(
+    readFileSync(new URL("./testdata/shipping.yaml", import.meta.url), "utf8"),
+  );
+  assert.equal(shape.path, "/v1/shipments");
+  assert.deepEqual(shape.success, ["201"]);
+  assert.deepEqual(
+    shape.fields.map((f) => f.type),
+    ["string", "object", "objects"],
+  );
+  assert.deepEqual(shape.fields[0].choices, [
+    "ground",
+    "priority",
+    "overnight",
+  ]);
+  const good = {
+      service: "priority",
+      destination: { postalCode: "50667", city: "Köln" },
+      items: [
+        { sku: "BIN-18", quantity: 2, fragile: true },
+        { sku: "LBL-76", quantity: 1 },
+      ],
+    },
+    check = (body) =>
+      checkBody(JSON.stringify(body), shape.fields, 65536).join(" ");
+  assert.equal(check(good), "");
+  assert.match(check({ ...good, service: "drone" }), /service must be one of/);
+  assert.match(check({ ...good, items: [] }), /items needs at least 1 item/);
+  assert.match(
+    check({ ...good, items: [1] }),
+    /items\[0\] expects a JSON object/,
+  );
+  assert.match(
+    check({ ...good, items: [good.items[0], { sku: "x", quantity: 0 }] }),
+    /items\[1\].quantity needs at least 1/,
+  );
+  assert.match(
+    check({ ...good, destination: { postalCode: "506", country: "DE" } }),
+    /destination.*unlisted.*country.*destination.postalCode.*destination.city/,
+  );
+  const [inferred] = readShape(JSON.stringify(good));
+  const items = inferred.fields.find((f) => f.name === "items");
+  assert.equal(items.type, "objects");
+  assert.deepEqual(
+    items.fields.map((f) => [f.name, f.required]),
+    [
+      ["sku", true],
+      ["quantity", true],
+      ["fragile", false],
+    ],
+  );
+  assert.deepEqual(checkBody(JSON.stringify(good), inferred.fields, 65536), []);
+  assert.doesNotMatch(
+    JSON.stringify(inferred),
+    /priority|BIN-18|Köln|50667|LBL-76/,
+  );
+  assert.match(
+    check({ ...good, items: new Array(13).fill(good.items[0]) }),
+    /at most 12/,
+  );
+});
+
+test("Unrepresentable structures give a bounded correction", () => {
+  for (const obj of [
+    { rows: [{ code: 1 }, { code: "unrelated" }] },
+    { rows: [{ password: "private" }] },
+    { rows: [[]] },
+    { rows: [{}, {}] },
+    { a: { b: { c: { d: { e: { f: 1 } } } } } },
+  ]) {
+    assert.throws(() => readShape(JSON.stringify(obj)));
+  }
+  const [mixed] = readShape('{"lines":[{"weight":1},{"weight":1.5}]}');
+  assert.equal(mixed.fields[0].fields[0].type, "number");
+  for (const prop of [
+    { type: "object", minProperties: 1 },
+    { type: "object", additionalProperties: { type: "integer" } },
+    { type: "string", enum: ["a", "a"] },
+    { type: "string", enum: ["a", "bbb"], minLength: 2 },
+    { type: "string", enum: [""] },
+    { type: "string", enum: [1] },
+    { type: "string", enum: ["<script>"] },
+    { type: "string", enum: Array.from({ length: 33 }, (_, i) => String(i)) },
+    {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { p: { type: "string" } },
+        required: ["q"],
+      },
+    },
+    {
+      type: "array",
+      items: { type: "object", properties: { p: { type: "integer" } } },
+      minItems: 65,
+    },
+  ])
+    assert.throws(() => readShape(build(prop)));
+  const spec = JSON.parse(build({ $ref: "#/components/schemas/Loop" }));
+  spec.components = {
+    schemas: {
+      Loop: {
+        type: "object",
+        properties: { child: { $ref: "#/components/schemas/Loop" } },
+      },
+    },
+  };
+  assert.throws(() => readShape(JSON.stringify(spec)), /circular/);
+});
+
+test("Only client differences, never parameter values, enter the review", () => {
+  const spec = JSON.parse(build({ type: "string", format: "date-time" }));
+  spec.paths["/telemetry/v2"].parameters = [
+    {
+      name: "X-Demo",
+      in: "header",
+      required: true,
+      example: "local-test-data",
+    },
+  ];
+  const [shape] = readShape(JSON.stringify(spec));
+  assert.match(shape.notes.join(" "), /header rules.*formats.*qty.*extra keys/);
+  assert.doesNotMatch(JSON.stringify(shape), /local-test-data/);
 });

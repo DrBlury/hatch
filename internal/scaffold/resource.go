@@ -9,10 +9,11 @@ import (
 // Resource is one unit of generation. Its schemas and routes are derived, so
 // the recipe does not need five duplicate endpoint entries.
 type Resource struct {
-	Name       string `yaml:"name" json:"name"`
-	Path       string `yaml:"path,omitempty" json:"path,omitempty"`
-	Properties string `yaml:"properties" json:"properties"`
-	Publish    string `yaml:"publish,omitempty" json:"publish,omitempty"`
+	Name       string  `yaml:"name" json:"name"`
+	Path       string  `yaml:"path,omitempty" json:"path,omitempty"`
+	Properties string  `yaml:"properties,omitempty" json:"properties,omitempty"`
+	Fields     []Field `yaml:"fields,omitempty" json:"fields,omitempty"`
+	Publish    string  `yaml:"publish,omitempty" json:"publish,omitempty"`
 }
 
 func (r Resource) Route() string {
@@ -47,7 +48,7 @@ func (r Resource) generate(f Files, p Project) error {
 	if err := ValidateIdentifier(r.Name); err != nil {
 		return err
 	}
-	if r.Properties == "" {
+	if r.Properties == "" && len(r.Fields) == 0 {
 		return fmt.Errorf("provide --properties such as title:string:required,closed:boolean")
 	}
 	if params, err := pathParams(r.Route()); err != nil || len(params) != 0 {
@@ -56,7 +57,7 @@ func (r Resource) generate(f Files, p Project) error {
 	if r.Publish != "" && !topic.MatchString(r.Publish) {
 		return fmt.Errorf("invalid publish topic")
 	}
-	input, err := (Schema{Name: r.Name + "Input", Properties: r.Properties, Type: "requests"}).generate(f)
+	input, err := (Schema{Name: r.Name + "Input", Properties: r.Properties, Fields: r.Fields, Type: "requests"}).generate(f)
 	if err != nil {
 		return err
 	}

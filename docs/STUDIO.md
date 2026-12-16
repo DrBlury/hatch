@@ -66,7 +66,7 @@ Choose **Use these fields**. Review the types and bounds and add or remove field
 
 A large synthetic POST can exceed a terminal’s paste limit. In that case the copyable command uses `--sample` to rebuild the body from `hatch.yaml`. The console still shows the entire body before submission. Run the command from the matching service folder.
 
-The checker accepts one JSON object up to 512 KiB. It checks the selected top-level rules and the configured byte limit. Object contents remain open. For an HTTP worker the check covers the JSON object and size. Test authentication, handler behavior, nested data and large requests against a running service.
+The checker accepts one JSON object up to 512 KiB. It checks the reviewed fields, including nested values and list items, and the configured byte limit. An object without named fields stays open. For an HTTP worker the check covers the JSON object and size. Test authentication, handler behavior and large requests against a running service.
 
 **Match your client.** The review shows the response the new service will send. For example, an OpenAPI operation that returns HTTP 200 with a price can supply the request for a webhook. The webhook returns HTTP 202 after publishing. Keep the calculator in place for clients that need a price. Add the generated handler’s business logic under `internal/usecase`.
 
@@ -77,12 +77,39 @@ The checker accepts one JSON object up to 512 KiB. It checks the selected top-le
 <details>
 <summary>Supported request shapes and limits</summary>
 
-- A single JSON object, a cURL POST or one OpenAPI 3 document up to 512 KiB. Up to 100 POST operations per document and 1–32 fields in the selected request. Use a top-level `openapi:` key in YAML. YAML aliases and external references are unsupported. Local JSON pointers such as `#/components/schemas/Repair` work.
+- A single JSON object, a literal cURL POST or one OpenAPI 3 document in JSON or YAML up to 512 KiB. Choose from up to 100 POST operations. Use a top-level `openapi:` key in YAML. YAML aliases and external references are unsupported. Local JSON pointers such as `#/components/schemas/Repair` work.
 - Start field names with a letter. Use letters, digits and underscores. Use strings for long identifiers. Put credentials in the service environment. A name check alone cannot detect sensitive data.
-- Use text, integers, decimal numbers, booleans, lists of text and JSON objects. Inner object fields stay open. Request validation checks the listed top-level fields and rejects additional top-level properties. For a sample, replace `null` and empty lists with representative values first.
-- Supported bounds include inclusive numeric limits, string lengths and list sizes. Studio recognizes Hatch’s fixed `:nonblank` pattern. Other patterns require manual review. Check formats and constraints such as enums separately. Composed schemas and unsupported field rules can make a POST unavailable.
+- Use text, integers, decimal numbers, booleans, objects, lists of text and lists of objects. Name 1–32 fields per object, up to 64 fields across five levels. The service rejects extra keys on objects with named fields. Check this difference if your existing API allows additional properties. Replace `null` and empty lists in a sample with representative values first.
+- Supported bounds include inclusive numeric limits, string lengths and list sizes. Studio recognizes Hatch’s fixed `:nonblank` pattern and string enums with 1–32 distinct short choices. Choices become part of the service and its examples. Check **Review** for notes about formats and extra keys. Review other patterns, header requirements, response bodies and authentication separately. Composed schemas and unsupported field rules can make a POST unavailable.
 
 </details>
+
+### Review a nested request
+
+Open the [shipping contract](../tests/browser/testdata/shipping.yaml) using **Use my request → Open file**. The client sends a service level, an address and one or more line items. The generated intake accepts shipments for background processing. Keep the existing HTTP 201 booking handler for callers that need a tracking number.
+
+![Review the allowed shipping methods and the fields inside each line item](../assets/shipping-import.png)
+
+1. Review the three allowed values for `service` and choose **Use these fields**. Unlike an example value, a list of allowed choices is part of the contract and will be included in the project.
+2. Keep `shipments-intake` and `/v1/shipments`. Under `items`, expand **3 nested fields**. `sku` and `quantity` are required. `fragile` can be absent. You can change required flags and limits here. Reopen the original file to change the structure or the list of choices.
+3. In the topic settings, enter `packing.new, shipping.audit` under **Forward a copy to**. Choose **Review service → Check a JSON body**. Paste this request.
+
+```json
+{
+  "service": "priority",
+  "destination": { "postalCode": "50667", "city": "Köln" },
+  "items": [
+    { "sku": "BIN-18", "quantity": 2, "fragile": true },
+    { "sku": "LBL-76", "quantity": 1 }
+  ]
+}
+```
+
+4. Change the second quantity to `0`. **Check JSON** identifies `items[1].quantity`, the second item. Change it back to `1` and check again. The generated project uses synthetic values in its own examples.
+5. Download and run the project. Open the **API explorer** and use the local API key. Edit the shipping method, address and SKU directly. Select **Add item** for a second line. Uncheck **Include** to omit `fragile` on that line. Send once and check for HTTP 202. Follow its request ID in **Live flow**. Check the input and both destinations for `processed` events.
+
+You can also paste the JSON above on the first screen. Hatch learns field types from the items and marks `fragile` optional because only the first item has it. A sample alone cannot establish that `quantity` must be positive, which service levels are allowed or how many items the handler accepts. Supply those rules in an OpenAPI file to retain them.
+
 
 ### Connect multiple topics
 

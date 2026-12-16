@@ -482,7 +482,21 @@ async function warehouse(p, {api, token}, scope) {
   await key.waitFor();
   assert.equal(await key.inputValue(), first);
   await p.locator("#params input").first().fill(scope);
-  await p.locator("#body").fill(JSON.stringify({action: "hold", reservation_id: "SO-10", items: [{sku: "HUB-4", quantity: 21}]}));
+  // Edit the receive example as a developer would. Keep the original key
+  // until the service confirms a different command cannot reuse it.
+  const field = name => p.getByLabel(name, { exact: true });
+  await field("action").selectOption("hold");
+  await field("Include receipt_id").uncheck();
+  await field("Include reservation_id").check();
+  await field("reservation_id").fill("SO-10");
+  await p.getByRole("button", { name: "Remove item 2 from items" }).click();
+  await field("sku").fill("HUB-4");
+  await field("quantity").fill("21");
+  await p.locator("#show-json").click();
+  assert.deepEqual(JSON.parse(await p.locator("#body").inputValue()), {
+    action: "hold", reservation_id: "SO-10", items: [{sku: "HUB-4", quantity: 21}],
+  });
+  await p.locator("#show-fields").click();
   await send(409);
   assert.match(await delivery.innerText(), /different command/);
   await p.locator("#new-key").click();

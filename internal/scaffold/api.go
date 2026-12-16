@@ -28,9 +28,10 @@ var SchemaTypes = []string{"types", "requests", "errors", "responses"}
 type object = map[string]any
 
 type Schema struct {
-	Name       string `yaml:"name" json:"name"`
-	Type       string `yaml:"type" json:"type"`
-	Properties string `yaml:"properties,omitempty" json:"properties,omitempty"`
+	Name       string  `yaml:"name" json:"name"`
+	Type       string  `yaml:"type" json:"type"`
+	Properties string  `yaml:"properties,omitempty" json:"properties,omitempty"`
+	Fields     []Field `yaml:"fields,omitempty" json:"fields,omitempty"`
 }
 
 type Endpoint struct {
@@ -99,6 +100,19 @@ func (s Schema) generate(f Files) (object, error) {
 	}
 	if len(properties) > 0 {
 		schema["additionalProperties"] = false
+	}
+	if s.Fields != nil {
+		if s.Properties != "" {
+			return nil, fmt.Errorf("use either fields or properties in a schema")
+		}
+		left := maxFields
+		var fieldErr error
+		schema, sample, fieldErr = fieldObject(s.Fields, 1, &left)
+		if fieldErr != nil {
+			return nil, fieldErr
+		}
+		schema["title"] = s.Name
+		schema["example"] = sample
 	}
 	data, err := yaml.Marshal(schema)
 	if err != nil {

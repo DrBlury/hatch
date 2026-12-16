@@ -769,3 +769,76 @@ details.q-limits[open] summary {
     font-size: 12px;
   }
 }
+
+/* Structured requests keep the first view short. Each disclosure exposes
+   the original field paths, even when a line item contains another object. */
+.q-structure {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  min-width: 0;
+  grid-column: 1 / -1;
+  background: var(--wash);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.q-structure > summary {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.6;
+  cursor: pointer;
+}
+.q-structure ul {
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
+}
+.q-structure li,
+.q-child {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.q-structure strong {
+  display: block;
+  font: 600 13px/1.5 var(--mono, monospace);
+  overflow-wrap: anywhere;
+}
+.q-structure strong + span {
+  color: var(--quiet);
+  font-size: 12px;
+}
+.q-structure .q-choices span {
+  border: 1px solid var(--line);
+}
+.q-choices {
+  display: flex;
+  align-items: center;
+  margin: 4px 0 9px;
+  font-size: 12px;
+}
+.q-children > .hint {
+  color: var(--quiet);
+  margin: 8px 0 12px;
+}
+.q-child-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.q-child-row > div {
+  min-width: 0;
+}
+.q-child .q-limits summary {
+  padding-block: 6px;
+}
+.q-row select:disabled {
+  opacity: 1;
+  color: var(--quiet);
+  -webkit-text-fill-color: var(--quiet);
+}
+.q-child:last-child {
+  padding-bottom: 0;
+}

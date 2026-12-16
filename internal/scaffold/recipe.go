@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -89,7 +90,7 @@ func catalogProduct() Resource {
 // CatalogProducts reports whether the built-in product write example applies.
 // A catalog recipe may remove the collection or replace it with a different schema.
 func (p Project) CatalogProducts() bool {
-	return p.WithAPIWeaver && p.Template == "catalog" && slices.Contains(p.Resources, catalogProduct())
+	return p.WithAPIWeaver && p.Template == "catalog" && slices.ContainsFunc(p.Resources, func(r Resource) bool { return reflect.DeepEqual(r, catalogProduct()) })
 }
 
 func Preset(name string) (Project, error) {

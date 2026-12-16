@@ -144,7 +144,7 @@ func (p Project) FirstRequest() RequestExample {
 		}
 		r := p.Resources[0]
 		if params, err := pathParams(r.Route()); err == nil && len(params) == 0 {
-			if data := exampleBody(Schema{Name: r.Name + "Input", Properties: r.Properties, Type: "requests"}); data != "" {
+			if data := exampleBody(Schema{Name: r.Name + "Input", Properties: r.Properties, Fields: r.Fields, Type: "requests"}); data != "" {
 				return RequestExample{Method: "POST", Path: r.Route(), flags: " -i", Body: data}
 			}
 			return RequestExample{Method: "GET", Path: r.Route()}
@@ -184,8 +184,8 @@ func (p Project) FirstRequest() RequestExample {
 // Use the schema generator's own bounded example. Never take sample values
 // from a pasted customer payload or substitute an untrusted free-form string.
 func exampleBody(s Schema) string {
-	// Bound work before expansion. A guided request has at most 32 fields,
-	// with text minimums capped at 1024 characters each.
+	// Bound compact input before expansion. Structured fields have a separate
+	// budget for the complete tree and the generated JSON example.
 	if len(s.Properties) > 8192 {
 		return ""
 	}
@@ -211,7 +211,7 @@ func (p Project) sampleBody(e Endpoint) string {
 	}
 	for _, r := range p.Resources {
 		if r.Name+"Input" == e.Request {
-			return exampleBody(Schema{Name: e.Request, Type: "requests", Properties: r.Properties})
+			return exampleBody(Schema{Name: e.Request, Type: "requests", Properties: r.Properties, Fields: r.Fields})
 		}
 	}
 	return ""

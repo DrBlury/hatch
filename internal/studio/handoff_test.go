@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -108,7 +109,7 @@ func TestImportPreservesStarterRoutes(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := importedPlan(t, s, "yaml", raw)
-			if got.Draft.Starter != starter || !slices.Equal(got.Draft.Routes, p.Handlers) || !slices.Equal(got.Draft.Resources, p.Resources) || got.Draft.Module != "" {
+			if got.Draft.Starter != starter || !slices.Equal(got.Draft.Routes, p.Handlers) || !slices.EqualFunc(got.Draft.Resources, p.Resources, equalResource) || got.Draft.Module != "" {
 				t.Fatalf("unexpected import of %s", starter)
 			}
 			got.Draft.Name = "fresh"
@@ -126,6 +127,8 @@ func TestImportPreservesStarterRoutes(t *testing.T) {
 		})
 	}
 }
+
+func equalResource(a, b scaffold.Resource) bool { return reflect.DeepEqual(a, b) }
 
 func TestStudioCatalogRoutesAreEditable(t *testing.T) {
 	s, _ := studio(t)
@@ -148,8 +151,37 @@ func TestStudioCatalogRoutesAreEditable(t *testing.T) {
 		in.Review = a.Review
 		w := invoke(s, "/api/bundle", in)
 		got := importedPlan(t, s, "zip", w.Body.Bytes())
-		if !slices.Equal(d.Resources, got.Draft.Resources) || !slices.Equal(d.Routes, got.Draft.Routes) {
+		if !slices.EqualFunc(d.Resources, got.Draft.Resources, equalResource) || !slices.Equal(d.Routes, got.Draft.Routes) {
 			t.Fatal("import changed custom catalog")
+		}
+	}
+}
+
+func TestStructuredInputsSurviveHandoff(t *testing.T) {
+	s, _ := studio(t)
+	in := newPlan()
+	row := &in.Create.Inputs[0]
+	row.Properties = ""
+	row.Fields = []scaffold.Field{
+		{Name: "speed", Type: "string", Choices: []string{"slow", "fast"}},
+		{Name: "boxes", Type: "objects", Min: "1", Fields: []scaffold.Field{
+			{Name: "box", Type: "string", Nonblank: true, Required: true},
+		}},
+	}
+	view := parsed(t, invoke(s, "/api/preview", in), 200)
+	in.Review = view.Review
+	bundleFile := invoke(s, "/api/bundle", in)
+	if bundleFile.Code != 200 {
+		t.Fatal(bundleFile.Code)
+	}
+	for kind, data := range map[string][]byte{"zip": bundleFile.Body.Bytes(), "yaml": []byte(view.Recipe)} {
+		got := importedPlan(t, s, kind, data)
+		if !reflect.DeepEqual(got.Draft.Inputs, in.Create.Inputs) {
+			t.Errorf("%s changed structured fields", kind)
+		}
+		check := parsed(t, invoke(s, "/api/preview", request{Create: &got.Draft}), 200)
+		if check.Recipe != view.Recipe || check.Body != view.Body {
+			t.Errorf("%s changed the request", kind)
 		}
 	}
 }

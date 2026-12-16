@@ -35,6 +35,28 @@ export async function guidedStart(p, click, ready, capture) {
   await choose("start-request");
   await fill(
     "q-source",
+    '{"contact":{"id":"a"},"lines":[{"code":"x","count":1},{"code":"b"}]}',
+  );
+  await l("#q-inspect").click();
+  await l("#q-use").click();
+  await l("#f-in-1 > summary").click();
+  assert.equal(await l("#f-required-1-1").isChecked(), false);
+  await l("#f-required-1-1").check();
+  await choose("advanced");
+  await ready();
+  await click("step:2");
+  await l("#form .q-structure > summary").first().click();
+  assert.match(
+    await l("#form .q-structure").first().innerText(),
+    /lines\[\]\.count/,
+  );
+  await click("guided");
+  await l("#f-in-1 > summary").click();
+  assert.equal(await l("#f-required-1-1").isChecked(), true);
+  await choose("restore");
+  await choose("start-request");
+  await fill(
+    "q-source",
     `curl https://example.invalid/v2/repairs --json '{"owner":"private-synthetic","urgent":false}'`,
   );
   await l("#q-inspect").click();

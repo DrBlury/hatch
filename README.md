@@ -24,7 +24,7 @@ go install github.com/drblury/hatch/cmd/hatch@main
 hatch studio
 ```
 
-**Already have an app?** Choose **Use my request** on the first screen. Paste a test JSON body, a literal cURL POST or open an OpenAPI file. Hatch suggests a separate webhook service. Review its name and fields, then expand **Check a JSON body** to try your own input in the tab.
+**Already have an app?** Choose **Use my request** on the first screen. Paste a test JSON body, a literal cURL POST or open an OpenAPI file. Hatch suggests a separate webhook service. Review its name and fields, then expand **Check a JSON body** to try your own input in the tab. [Walk through a shipment with an address and two items](docs/STUDIO.md#review-a-nested-request).
 
 [![Hatch Studio with a webhook selected beside an existing Go module](assets/studio-start.png)](docs/STUDIO.md#start-with-your-own-service)
 

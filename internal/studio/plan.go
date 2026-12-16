@@ -40,10 +40,11 @@ type draft struct {
 	Offline   bool                `json:"offline"`
 }
 type input struct {
-	Name       string `json:"name"`
-	Path       string `json:"path"`
-	Properties string `json:"properties"`
-	Publish    string `json:"publish"`
+	Name       string           `json:"name"`
+	Path       string           `json:"path"`
+	Properties string           `json:"properties"`
+	Fields     []scaffold.Field `json:"fields,omitempty"`
+	Publish    string           `json:"publish"`
 }
 type field struct {
 	ID      string   `json:"id"`
@@ -181,7 +182,7 @@ func (d draft) project() (scaffold.Project, error) {
 	p.Schemas = append(p.Schemas, d.Schemas...)
 	p.Endpoints = append(p.Endpoints, d.Endpoints...)
 	for _, v := range d.Inputs {
-		if strings.TrimSpace(v.Properties) == "" || v.Publish == "" || v.Path == "" {
+		if (strings.TrimSpace(v.Properties) == "" && len(v.Fields) == 0) || v.Publish == "" || v.Path == "" {
 			return p, errors.New("each POST input needs a path, fields and a destination topic")
 		}
 		schema, endpoint := v.definitions()
@@ -192,7 +193,7 @@ func (d draft) project() (scaffold.Project, error) {
 }
 
 func (v input) definitions() (scaffold.Schema, scaffold.Endpoint) {
-	s := scaffold.Schema{Name: v.Name + "Request", Type: "requests", Properties: v.Properties}
+	s := scaffold.Schema{Name: v.Name + "Request", Type: "requests", Properties: v.Properties, Fields: v.Fields}
 	return s, scaffold.Endpoint{Name: v.Name, Method: "post", Path: v.Path, RequestBody: true, Request: s.Name, Publish: v.Publish}
 }
 

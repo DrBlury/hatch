@@ -1,5 +1,5 @@
 import { esc, icon, illustration, dialog, installControls } from "./visuals.js";
-import { onboarding, defaultModule } from "./onboarding.js";
+import { onboarding, defaultModule, fieldSummary } from "./onboarding.js";
 import { handoffs } from "./handoff.js";
 import { compareBundles } from "./compare.js";
 
@@ -480,16 +480,18 @@ import { compareBundles } from "./compare.js";
          r.path,
          post ? "/parcels" : "/tickets",
        ) +
-       text(
-         id + "properties",
-         "Fields",
-         r.properties,
-         "sku:string:required,quantity:integer",
-         {
-           full: true,
-           hint: "Separate fields with commas. Try units:int32:required:min=1 or title:string:nonblank:max=80.",
-         },
-       ) +
+       (r.fields
+         ? fieldSummary(r.fields, esc, true)
+         : text(
+             id + "properties",
+             "Fields",
+             r.properties,
+             "sku:string:required,quantity:integer",
+             {
+               full: true,
+               hint: "Separate fields with commas. Try units:int32:required:min=1 or title:string:nonblank:max=80.",
+             },
+           )) +
        text(
          id + "publish",
          post ? "Publish to" : "Change topic",
@@ -528,7 +530,7 @@ import { compareBundles } from "./compare.js";
        s.type || "types",
        catalog.schema_types.map((v) => ({ id: v, name: pretty(v) })),
      )}
-     ${text(id + "properties", "Fields", s.properties, "sku:string:required,quantity:integer", { full: true, optional: true, area: true, hint: "Choose string, integer, int32, uint32, number, boolean, array of strings (array) or object. Add :required for presence and :nonblank to reject blank text. Use :min=1 or :max=80 for value or size." })}
+     ${s.fields ? fieldSummary(s.fields, esc, true) : text(id + "properties", "Fields", s.properties, "sku:string:required,quantity:integer", { full: true, optional: true, area: true, hint: "Choose string, integer, int32, uint32, number, boolean, array of strings (array) or object. Add :required for presence and :nonblank to reject blank text. Use :min=1 or :max=80 for value or size." })}
      </div></section>`;
   }
   function endpointRow(e, i) {
