@@ -41,6 +41,8 @@ const defaults = (kind) => ({
   forward: "",
   keep: true,
   bridge: true,
+  limit: "",
+  success: [],
   offline: false,
 });
 function slug(name) {
@@ -73,11 +75,12 @@ function addresses(state) {
 }
 function signature(fields) {
   return fields
-    .map(({ name, type, required, min, max }) =>
+    .map(({ name, type, required, nonblank, min, max }) =>
       [
         name.trim(),
         type,
         required ? "required" : "",
+        nonblank ? "nonblank" : "",
         min.trim() ? "min=" + min.trim() : "",
         max.trim() ? "max=" + max.trim() : "",
       ]
@@ -86,6 +89,29 @@ function signature(fields) {
     )
     .join(",");
 }
+// An existing app can use the same request shape while relying on a
+// different success status or response. Keep that visible before import.
+function responseHint(kind, success) {
+  const records = kind === "records";
+  const code = records ? "201" : "202";
+  const result = records
+    ? "201 with a saved record"
+    : "202 to confirm acceptance";
+  const prefix =
+    success?.length && !success.includes(code)
+      ? "Your OpenAPI file lists HTTP " +
+        success.slice(0, 3).join(", ") +
+        (success.length > 3 ? " and more" : "") +
+        ". "
+      : "";
+  return (
+    prefix +
+    "This service returns HTTP " +
+    result +
+    ". Check clients that need a specific response."
+  );
+}
+
 const workerPath = (topic) => "/events/" + topic;
 function project(state) {
   const { name, path, inputs, outputs } = addresses(state);
@@ -107,7 +133,10 @@ function project(state) {
       auto_ports: true,
       secrets: [],
       ports: {},
-      settings: {},
+      settings:
+        api && state.limit.trim()
+          ? { "body-limit": String(Number(state.limit) * 1024) }
+          : {},
     },
     routes: [],
     inputs: [],
@@ -222,7 +251,9 @@ export function onboarding({
         const caption =
           f.min || f.max
             ? [f.min || "Any", f.max || "Any"].map(esc).join(" to ")
-            : "Add limits";
+            : f.nonblank
+              ? "Nonblank text"
+              : "Add limits";
         return `<div class="q-row" data-row="${i}">
     <div class="q-grid">${label("f-name-" + i, "Field name", f.name, "e.g. priority", "", `aria-label="Field ${i + 1} name" maxlength="80"`)}
     <label class="q-label"><span class="label">Type</span>
@@ -239,11 +270,13 @@ export function onboarding({
     </div>
     ${
       bounded
-        ? `<details class="q-limits" ${f.min || f.max ? "open" : ""}><summary>${caption}</summary>
+        ? `<details class="q-limits" ${f.min || f.max || f.nonblank ? "open" : ""}><summary>${caption}</summary>
     <div class="fields">
     ${label("f-min-" + i, "Minimum " + boundLabel, f.min, "No minimum", "", "maxlength=30")}
     ${label("f-max-" + i, "Maximum " + boundLabel, f.max, "No maximum", "", "maxlength=30")}
-    </div></details>`
+    </div>
+    ${f.type === "string" ? `<label class="q-check"><input id="f-nonblank-${i}" type="checkbox" ${f.nonblank ? "checked" : ""} aria-label="Field ${i + 1} reject blank text">Reject empty or whitespace-only text</label>` : ""}
+    </details>`
         : ""
     }
     </div>`;
@@ -281,8 +314,9 @@ export function onboarding({
       'maxlength="1500"',
     );
     const more = `<details class="q-extra" id="q-extra">
-  <summary>${worker ? (portable ? "Set the Go module path" : "Set a module or build offline") : portable ? "Change topics or Go module" : "Change topics, module or build options"}</summary>
+  <summary id="q-advanced-title"></summary>
   ${worker ? "" : topics + forward}
+  ${label("q-limit", "Maximum request size (KiB)", state.limit, "1024", "Applies to all HTTP request bodies. For a 16 KiB limit, enter 16. Leave blank for 1 MiB.", 'inputmode="numeric" maxlength="8"')}
   ${label("q-module", "Go module path", state.module, defaultModule(catalog, name), "Optional. Use the import path of the new module, such as example.org/team/my-service.", 'maxlength="190"')}
   ${portable ? "" : `<label class="q-check"><input id="q-offline" type="checkbox" ${state.offline ? "checked" : ""}>Skip downloading Go dependencies for now</label>`}</details>`;
     if (worker)
@@ -294,7 +328,7 @@ export function onboarding({
     return `<p class="q-desc">${rec ? "Choose what each saved record contains." : "Describe the JSON your service should receive."} Keep the suggested field or use JSON, cURL or OpenAPI from an app.</p>
    <div class="panel q-editor">${path}
    <div class="row"><h2>Fields</h2>${btn("import", icon("file") + "Use my request", "link")}</div>
-   ${shapeBackup ? `<div class="q-loaded row"><span>Fields loaded. Review their types and required status.</span>${btn("restore", "Undo", "link")}</div>` : ""}
+   ${shapeBackup ? `<div class="q-loaded row"><span>Fields loaded. Check required fields and limits.</span>${btn("restore", "Undo", "link")}</div>` : ""}
    <div id="q-rows">${rows()}</div>
    ${btn("add", icon("plus") + "Add field", "link", state.fields.length >= 32 ? "disabled" : "")}
    ${
@@ -342,6 +376,15 @@ export function onboarding({
           ? "Download · " + name + ".zip"
           : "New folder · " + catalog.folder + "/" + name + "/"
         : "Use a short name. Spaces become hyphens in the folder name.";
+    if ($("q-limit")) {
+      const http = api || state.bridge;
+      $("q-limit").closest("label").hidden = !http;
+      $("q-advanced-title").textContent = [
+        ...(api ? ["Topics"] : []),
+        ...(http ? ["HTTP limit"] : []),
+        portable ? "Go module" : "Go settings",
+      ].join(" · ");
+    }
     if ($("q-bridge-help")) {
       $("q-bridge-help").textContent = state.bridge
         ? "A separate route per topic, starting with POST " +
@@ -370,9 +413,11 @@ export function onboarding({
         ? http
           ? `POST any JSON object to one protected route to start a delivery. Each route publishes to its matching topic.`
           : `Each of these topics starts the handler independently. <code>${esc(inputs)}</code>`
-        : `<code>POST ${esc(path)}</code>${records ? " creates a record. Use GET to list records or read one by ID." : " validates the request. HTTP 202 means the message was accepted."}`
+        : `<code>POST ${esc(path)}</code>${records ? " creates a record. Use GET to list records or read one by ID." : shapeBackup ? " checks the request and publishes a message." : " validates the request. HTTP 202 means the message was accepted."}`
     }</p>
-     ${worker ? (http ? `<div class="q-tags">${draft.endpoints.map((e) => `<span>POST ${esc(e.path)}</span>`).join("")}</div>` : "") : `<div class="q-tags">${state.fields.map((f) => `<span>${esc(f.name.trim())} · ${kinds[f.type]}${f.required ? "" : " · optional"}</span>`).join("")}</div>`}</div></li>
+     ${!worker && shapeBackup ? `<p class="q-import-note">${esc(responseHint(state.kind, state.success))}</p>` : ""}
+     ${http && state.limit.trim() ? `<p>Maximum HTTP body · ${Number(state.limit)} KiB</p>` : ""}
+     ${worker ? (http ? `<div class="q-tags">${draft.endpoints.map((e) => `<span>POST ${esc(e.path)}</span>`).join("")}</div>` : "") : `<div class="q-tags">${state.fields.map((f) => `<span>${esc(f.name.trim())} · ${kinds[f.type]}${f.required ? "" : " · optional"}${f.nonblank ? " · nonblank" : ""}</span>`).join("")}</div>`}</div></li>
     <li><div><b>${outputs.length ? "Route to " + outputs.length + " destinations" : "Run a background handler"}</b>
       <p>${worker ? "The local transport stays inside the process." : `An in-process message on <code>${esc(inputs)}</code> triggers the handler.`}
        ${outputs.length ? `It forwards a copy to <code>${esc(outputs.join(", "))}</code>.` : ""} The generated handlers log deliveries. Add your business logic in <code>internal/usecase</code>.</p></div></li>
@@ -432,7 +477,7 @@ export function onboarding({
   function read() {
     if ($("q-name")) state.name = $("q-name").value;
     if (step !== 1) return;
-    for (const key of ["path", "topics", "forward", "module"])
+    for (const key of ["path", "topics", "forward", "module", "limit"])
       if ($("q-" + key)) state[key] = $("q-" + key).value;
     for (const key of ["keep", "offline", "bridge"])
       if ($("q-" + key)) state[key] = $("q-" + key).checked;
@@ -442,6 +487,7 @@ export function onboarding({
         return {
           name: $("f-name-" + i).value,
           required: $("f-required-" + i).checked,
+          nonblank: type === "string" && !!$("f-nonblank-" + i)?.checked,
           type,
           min: old.type === type ? $("f-min-" + i)?.value ?? "" : "",
           max: old.type === type ? $("f-max-" + i)?.value ?? "" : "",
@@ -518,10 +564,24 @@ export function onboarding({
           const error = boundError(f.type, bound, value);
           if (error) return problem(error, "f-" + bound + "-" + i);
         }
+        if (f.nonblank && f.max.trim() && Number(f.max) === 0)
+          return problem(
+            "Allow at least one character or turn off the blank text check.",
+            "f-max-" + i,
+          );
         if (f.min.trim() && f.max.trim() && Number(f.min) > Number(f.max))
           return problem("Maximum must be at least the minimum.", "f-max-" + i);
       }
     }
+    if (
+      (state.kind !== "worker" || state.bridge) &&
+      state.limit.trim() &&
+      (!/^[1-9]\d*$/.test(state.limit.trim()) || Number(state.limit) > 65536)
+    )
+      return problem(
+        "Use a whole number from 1 to 65536 KiB, or leave this blank for 1 MiB.",
+        "q-limit",
+      );
     const seen = new Set(),
       sources = split(inputs);
     if (state.kind === "worker" && state.bridge && sources.length > 32)
@@ -569,18 +629,20 @@ export function onboarding({
 
   function pickFields() {
     dialog(
-      "Start from your own request",
-      `<div id="q-import">
+      "Use my request",
+      `<div id="q-import" tabindex="0" role="region" aria-label="Request details">
     <div id="q-paste"><p>Paste a JSON object or a cURL POST, or open an OpenAPI 3 file (JSON or YAML). Use test data. Remove credentials first.</p>
     <div class="q-file"><label class="label" for="q-source">Request or OpenAPI document</label>
     <button class="link" id="q-choose" type="button">${icon("folder")}Open file</button>
     <input type="file" id="q-file" accept=".json,.yml,.yaml,application/json,application/yaml,text/yaml" hidden></div>
     <textarea id="q-source" spellcheck="false" autocomplete="off" placeholder='{"machine":"Press 7","hours":2,"urgent":false}'></textarea>
     <p class="hint">Only field names, types, required flags, supported limits and the chosen path go into the plan. Sample values stay in this tab.</p>
-    <button type="button" class="primary" id="q-inspect">Review fields ${icon("right")}</button>
     <div id="q-failed" role="alert" hidden></div></div>
     <button class="link" id="q-edit-source" type="button" hidden>${icon("left")}Edit request or change file</button>
     <div id="q-choices" hidden></div>
+  </div>
+  <div id="q-submit">
+    <button type="button" class="primary" id="q-inspect">Review fields ${icon("right")}</button>
   </div>`,
     );
     const paste = $("q-paste"),
@@ -596,6 +658,8 @@ export function onboarding({
       selectedShapes = null;
       choices.hidden = true;
       choices.replaceChildren();
+      inspect.hidden = false;
+      inspect.parentElement?.querySelector("#q-use")?.remove();
       error.textContent = "";
       error.hidden = true;
       paste.hidden = false;
@@ -628,16 +692,30 @@ export function onboarding({
         ? (picked.path
             ? `Use POST ${esc(picked.path)}. The command stays in this tab and never runs. `
             : "") +
-          "Every example field starts as required. You can uncheck any of them next."
-        : `This also sets the ${state.kind === "records" ? "collection" : "request"} path. Check required fields and limits before you create the service.`;
+          "All fields start as required. You can make any of them optional."
+        : "This replaces the path and fields. You can undo it.";
       $("q-shape").innerHTML =
         `<h3>${picked.fields.length} field${picked.fields.length === 1 ? "" : "s"} to review</h3>
-      <div class="q-tags">${picked.fields.map((f) => `<span>${esc(f.name)} · ${kinds[f.type]}${f.required ? "" : " · optional"}</span>`).join("")}</div>
-      <p class="sub">${message} The editor replaces your current fields. You can undo that change.</p>
-      <p class="hint">Sample values stay in this tab. The new service checks only these top-level fields. Review nested objects, formats, access and business logic separately.</p>
-      <button type="button" class="primary" id="q-use">Use these fields ${icon("check")}</button>`;
+      <div class="q-tags">${picked.fields.map((f) => `<span>${esc(f.name)} · ${kinds[f.type]}${f.required ? "" : " · optional"}${f.nonblank ? " · nonblank" : ""}</span>`).join("")}</div>
+      <p class="sub">${message}</p>
+      <p class="q-import-note">${esc(responseHint(state.kind, picked.success))}</p>
+      <details class="q-scope"><summary>What should I check?</summary>
+        <p>Use Add limits under a text field to reject blanks. Open HTTP limit to cap the total request size.</p>
+        <p>Check nested objects, access and business rules separately. Sample values stay in this tab. You can undo the import.</p>
+      </details>`;
+      inspect.hidden = true;
+      if (!$("q-use"))
+        inspect.insertAdjacentHTML(
+          "afterend",
+          `<button type="button" class="primary" id="q-use">Use these fields ${icon("check")}</button>`,
+        );
       $("q-use").onclick = () => {
-        shapeBackup = { path: state.path, fields: state.fields };
+        shapeBackup = {
+          path: state.path,
+          fields: state.fields,
+          success: state.success,
+        };
+        state.success = picked.success ?? [];
         state.fields = picked.fields;
         if (picked.path) state.path = picked.path;
         $("dialog").close();
@@ -679,7 +757,7 @@ export function onboarding({
         operation.onchange = () => showChoice(Number(operation.value));
       showChoice(valid);
       (operation || $("q-use")).focus({ preventScroll: true });
-      choices.scrollIntoView({ block: "nearest" });
+      $("q-import").scrollTop = 0;
     }
     choose.onclick = () => file.click();
     file.onchange = async () => {
@@ -780,6 +858,13 @@ export function onboarding({
     )
       return report(result);
     if (apply) return created(draft, result);
+    const limit = draft.runtime.settings["body-limit"];
+    const data = result.request?.match(/ --data '(.*)'$/)?.[1];
+    if (limit && data && new TextEncoder().encode(data).length > Number(limit))
+      return problem(
+        "Your first test request exceeds this limit. Raise the limit or lower the field minimums.",
+        "q-limit",
+      );
     plan = result;
     step = 2;
     draw();

@@ -602,6 +602,21 @@ async function runCompanion(t, p, hatch, dir, allow) {
       { cwd, env, encoding: "utf8" },
     );
     assert.match(out, /202 Accepted/);
+    const request = (machine) =>
+      fetch(api + args[1], {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + keys.HATCH_API_TOKEN,
+        },
+        body: JSON.stringify({ machine, hours: 2 }),
+      }).then(async (response) => {
+        await response.arrayBuffer();
+        return response.status;
+      });
+    assert.equal(await request("  "), 400);
+    assert.equal(await request("\u3000\u00A0"), 400);
+    assert.equal(await request("x".repeat(16 * 1024)), 413);
     const id = execFileSync("go", ["run", "."], {
       cwd: dir,
       env: { ...env, LOCAL_API: api, LOCAL_KEY: keys.HATCH_API_TOKEN },

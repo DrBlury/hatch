@@ -188,7 +188,10 @@ export function boundError(type, bound, value) {
   return "";
 }
 
-function supportedRules(rule) {
+// Match only Hatch’s fixed, portable nonblank rule. Never compile a
+// regular expression from an imported document.
+const nonBlankPattern = String.raw`[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]`;
+function supportedRules(rule, textField = false) {
   return (
     ![
       "enum",
@@ -197,7 +200,6 @@ function supportedRules(rule) {
       "allOf",
       "not",
       "const",
-      "pattern",
       "multipleOf",
       "if",
       "then",
@@ -210,6 +212,8 @@ function supportedRules(rule) {
     ["exclusiveMinimum", "exclusiveMaximum"].every(
       (k) => !Object.hasOwn(rule, k) || rule[k] === false,
     ) &&
+    (!Object.hasOwn(rule, "pattern") ||
+      (textField && rule.pattern === nonBlankPattern)) &&
     !rule.readOnly &&
     !rule.writeOnly &&
     !rule.nullable &&
@@ -249,7 +253,7 @@ function objectSchema(root, request) {
     if (
       typeof type !== "string" ||
       !Object.hasOwn(kinds, type) ||
-      !supportedRules(rule)
+      !supportedRules(rule, type === "string")
     )
       fail(
         "This request uses constraints that the field editor cannot represent. Choose a simpler operation or define its fields manually.",
@@ -293,12 +297,15 @@ function objectSchema(root, request) {
       if (error) fail("Check the limit on " + name + ". " + error);
       return String(value);
     });
+    if (rule.pattern === nonBlankPattern && Number(bounds[1] || 1) === 0)
+      fail("Nonblank text needs space for at least one character.");
     if (bounds[0] && bounds[1] && Number(bounds[0]) > Number(bounds[1]))
       fail("Check the minimum and maximum on " + name + ".");
     return {
       name,
       type,
       required: required.includes(key),
+      ...(rule.pattern === nonBlankPattern ? { nonblank: true } : {}),
       min: bounds[0] ?? "",
       max: bounds[1] ?? "",
     };
@@ -481,6 +488,13 @@ export function readShape(text) {
       choices.push({
         path,
         fields: objectSchema(data, entry.post.requestBody),
+        // Only show numeric success codes to the author. A request import
+        // does not generate any of the original response bodies.
+        success: isMap(entry.post.responses)
+          ? Object.keys(entry.post.responses).filter((key) =>
+              /^2\d\d$/.test(key),
+            )
+          : [],
       });
     } catch (e) {
       choices.push({ path, error: e.message });

@@ -103,6 +103,30 @@ test("cURL imports a literal POST path and shape without contacting the source",
     assert.throws(() => readShape(bad));
 });
 
+test("nonblank imports the Hatch constraint without widening other rules", () => {
+  const pattern = String.raw`[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]`;
+  const source = JSON.parse(build({ type: "string", pattern }));
+  source.paths["/telemetry/v2"].post.responses = {
+    200: { description: "private example" },
+    401: {},
+    "2xx": {},
+    "200 - custom": {},
+  };
+  const [picked] = readShape(JSON.stringify(source));
+  assert.deepEqual(picked.success, ["200"]);
+  assert(!JSON.stringify(picked).includes("private example"));
+  assert.equal(picked.fields[0].nonblank, true);
+  assert(!new RegExp(pattern).test("\u3000\n \r\u0085\u00A0"));
+  assert(new RegExp(pattern).test("  A  "));
+  for (const prop of [
+    { type: "string", pattern: "^x" },
+    { type: "number", pattern },
+    { type: "string", pattern, maxLength: 0 },
+    { type: "array", items: { type: "string", pattern } },
+  ])
+    assert.throws(() => readShape(build(prop)));
+});
+
 test("only fixed JSON POST shapes with representable rules are selectable", () => {
   const [shape] = readShape(
     build(

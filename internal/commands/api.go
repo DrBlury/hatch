@@ -36,7 +36,7 @@ func resourceCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.BoolVarP(&interactive, "interactive", "i", false, "Open the collection wizard")
 	f.StringVar(&r.Path, "path", "", "Collection route (default /<name>s)")
-	f.StringVarP(&r.Properties, "properties", "p", "", "Comma-separated name:type[:required][:min=N][:max=N] fields, e.g. units:uint32:min=1")
+	f.StringVarP(&r.Properties, "properties", "p", "", "Comma-separated name:type[:required][:nonblank][:min=N][:max=N] fields, e.g. sku:string:required:nonblank,units:uint32:min=1")
 	f.StringVar(&r.Publish, "publish", "", "Publish create, update and delete notifications to this topic")
 	f.BoolVar(&dry, "dry-run", false, "Preview changes")
 	return cmd
@@ -81,7 +81,7 @@ func NewAPIGenerateSchemaCmd() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVarP(&s.Type, "type", "t", "types", "Schema folder (types, requests, responses, errors)")
-	f.StringVarP(&s.Properties, "properties", "p", "", "Comma-separated name:type[:required][:min=N][:max=N] fields, e.g. units:uint32:min=1")
+	f.StringVarP(&s.Properties, "properties", "p", "", "Comma-separated name:type[:required][:nonblank][:min=N][:max=N] fields, e.g. sku:string:required:nonblank,units:uint32:min=1")
 	f.BoolVar(&dry, "dry-run", false, "Preview changes")
 	return cmd
 }

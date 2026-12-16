@@ -119,6 +119,17 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await choose("back");
   await choose("back");
   await p.setViewportSize({ width: 1280, height: 840 });
+  // Keep the action row visible even with a small on-screen keyboard.
+  await p.setViewportSize({ width: 320, height: 380 });
+  const actionVisible = (id) =>
+    l(id).evaluate((b) => {
+      const { left, top, width, height, bottom } = b.getBoundingClientRect();
+      const target = document.elementFromPoint(
+        left + width / 2,
+        top + height / 2,
+      );
+      return height >= 40 && bottom <= innerHeight && b.contains(target);
+    });
   await choose("goal:webhook");
   await l("#q-name").fill("Flight delays");
   await choose("next");
@@ -126,10 +137,34 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await l("#q-source").fill(
     `curl -X POST https://edge.invalid/v1/delays --json '{"reason":"private-test-value","minutes":3,"diverted":false}'`,
   );
+  assert.ok(await actionVisible("#q-inspect"));
   await l("#q-inspect").click();
+  assert.ok(await actionVisible("#q-use"));
+  assert.ok(await actionVisible("#close"));
   await l("#q-use").click();
+  await p.setViewportSize({ width: 1280, height: 840 });
   assert.equal(await l("#q-path").inputValue(), "/v1/delays");
+  // A sample cannot tell us whether whitespace is allowed or how large
+  // a body the service accepts. Keep these checks explicit and optional.
+  await l('[data-row="0"] summary').click();
+  await l("#f-nonblank-0").check();
+  await l("#f-max-0").fill("0");
+  await choose("next");
+  await l("#f-max-0:focus[aria-invalid=true]").waitFor();
+  await l("#f-max-0").fill("");
   await l("#q-extra summary").click();
+  await l("#q-limit").fill("65537");
+  await choose("next");
+  await l("#q-limit:focus[aria-invalid=true]").waitFor();
+  await l("#q-limit").fill("1");
+  await l("#f-min-0").fill("1024");
+  await choose("next");
+  await l("#q-limit:focus[aria-invalid=true]").waitFor();
+  await l("#q-inline-error")
+    .filter({ hasText: "first test request" })
+    .waitFor();
+  await l("#f-min-0").fill("");
+  await l("#q-limit").fill("16");
   await l("#q-module").fill("vendor");
   await choose("next");
   await l("#q-module:focus[aria-invalid=true]").waitFor();
@@ -141,6 +176,12 @@ export async function testStarter(t, browser, hatch, pagePath) {
   file = await download("next", "flight-delays.zip");
   const project = load(recipe.toString());
   assert.equal(project.handlers.length, 3);
+  assert.equal(project.runtime.settings["body-limit"], "16384");
+  assert.match(recipe.toString(), /reason:string:required:nonblank/);
+  assert.match(
+    Buffer.from(unzipSync(file)["flight-delays/.env.example"]).toString(),
+    /^APP_SERVER_BODY_LIMIT=16384$/m,
+  );
   assert.equal(project.module, "example.org/airport/delays");
   assert.equal(project.endpoints[0].path, "/v1/delays");
   assert.match(
@@ -155,13 +196,20 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await choose("next");
   await l("#q-topics").fill("sort.north,sort.east");
   await l("#q-forward").fill("tracking.scan,stock.arrived");
+  await l("#q-extra summary").click();
+  await l("#q-limit").fill("9");
   await l("#q-bridge").uncheck();
+  assert.ok(await l("#q-limit").isHidden());
   await choose("next");
   await l("#q-next").filter({ hasText: "Download ZIP" }).waitFor();
   recipe = await download("recipe", "hatch.yaml");
   file = await download("next", "sorter.zip");
   assert.match(await l("#run-test").textContent(), /try sort\.north/);
   assert.equal(load(recipe.toString()).features.api, false);
+  assert.equal(
+    load(recipe.toString()).runtime.settings?.["body-limit"],
+    undefined,
+  );
   await compare(hatch, dir, file, recipe);
   assert.deepEqual(errors, []);
 }

@@ -487,7 +487,7 @@ import { compareBundles } from "./compare.js";
          "sku:string:required,quantity:integer",
          {
            full: true,
-           hint: "Separate fields with commas. Try units:int32:required:min=1 or title:string:max=80.",
+           hint: "Separate fields with commas. Try units:int32:required:min=1 or title:string:nonblank:max=80.",
          },
        ) +
        text(
@@ -528,7 +528,7 @@ import { compareBundles } from "./compare.js";
        s.type || "types",
        catalog.schema_types.map((v) => ({ id: v, name: pretty(v) })),
      )}
-     ${text(id + "properties", "Fields", s.properties, "sku:string:required,quantity:integer", { full: true, optional: true, area: true, hint: "Choose string, integer, int32, uint32, number, boolean, array of strings (array) or object. Add :required, :min=1 or :max=80 for presence, value or size." })}
+     ${text(id + "properties", "Fields", s.properties, "sku:string:required,quantity:integer", { full: true, optional: true, area: true, hint: "Choose string, integer, int32, uint32, number, boolean, array of strings (array) or object. Add :required for presence and :nonblank to reject blank text. Use :min=1 or :max=80 for value or size." })}
      </div></section>`;
   }
   function endpointRow(e, i) {

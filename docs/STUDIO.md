@@ -58,7 +58,11 @@ Choose **Receive a webhook** and give the service a name. On **Choose fields**, 
 
 ![Field review for a POST operation from an existing OpenAPI file](../assets/studio-request.png)
 
-Choose **Use these fields**. Review the types and bounds and add or remove fields. **Undo** restores your previous list and path. In **Change topics, module or build options**, optionally enter a message topic and destinations such as `audit.write, schedule.check`. Each destination receives its own copy.
+Choose **Use these fields**. Review the types and bounds and add or remove fields. **Undo** restores your previous list and path. In **Topics · HTTP limit · Go settings**, optionally enter a message topic and destinations such as `audit.write, schedule.check`. Each destination receives its own copy.
+
+**Match your client.** The review shows the response the new service will send. For example, an OpenAPI operation that returns HTTP 200 with a price can supply the request for a webhook. The webhook returns HTTP 202 after publishing. Keep the calculator in place for clients that need a price. Add the generated handler’s business logic under `internal/usecase`.
+
+**Match the input rules.** A sample cannot describe all constraints. For an order such as `{"id":"A-1042"}`, keep **Required** checked and open **Add limits** under the text field. Check **Reject empty or whitespace-only text** to reject `" "` as well as `""`. Surrounding whitespace in other values stays intact. For a service-wide body cap, expand **HTTP limit** and enter `16` for 16 KiB. It maps to `body-limit=16384`. A larger body returns HTTP 413, which some existing clients may handle differently from HTTP 400. The full builder and `hatch setup` use bytes.
 
 **Review the scope.** Studio reads the source in this tab. The reviewed shape and chosen path enter the plan. Example values, unrelated operations and the source file stay out of the service and its recipe. Keep private values out of the samples. Hatch generates new routes and handlers. Review application behavior, formats, headers, authentication, responses and compatibility independently before connecting live traffic.
 
@@ -68,7 +72,7 @@ Choose **Use these fields**. Review the types and bounds and add or remove field
 - A single JSON object, a cURL POST or one OpenAPI 3 document up to 512 KiB. Up to 100 POST operations per document and 1–32 fields in the selected request. Use a top-level `openapi:` key in YAML. YAML aliases and external references are unsupported. Local JSON pointers such as `#/components/schemas/Repair` work.
 - Start field names with a letter. Use letters, digits and underscores. Use strings for long identifiers. Put credentials in the service environment. A name check alone cannot detect sensitive data.
 - Use text, integers, decimal numbers, booleans, lists of text and JSON objects. Inner object fields stay open. Request validation checks the listed top-level fields and rejects additional top-level properties. For a sample, replace `null` and empty lists with representative values first.
-- Supported bounds include inclusive numeric limits, string lengths and list sizes. Check formats and constraints such as enums separately. Composed schemas and unsupported field rules can make a POST unavailable.
+- Supported bounds include inclusive numeric limits, string lengths and list sizes. Studio recognizes Hatch’s fixed `:nonblank` pattern. Other patterns require manual review. Check formats and constraints such as enums separately. Composed schemas and unsupported field rules can make a POST unavailable.
 
 </details>
 

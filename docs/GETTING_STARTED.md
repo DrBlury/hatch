@@ -185,7 +185,7 @@ Use `:min=` and `:max=` with `--properties` for an inclusive range. For example,
 
 - For `string` the limits count Unicode code points. For `array` they count strings. Keep the minimum at or below 1,024 characters or 64 items so Hatch can construct a bounded example. Size limits are whole numbers from zero through 2,147,483,647.
 - For `integer` set whole-number bounds within ±9,007,199,254,740,991. For `number` use finite JSON numbers. Boolean and object properties take no bounds.
-- A bound alone leaves a field optional. Add `:required` for presence. A required string can still be empty unless you specify `:min=1`.
+- A bound alone leaves a field optional. Add `:required` for presence. With `:min=1` a single space counts as a character. Use `id:string:required:nonblank` to require at least one character outside Unicode whitespace. This leaves surrounding whitespace in the value. A field with `:nonblank` alone may be omitted. This rule appears as a fixed pattern in OpenAPI and the matching event schema.
 
 For a Protobuf consumer, match the request to its ProtoJSON field names and types. Use `pieces:int32:required` for a signed 32-bit quantity or `sequence:uint32` for an unsigned one. Hatch adds explicit minimum and maximum values to the HTTP schema and to the corresponding event payload. A bare `integer` has no 32-bit limit. For example, `2147483648` fits a `uint32` but would fail in an `int32` consumer. Match the rest of the message too, including optional fields and nested objects.
 

@@ -345,7 +345,7 @@ func (m *wizard) contextNote() string {
 	case route:
 		return "Use a static path such as /tickets. The item route adds /{id}."
 	case fields:
-		return "Separate fields with commas. Try units:int32:required:min=1 or title:string:max=80. Also supports uint32, integer, number, boolean, object and array."
+		return "Separate fields with commas. Try units:int32:required:min=1 or title:string:nonblank:max=80. Also supports uint32, integer, number, boolean, object and array."
 	case change:
 		return "For example, tickets.changed includes the action, record ID, revision and data."
 	case receiptID:

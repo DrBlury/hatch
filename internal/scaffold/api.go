@@ -77,7 +77,7 @@ func (s Schema) generate(f Files) (object, error) {
 		for _, field := range strings.Split(s.Properties, ",") {
 			parts := strings.Split(strings.TrimSpace(field), ":")
 			if len(parts) < 2 || !identifier.MatchString(parts[0]) {
-				return nil, fmt.Errorf("invalid property %q, use name:type[:required][:min=N][:max=N]", field)
+				return nil, fmt.Errorf("invalid property %q, use name:type[:required][:nonblank][:min=N][:max=N]", field)
 			}
 			name := parts[0]
 			if _, exists := properties[name]; exists {

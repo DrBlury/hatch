@@ -57,8 +57,58 @@ func TestBoundedExamplesFitContracts(t *testing.T) {
 	}
 }
 
+func TestNonBlankTextMatchesClientContract(t *testing.T) {
+	p := project(t, "minimal")
+	p.WithAPIWeaver = true
+	p.Schemas = []Schema{{Name: "Order", Type: "requests", Properties: "id:string:required:nonblank,note:string:nonblank:max=1,other:string:min=1"}}
+	p.Endpoints = []Endpoint{{Name: "Receive", Path: "/orders", Method: "post", Request: "Order", Publish: "orders.created"}}
+	files, err := p.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := files.OpenAPI(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := doc.Paths.Value("/orders").Post.RequestBody.Value.Content["application/json"].Schema.Value
+	for _, id := range []string{"", " ", "\r\n", "\t\v\f", "\u0085", "\u00A0", "\u1680", "\u2007", "\u2028", "\u2029", "\u202F", "\u205F", "\u3000", " \t\u3000 x \u2002\n", "一", "0", "\u200B", "\uFEFF"} {
+		valid := input.VisitJSON(map[string]any{"id": id}) == nil
+		if valid != (strings.TrimSpace(id) != "") {
+			t.Errorf("id %q, valid = %t", id, valid)
+		}
+	}
+	for _, data := range []map[string]any{{}, {"id": "A", "note": ""}, {"id": "A", "note": "abc"}} {
+		if input.VisitJSON(data) == nil {
+			t.Errorf("accepted %#v", data)
+		}
+	}
+	if err := input.VisitJSON(map[string]any{"id": "A", "other": " "}); err != nil {
+		t.Fatalf("ordinary min=1 or optional nonblank changed: %v", err)
+	}
+	var report EventReport
+	if err := json.Unmarshal(files[AsyncAPIFile], &report); err != nil {
+		t.Fatal(err)
+	}
+	body, err := report.Example("orders.created")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var message map[string]any
+	if err := json.Unmarshal(body, &message); err != nil {
+		t.Fatal(err)
+	}
+	if err := input.VisitJSON(message); err != nil {
+		t.Fatalf("generated message %s is invalid: %v", body, err)
+	}
+	encoded, _ := json.Marshal(nonBlankPattern)
+	if !strings.Contains(string(files[AsyncAPIFile]), string(encoded)) {
+		t.Fatal("event schema lost the string constraint")
+	}
+}
+
 func TestBoundedPropertiesRejectInvalidRules(t *testing.T) {
 	for _, spec := range []string{
+		"string:nonblank:nonblank", "integer:nonblank", "boolean:nonblank", "string:nonblank:max=0", "array:nonblank",
 		"string:min=-1", "string:min=1025", "array:min=65", "array:max=-1", "array:min=3:max=1", "integer:min=9007199254740992",
 		"integer:min=1.5", "int32:max=2147483648", "int32:min=-2147483649", "uint32:min=-1", "uint32:max=4294967296",
 		"number:max=NaN", "number:max=0x1p2", "number:max=1e500", "number:min=1.01:max=1", "object:max=1", "boolean:min=1",

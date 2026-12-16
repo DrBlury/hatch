@@ -238,6 +238,19 @@ details.q-limits[open] summary {
 .q-limits .fields {
   padding-bottom: 8px;
 }
+.q-limits .q-check {
+  padding: 5px 0;
+  font-size: 13px;
+}
+.q-import-note {
+  margin: 10px 0;
+  padding: 9px 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  border-left: 3px solid var(--accent);
+  background: var(--active);
+  border-radius: 0 7px 7px 0;
+}
 .q-storage {
   padding-top: 9px;
   border-top: 1px solid var(--line);
@@ -332,6 +345,54 @@ details.q-limits[open] summary {
   background: var(--wash);
   color: var(--quiet);
 }
+/* Keep primary actions visible while reviewing long requests, including
+   when a phone keyboard limits available height. */
+#dialog[open]:has(#q-import) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  overflow: hidden;
+  max-height: 92dvh;
+}
+#dialog:has(#q-import) #modal {
+  display: contents;
+}
+#dialog:has(#q-import) h2,
+#q-import {
+  grid-column: 1 / -1;
+}
+#q-import {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 3px 4px;
+  margin: 0 -4px;
+  scroll-padding: 7px;
+}
+#q-submit button {
+  width: 100%;
+  min-height: 44px;
+}
+#dialog:has(#q-import) #close {
+  margin: 0;
+  min-height: 44px;
+}
+#q-import #q-paste p:first-child {
+  margin-top: 0;
+}
+#q-import #q-edit-source {
+  min-height: 32px;
+  padding: 0;
+}
+#q-choices details {
+  margin-top: 10px;
+}
+#q-import .q-scope {
+  border: none;
+  padding: 2px 0 6px;
+  font-size: 13px;
+}
 .q-file {
   justify-content: space-between;
   margin-top: 14px;
@@ -349,15 +410,11 @@ details.q-limits[open] summary {
 }
 #q-choices {
   border-top: 1px solid var(--line);
-  margin-top: 16px;
-  padding-top: 15px;
+  margin-top: 7px;
+  padding-top: 12px;
 }
 #q-shape {
   margin-top: 12px;
-}
-#q-use,
-#q-inspect {
-  margin-top: 14px;
 }
 .q-loaded {
   color: var(--good);
@@ -607,6 +664,22 @@ details.q-limits[open] summary {
   }
 }
 @media (max-width: 580px) {
+  #dialog[open]:has(#q-import) {
+    padding: 16px;
+    gap: 10px;
+  }
+  #q-submit button,
+  #dialog:has(#q-import) #close {
+    font-size: 13px;
+    padding-inline: 10px;
+  }
+  #q-import .q-file {
+    margin-top: 6px;
+  }
+  #q-import .label,
+  #q-import .sub {
+    font-size: 13px;
+  }
   .workspace.guided {
     padding-top: 12px;
   }

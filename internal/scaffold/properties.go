@@ -8,15 +8,26 @@ import (
 	"strings"
 )
 
+// Match at least one character outside Unicode White_Space, like
+// strings.TrimSpace(s) != "". Spelling out the code points avoids the
+// different meanings of \S in JavaScript and Go. Keep the OpenAPI importer
+// in internal/studio/web/blueprint.js in sync.
+const nonBlankPattern = `[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]`
+
 // Bounds apply to the value for numbers, Unicode code points for strings and
 // the number of items for arrays. Keep each generated example within its own
 // bounds, including the examples used by clients and generated Go tests.
 func propertySpec(parts []string) (object, any, bool, error) {
 	kind := parts[1]
-	var required, marked bool
+	var required, marked, nonblank bool
 	bounds := map[string]string{}
 	for _, rule := range parts[2:] {
 		switch rule {
+		case "nonblank":
+			if nonblank || kind != "string" {
+				return nil, nil, false, fmt.Errorf("use nonblank once on a string field")
+			}
+			nonblank = true
 		case "required", "true", "optional", "false":
 			if marked {
 				return nil, nil, false, fmt.Errorf("specify required or optional only once")
@@ -25,12 +36,18 @@ func propertySpec(parts []string) (object, any, bool, error) {
 		default:
 			key, value, found := strings.Cut(rule, "=")
 			if !found || (key != "min" && key != "max") || value == "" || bounds[key] != "" {
-				return nil, nil, false, fmt.Errorf("use required, optional, min=value or max=value once each")
+				return nil, nil, false, fmt.Errorf("use required, optional, nonblank, min=value or max=value once each")
 			}
 			bounds[key] = value
 		}
 	}
 	prop := object{"type": kind}
+	if nonblank {
+		if bounds["max"] == "0" {
+			return nil, nil, false, fmt.Errorf("nonblank needs room for at least one character")
+		}
+		prop["pattern"] = nonBlankPattern
+	}
 	var sample any
 	var err error
 	switch kind {

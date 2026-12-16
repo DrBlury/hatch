@@ -155,7 +155,7 @@ export async function guidedStart(p, click, ready, capture) {
 const post = (schema) => ({
   post: {
     requestBody: { content: { "application/json": { schema } } },
-    responses: { 202: { description: "Accepted" } },
+    responses: { 200: { description: "Existing application response" } },
   },
 });
 const previous = {
@@ -240,6 +240,7 @@ export async function companion(p, dir, hatch, live, shot) {
   else await file.setFiles(join(dir, "api.json"));
   await l("#q-operation").selectOption({ label: "POST /v2/repairs" });
   assert.equal(await l("#q-operation option:disabled").count(), 2);
+  assert.match(await l("#q-shape").innerText(), /HTTP 200.*HTTP 202/);
   await shot("own-service");
   await l("#q-use").click();
   await l("#q-source").waitFor({ state: "detached" });
@@ -247,11 +248,15 @@ export async function companion(p, dir, hatch, live, shot) {
   assert.equal(await value("f-min-1"), "2");
   assert.equal(await l("#f-required-2").isChecked(), false);
   await l("#q-extra summary").click();
+  await l("#f-nonblank-0").check();
+  await fill("q-limit", "16");
   await fill("q-module", "example.org/facilities/companion");
   await fill("q-topics", "repairs.queue");
   await fill("q-forward", "repairs.audit,repairs.notify");
   if (!live) await l("#q-offline").check();
   await review();
+  assert.match(await l(".q-review").innerText(), /HTTP 200.*HTTP 202/);
+  assert.match(await l(".q-review").innerText(), /16 KiB/);
   assert.equal((await readdir(dir)).length, 3);
   const command = await l("#quick pre").textContent();
   assert.match(
@@ -294,6 +299,8 @@ export async function companion(p, dir, hatch, live, shot) {
   assert.match(manifest, /auth: bearer/);
   assert.match(manifest, /operations: read/);
   assert.match(manifest, /auto_ports: true/);
+  assert.match(manifest, /machine:string:required:nonblank:min=2/);
+  assert.match(await read(".env"), /^APP_SERVER_BODY_LIMIT=16384$/m);
   if (live) {
     const env = { ...process.env, GOWORK: "off" };
     execFileSync(hatch, ["contracts"], { cwd, env });
