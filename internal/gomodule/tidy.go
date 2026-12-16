@@ -50,8 +50,9 @@ func tidy(ctx context.Context, run func() ([]byte, error)) error {
 }
 
 // Limit retries to checksum tiles, lookups and Go module proxy endpoints.
-// A generic network error on its own is insufficient.
-var download = regexp.MustCompile(`(?:reading |Get ")` +
+// The Go command distinguishes opening a request (Get) from losing
+// an archive mid-transfer (read). A generic network error is insufficient.
+var download = regexp.MustCompile(`(?:^|: )(?:reading |Get "|read ")` +
 	`(?:https?://sum\.golang\.org/(?:tile|lookup)/` +
 	`|https?://[^"\s]+/(?:@v/|@latest|sumdb/[^"/\s]+/(?:tile|lookup)/))` +
 	`[^"\s]*"?: (.+)$`)

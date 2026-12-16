@@ -12,12 +12,15 @@ import (
 	"time"
 )
 
+// The Go tool uses this form on an interrupted module archive read,
+// after a proxy has already returned the response headers.
+const archiveFailure = "go: downloading example.org/store v1.2.3\ngo: shop/internal/kv imports\n\texample.org/store: example.org/store@v1.2.3: read \"https://proxy.golang.org/example.org/store/@v/v1.2.3.zip\": stream error: stream ID 3; INTERNAL_ERROR; received from peer\n"
 const tileFailure = "github.com/lithammer/shortuuid/v3@v3.0.7: verifying module: using key sum.golang.org+c987407f: github.com/lithammer/shortuuid/v3@v3.0.7: reading https://sum.golang.org/tile/8/0/x016/842: stream error: stream ID 99; INTERNAL_ERROR; received from peer\r\n"
 const lookupFailure = "github.com/nats-io/nats.go@v1.37.0: verifying module: github.com/nats-io/nats.go@v1.37.0: reading https://sum.golang.org/lookup/github.com/nats-io/nats.go@v1.37.0: stream error: stream ID 139; INTERNAL_ERROR; received from peer\n"
 
 func TestTransientDownload(t *testing.T) {
 	for _, output := range []string{
-		tileFailure, lookupFailure,
+		tileFailure, lookupFailure, archiveFailure,
 		"go: downloading github.com/nats-io/nats.go v1.37.0\r\ngo: demo imports\r\n\t" + tileFailure + lookupFailure,
 		`go: Get "https://proxy.golang.org/example.org/store/@v/v1.0.0.zip": read tcp 127.0.0.1:12->127.0.0.1:80: read: connection reset by peer`,
 		"go: reading https://proxy.example.org/cache/example.org/store/@v/v1.0.0.mod: unexpected EOF",
@@ -38,6 +41,9 @@ func TestTransientDownload(t *testing.T) {
 		"fatal: unable to access repository: connection reset by peer",
 		tileFailure + "verifying example.org/store@v1.0.0: checksum mismatch",
 		"SECURITY ERROR\n" + lookupFailure,
+		archiveFailure + "go: module example.org/missing: unknown revision v1.3.0",
+		archiveFailure + "checksum mismatch",
+		`read "https://example.org/api": unexpected EOF`,
 		lookupFailure + "go: module example.org/missing: unknown revision v1.0.0",
 		"main.go:20: syntax error\n" + lookupFailure,
 		"FAIL\tservice/internal/app\n" + tileFailure,
@@ -56,6 +62,8 @@ func TestTidyAttemptLimit(t *testing.T) {
 		want    string
 	}{
 		{"recovered", []string{tileFailure, lookupFailure, ""}, ""},
+		{"interrupted zip", []string{archiveFailure, ""}, ""},
+		{"interrupted then checksum failure", []string{archiveFailure, "checksum mismatch"}, "checksum mismatch"},
 		{"exhausted", []string{tileFailure, tileFailure, lookupFailure}, lookupFailure},
 		{"permanent", []string{"checksum mismatch"}, "checksum mismatch"},
 		{"stop on changed error", []string{lookupFailure, "SECURITY ERROR"}, "SECURITY ERROR"},

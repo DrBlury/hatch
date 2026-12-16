@@ -19,6 +19,8 @@ hatch templates
 hatch integrations
 ```
 
+If a module download gets interrupted, Hatch can retry dependency resolution twice on recognized proxy and checksum-service connection errors. It keeps your Go proxy and verification settings. An invalid version, checksum mismatch or certificate error needs investigation. Use `--skip-tidy` to generate offline, then run `go mod tidy` yourself once the dependency source is ready.
+
 This guide uses the same Hatch version as the browser downloads. Check `hatch --version` if a teammate can open a project but your CLI reports an unknown field. Keep `hatch.yaml` intact and install the version above. A Go proxy may still have an older copy of `@main`.
 
 If the shell cannot find Hatch, check `go env GOBIN`. If empty, add the `bin` directory under `go env GOPATH` to your `PATH`. From a source checkout, use `go install ./cmd/hatch`.
