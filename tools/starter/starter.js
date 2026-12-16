@@ -132,14 +132,17 @@ function help() {
 function save(draft, plan) {
   download(plan.name + ".zip", plan.archive, "application/zip");
   const api = draft.features.api;
+  const shared = draft.target === "shared" || draft.target === "kubernetes";
   const first = api ? plan.request : plan.sample;
   dialog(
     "Run " + plan.name,
-    `<p>Extract <b>${esc(plan.name)}.zip</b>. Open a terminal in the folder with <code>go.mod</code>. Use Go 1.26+${plan.cgo ? ", CGO and a C compiler" : ""}.</p>
+    `<p>Extract <b>${esc(plan.name)}.zip</b>. Open a terminal in the folder with <code>go.mod</code>. Use Go 1.26+${plan.cgo ? ", CGO and a C compiler" : ""}${shared ? " and Docker Compose for PostgreSQL" : ""}.</p>
+ ${draft.target === "kubernetes" ? "<p>Use <code>deploy/README.md</code> for your cluster. You can try it locally first.</p>" : ""}
+ ${draft.routes.some((r) => r.deliver_http) ? "<p>Use <code>hatch try</code> to preview. Local HTTPS deliveries wait in PostgreSQL until you supply a trusted recipient. See the delivery section of <code>README.md</code> before enabling it.</p>" : ""}
  <label id="runner" class="q-check"><input id="installed" type="checkbox" aria-describedby="runner-hint">Use my installed Hatch</label>
  <p class="hint" id="runner-hint" hidden>If your CLI doesn’t recognize a field, uncheck this box for the matching Go command.</p>
  ${command("Start the service", "run-local")}
- <p>Hatch picks free ports and saves keys in <code>.env</code>. Keep it private. Press <kbd>q</kbd> to stop.</p>
+ <p>Hatch picks free ports and saves keys in <code>.env</code>. Keep it private. Press <kbd>q</kbd> to stop.${shared ? " Run <code>hatch down</code> to stop the local database." : ""}</p>
  ${
    first && api
      ? `<div class="q-first"><h3>Try it in the same terminal</h3>
@@ -148,7 +151,7 @@ function save(draft, plan) {
  <p><kbd>o</kbd> Open the API explorer to edit the fields yourself. Check for <b>${esc(plan.name)}</b> before using the <code>HATCH_API_TOKEN</code> value from <code>.env</code>.</p>
  <p>${draft.resources.length ? "HTTP 201 means a record was created." : "HTTP 202 means the message was accepted. Processing can still fail."} Press <kbd>f</kbd> to follow the message when available.</p></div>
  <details class="q-extra"><summary>Use a second terminal instead</summary>
- <p>In the same folder, run this once while the service is running. It sends another request if you already used the console.</p>${command("Send a request", "run-test")}</details>`
+ <p>In the same folder, run this once while the service is running. ${shared ? "Repeat the key and body to see the same result. Use a new key for another write." : "It sends another request if you already used the console."}</p>${command("Send a request", "run-test")}</details>`
      : first
        ? `${command("Test the handler", "run-test")}
  <p>Open a second terminal in the same folder to run an isolated test. It won’t appear in the running dashboard.</p>`
@@ -161,15 +164,15 @@ function save(draft, plan) {
  <div id="copy-message" role="status"></div>
  <details class="q-extra"><summary>Where do I go next?</summary>
  ${walkthrough("run")}
- <p>Use <kbd>Tab</kbd> in the dev console to find your local addresses. ${api ? "In Live flow, use PROTOFLOW_OPERATIONS_READ_TOKEN from .env to follow a recent request." : "Use PROTOFLOW_OPERATIONS_READ_TOKEN from .env in the dashboard. The default worker uses an in-process channel."}</p>
- <p>Start editing in <code>internal/usecase</code>. See <code>README.md</code> for local settings and tests. The ZIP includes <code>go.sum</code> and a GitHub Actions workflow.</p>
+ <p>Use <kbd>Tab</kbd> in the dev console to find your local addresses. ${api ? "In Live flow, use PROTOFLOW_OPERATIONS_READ_TOKEN from .env to follow a recent request." : "Use PROTOFLOW_OPERATIONS_READ_TOKEN from .env in the dashboard. "+(shared ? "The worker uses PostgreSQL." : "The default worker uses an in-process channel.")}</p>
+ <p>Start with your event code in <code>handlers</code> and your business logic in <code>internal/usecase</code>. See <code>README.md</code> for local settings and tests. The ZIP includes <code>go.sum</code> and a GitHub Actions workflow.</p>
  <p>Inside a separate Go workspace, add the module to that workspace or use <code>GOWORK=off</code> for standalone commands.</p></details>`,
   );
   const commands = () => {
     const installed = $("installed").checked;
     $("runner-hint").hidden = !installed;
     const cli = installed ? "hatch" : go;
-    $("run-local").textContent = cli + " dev";
+    $("run-local").textContent = cli + " dev" + (shared ? " --deps" : "");
     $("run-ports").textContent = cli + " setup --auto-ports";
     if (first) $("run-test").textContent = first.replace(/^hatch /, cli + " ");
   };

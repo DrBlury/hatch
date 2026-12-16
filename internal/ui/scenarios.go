@@ -24,6 +24,9 @@ func projectWizard(p scaffold.Project, options Options) *wizard {
 			m.profile = profileFor(p)
 		}
 	}
+	if p.Distributed() || !m.quick && p.Scenario == "" {
+		m.steps = deploymentSteps(p)
+	}
 	return m
 }
 
@@ -41,6 +44,9 @@ func profileFor(p scaffold.Project) string {
 }
 
 func (m *wizard) profileLabel() string {
+	if m.project.Distributed() {
+		return m.project.DeploymentSummary()
+	}
 	if m.profile == "" {
 		return profileFor(m.project)
 	}
@@ -78,7 +84,12 @@ func (m *wizard) leaveScenarios() {
 }
 
 func (m *wizard) startScenario(id string) error {
-	p, err := scaffold.ScenarioProject(m.choice, id)
+	distributed := id == "kubernetes" || id == "shared"
+	base := id
+	if distributed {
+		base = "local"
+	}
+	p, err := scaffold.ScenarioProject(m.choice, base)
 	if err != nil {
 		return err
 	}
@@ -89,19 +100,24 @@ func (m *wizard) startScenario(id string) error {
 			p.Runtime.Auth = m.project.Runtime.Auth
 		}
 	}
+	steps := scenarioSteps
+	if distributed {
+		p.KV = ""
+		if err = p.ApplyTarget(id); err != nil {
+			return err
+		}
+		steps = deploymentSteps(p)
+	}
 	m.project, m.profile, m.quick = p, id, true
 	m.operation = m.options.Operation
-	if !m.options.DryRun && m.operation == "" && id != "local" {
+	if !m.options.DryRun && m.operation == "" && id != "local" && !distributed {
 		m.operation = "up"
 	}
 	m.scenarioSource = home
 	m.syncSettings()
-	m.begin("init", scenarioSteps)
+	m.begin("init", steps)
 	if p.ProjectName != "" {
-		if m.project.Module == "" {
-			m.project.Module = scaffold.DefaultModule(p.ProjectName)
-		}
-		m.goTo(len(m.steps) - 1)
+		m.reviewOrScale()
 	}
 	return nil
 }

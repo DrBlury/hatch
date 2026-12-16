@@ -23,6 +23,8 @@ type settings struct {
 	Auto     bool     `json:"auto"`
 }
 type draft struct {
+	Target    string              `json:"target,omitempty"`
+	Scaling   string              `json:"scaling,omitempty"`
 	Name      string              `json:"name"`
 	Module    string              `json:"module"`
 	Starter   string              `json:"starter"`
@@ -157,6 +159,7 @@ func (d draft) project() (scaffold.Project, error) {
 	if err != nil {
 		return p, err
 	}
+	p.Target, p.Scaling = d.Target, d.Scaling
 	p.ProjectName, p.Module = d.Name, d.Module
 	if p.Module == "" {
 		p.Module = scaffold.DefaultModule(d.Name)

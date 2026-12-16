@@ -13,6 +13,9 @@ import (
 // Quick start takes the same editable project through the same review and
 // collision checks as a custom build. No project is written by the wizard.
 func (m *wizard) startProfile(id string) error {
+	if id == "kubernetes" || id == "shared" {
+		return m.startReplicas(id)
+	}
 	p, err := scaffold.Preset("orders")
 	if err != nil {
 		return err
@@ -166,7 +169,7 @@ func (m *wizard) environmentItems() []item {
 			add("operations", "Live flow", label, hint)
 		}
 		add("startup", "After creation", m.startup(), "Create files, run with Go and live reload, or start containers with Docker Compose.")
-		if p.WithAPIWeaver {
+		if p.WithAPIWeaver && !p.Distributed() {
 			mode := "Off"
 			if p.Bearer() {
 				mode = "Bearer token"
@@ -205,7 +208,7 @@ func (m *wizard) environmentItems() []item {
 		add("port/"+b.ID, label+" port", text, fmt.Sprintf("%s  ·  default %d. Clear the override to restore the default.", b.Key, b.Default))
 	}
 	for _, opt := range p.Options() {
-		if opt.ID == "poison-queue" && p.Operations() == "replay" {
+		if opt.ID == "poison-queue" && (p.Distributed() || p.Operations() == "replay") {
 			continue
 		}
 		title := settingTitles[opt.ID]
@@ -382,6 +385,20 @@ func (m *wizard) saveSetting(value string) error {
 // Remove overrides that belong to components switched off in the builder.
 func (m *wizard) syncSettings() {
 	p := &m.project
+	if p.Distributed() {
+		p.MetricsEnabled = true
+		if p.WithAPIWeaver {
+			p.WithInfraEndpoints = true
+			p.Runtime.Auth = "bearer"
+		}
+		if p.KV == "memory" || p.KV == "bbolt" {
+			p.KV = "redis"
+		}
+		if len(p.ConsumerTopics()) == 0 {
+			p.Scaling = ""
+		}
+		delete(p.Runtime.Settings, "poison-queue")
+	}
 	p.Resolve()
 	if !p.WebUIEnabled {
 		p.Runtime.Operations = ""
@@ -401,6 +418,7 @@ func (m *wizard) syncSettings() {
 	maps.DeleteFunc(p.Runtime.Settings, func(id, _ string) bool {
 		return !slices.ContainsFunc(options, func(o scaffold.Setting) bool { return o.ID == id })
 	})
+	m.refreshDeploymentSteps()
 	if !p.HasServices() && m.operation == "deps" {
 		m.operation = ""
 	}

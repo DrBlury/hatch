@@ -1,6 +1,6 @@
 //go:build !js || !wasm
 
-// Command starter resolves the three dependency sets used by the web guide.
+// Command starter resolves the dependency sets used by the web guide.
 // Only the page builder runs this program. User input never reaches it.
 package main
 
@@ -18,7 +18,7 @@ import (
 	"golang.org/x/mod/modfile"
 )
 
-func resolve(ctx context.Context, api, sqlite bool) (studio.SourceModule, error) {
+func resolve(ctx context.Context, api bool, storage string) (studio.SourceModule, error) {
 	var result studio.SourceModule
 	p, err := scaffold.Preset("minimal")
 	if err != nil {
@@ -33,10 +33,15 @@ func resolve(ctx context.Context, api, sqlite bool) (studio.SourceModule, error)
 	p.Handlers = []scaffold.Handler{{Name: "Handle", Type: "json", Consume: "items.received"}}
 	if api {
 		p.Runtime.Auth = "bearer"
-		if sqlite {
+		if storage == "sqlite" {
 			p.SelectDatabase("sqlite")
 		}
 		p.Resources = []scaffold.Resource{{Name: "Entry", Path: "/items", Properties: "title:string:required", Publish: "items.received"}}
+	}
+	if storage == "postgres" {
+		if err := p.ApplyTarget("kubernetes"); err != nil {
+			return result, err
+		}
 	}
 	files, err := p.Render()
 	if err != nil {
@@ -77,8 +82,11 @@ func resolve(ctx context.Context, api, sqlite bool) (studio.SourceModule, error)
 
 func modules(ctx context.Context) error {
 	var sets []studio.SourceModule
-	for _, profile := range []struct{ api, sqlite bool }{{false, false}, {true, false}, {true, true}} {
-		current, err := resolve(ctx, profile.api, profile.sqlite)
+	for _, profile := range []struct {
+		api     bool
+		storage string
+	}{{false, "memory"}, {true, "memory"}, {true, "sqlite"}, {false, "postgres"}, {true, "postgres"}} {
+		current, err := resolve(ctx, profile.api, profile.storage)
 		if err != nil {
 			return err
 		}

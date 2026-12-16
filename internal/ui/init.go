@@ -142,6 +142,7 @@ func Init(p scaffold.Project, options Options) (Request, error) {
 }
 func Add(h scaffold.Handler, options Options) (scaffold.Handler, error) {
 	m := &wizard{options: options, action: "add", handler: h, steps: handlerSteps}
+	m.handlerDestination()
 	err := m.run()
 	return m.handler, err
 }
@@ -214,6 +215,19 @@ func (m *wizard) open() {
 		}
 	case scenarioProfile:
 		id = m.profile
+	case destination:
+		id = m.project.Target
+		if id == "" {
+			id = "local"
+		}
+	case recipient:
+		if m.handler.DeliverHTTP {
+			id = "https"
+		} else {
+			id = "here"
+		}
+	case traffic:
+		id = m.project.ScaleMode()
 	case transport:
 		id = m.project.Transport
 	case database:
@@ -307,7 +321,7 @@ func (m *wizard) chooseHome(id string) error {
 		m.project.Runtime.AutoPorts = true
 		switch id {
 		case "init":
-			m.begin(id, projectSteps)
+			m.begin(id, deploymentSteps(m.project))
 		case "browse":
 			m.begin(id, []step{browse})
 		case "discover":
@@ -380,6 +394,14 @@ func (m *wizard) chooseStarter(id string) {
 	p.Runtime = old.Runtime
 	if old.Bearer() {
 		p.WithAPIWeaver, p.WithInfraEndpoints = true, true
+	}
+	if old.Distributed() {
+		p.Target, p.Scaling = old.Target, old.Scaling
+		p.Transport = "postgres"
+		p.SelectDatabase("postgres")
+		if len(p.ConsumerTopics()) == 0 {
+			p.Scaling = ""
+		}
 	}
 	m.project = p
 	m.syncSettings()
@@ -463,7 +485,7 @@ func (m *wizard) next() error {
 		return nil
 	case browse:
 		m.chooseStarter(selected.id)
-		m.begin("init", projectSteps)
+		m.begin("init", deploymentSteps(m.project))
 		return nil
 	case discover:
 		m.selectIntegration(selected.id)
@@ -480,10 +502,7 @@ func (m *wizard) next() error {
 		}
 		m.project.ProjectName = value
 		if m.quick && !m.editing {
-			if m.project.Module == "" {
-				m.project.Module = scaffold.DefaultModule(value)
-			}
-			m.goTo(len(m.steps) - 1)
+			m.reviewOrScale()
 			return nil
 		}
 	case starter:
@@ -496,6 +515,20 @@ func (m *wizard) next() error {
 			return err
 		}
 		m.project.Module = value
+	case destination:
+		if err := m.selectDestination(selected.id); err != nil {
+			return err
+		}
+		if m.editing && m.project.Kubernetes() && len(m.project.ConsumerTopics()) > 0 {
+			m.goTo(slices.Index(m.steps, traffic))
+			return nil
+		}
+	case traffic:
+		m.project.Scaling = selected.id
+		if m.quick && !m.editing {
+			m.goTo(len(m.steps) - 1)
+			return nil
+		}
 	case transport:
 		m.project.Transport = selected.id
 	case database:
@@ -529,17 +562,20 @@ func (m *wizard) next() error {
 		}
 	case consume:
 		h := m.handler
-		h.Consume, h.Publish = value, ""
+		h.Consume, h.Publish, h.DeliverHTTP = value, "", false
 		if err := h.Validate(); err != nil {
 			return err
 		}
 		m.handler.Consume = strings.Join(h.Inputs(), ",")
 	case publish:
-		m.handler.Publish = value
-		if err := m.handler.Validate(); err != nil {
+		h := m.handler
+		h.Publish, h.DeliverHTTP = value, false
+		if err := h.Validate(); err != nil {
 			return err
 		}
-		m.handler.Publish = strings.Join(m.handler.Outputs(), ",")
+		m.handler.Publish = strings.Join(h.Outputs(), ",")
+	case recipient:
+		m.handler.DeliverHTTP = selected.id == "https"
 	case resourceName:
 		if err := scaffold.ValidateIdentifier(value); err != nil {
 			return err
@@ -624,6 +660,9 @@ func (m *wizard) next() error {
 		m.confirmed = true
 		return nil
 	}
+	if m.action == "add" {
+		m.handlerDestination()
+	}
 	if m.action == "init" {
 		m.syncSettings()
 	}
@@ -690,11 +729,15 @@ func (m *wizard) toggle() error {
 				p.WithInfraEndpoints = false
 				p.WithKVAPI = false
 			}
-			if p.WithInfraEndpoints {
+			if p.WithInfraEndpoints || p.WithKVAPI {
 				p.WithAPIWeaver = true
 			}
 			if p.WithKVAPI && !p.HasKV() {
-				p.KV = "memory"
+				if p.Distributed() {
+					p.KV = "redis"
+				} else {
+					p.KV = "memory"
+				}
 			}
 			break
 		}

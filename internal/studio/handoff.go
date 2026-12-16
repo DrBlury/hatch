@@ -111,7 +111,7 @@ func importDraft(p scaffold.Project) (draft, error) {
 	if p.Scenario != "" {
 		id = p.Scenario
 	}
-	d := draft{Name: p.ProjectName, Module: p.Module, Starter: id, Transport: p.Transport,
+	d := draft{Target: p.Target, Scaling: p.Scaling, Name: p.ProjectName, Module: p.Module, Starter: id, Transport: p.Transport,
 		Database: p.Database, KV: p.KV, Tools: p.Tools, Features: p.Features, Runtime: p.Runtime,
 		Routes: p.Handlers, Resources: p.Resources,
 		Schemas: p.Schemas, Endpoints: p.Endpoints}

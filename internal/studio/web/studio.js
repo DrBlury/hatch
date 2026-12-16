@@ -7,6 +7,7 @@ import {
   walkthrough,
 } from "./visuals.js";
 import { onboarding, defaultModule, fieldSummary } from "./onboarding.js";
+import { deployControls, deploymentName, deploymentReview, distributed, explain } from "./deployment.js";
 import { handoffs } from "./handoff.js";
 import { compareBundles } from "./compare.js";
 
@@ -364,16 +365,54 @@ import { compareBundles } from "./compare.js";
     );
   }
 
+  // A deployment is a constraint on the stack. Preserve the last local
+  // choices when exploring targets. Keep the user's routes and secret names.
+  const localChoices = new WeakMap();
+  function changeTarget(target) {
+    const d = draft;
+    if (target === "local") {
+      const was = localChoices.get(d);
+      delete d.target;
+      delete d.scaling;
+      const defaults = was || catalog.presets[d.starter].local;
+      d.transport = defaults.transport;
+      d.database = defaults.database;
+      d.kv = defaults.kv;
+      d.runtime.settings = { ...defaults.runtime.settings };
+      d.runtime.ports = { ...defaults.runtime.ports };
+      d.runtime.operations = defaults.runtime.operations;
+      d.runtime.auth = d.features.api ? defaults.runtime.auth || "bearer" : "none";
+      d.features.metrics = !!defaults.features.metrics;
+      d.features.simulator = !!defaults.features.simulator;
+      d.features.dashboard = !!defaults.features.dashboard;
+      profile = was?.originalProfile || "local";
+    } else {
+      if (!distributed(d)) localChoices.set(d, { ...structuredClone(d), originalProfile: profile });
+      d.target = target;
+      if (target === "kubernetes") d.scaling ||= "fixed";
+      else delete d.scaling;
+      d.transport = d.database = "postgres";
+      if (["memory", "bbolt"].includes(d.kv)) d.kv = isCase() && !d.features.kv_api ? "none" : "redis";
+      d.features.simulator = false;
+      d.features.dashboard = true;
+      if (!d.runtime.operations || d.runtime.operations === "off") d.runtime.operations = "read";
+      delete d.runtime.settings["poison-queue"];
+      delete d.runtime.ports.broker;
+      profile = "custom";
+    }
+    reconcile("transport");
+    plan = undefined;
+  }
   function stack() {
     const f = draft.features,
       d = draft;
     const databases = isCase()
       ? catalog.databases.filter((x) => ["sqlite", "postgres"].includes(x.id))
       : catalog.databases;
-    const stores =
-      d.starter === "cache"
-        ? catalog.kv.filter((x) => x.id !== "none")
-        : catalog.kv;
+    const remote = distributed(d);
+    const stores = catalog.kv.filter((x) =>
+      !(d.starter === "cache" && x.id === "none") &&
+      !(remote && ["memory", "bbolt"].includes(x.id)));
     const profiles = [...catalog.profiles];
     if (!isCase())
       profiles.push({
@@ -397,14 +436,14 @@ import { compareBundles } from "./compare.js";
         "probes",
         "Health & docs",
         "Probes and offline explorers.",
-        !f.api || isCase(),
+        !f.api || isCase() || remote,
       ],
       ["dashboard", "Dashboard", "Rates, counts and live flow."],
       [
         "metrics",
         "Metrics",
         "Prometheus scrape endpoint.",
-        d.tools.includes("prometheus"),
+        d.tools.includes("prometheus") || remote,
       ],
       [
         "otel",
@@ -416,7 +455,7 @@ import { compareBundles } from "./compare.js";
         "simulator",
         "Event simulator",
         "Generate and audit sample events.",
-        d.starter === "pipeline",
+        d.starter === "pipeline" || remote,
       ],
       [
         "kv_api",
@@ -431,14 +470,15 @@ import { compareBundles } from "./compare.js";
         isCase() || d.starter === "api",
       ],
     ];
-    return `<div class="collection compact">${profiles.map((x) => card("profile:" + x.id, x.id, x.description, profile === x.id, "stack", x.name)).join("")}</div>
- <p class="hint">${profile === "custom" ? "Using your custom stack. " : ""}Changing profile resets stack options and port overrides. Added routes and secret names stay.</p>
+    return `${d.starter === "pipeline" ? '<p class="hint">The simulator runs on one computer. Choose a worker or API for replaceable replicas.</p>' : deployControls(d, "d")}
+ ${remote ? "" : `<div class="collection compact">${profiles.map((x) => card("profile:" + x.id, x.id, x.description, profile === x.id, "stack", x.name)).join("")}</div>
+ <p class="hint">${profile === "custom" ? "Using your custom stack. " : ""}Changing profile resets stack options and port overrides. Added routes and secret names stay.</p>`}
  <section class="panel">${heading("Infrastructure", "stack")}
  <div class="fields">
- ${select("transport", "Message transport", d.transport, catalog.transports, sql() ? "Can replay native dead letters." : "Choose a SQL transport for replay.")}
- ${select("database", "Application storage", d.database || "memory", databases, isCase() ? "The command journal uses SQLite or PostgreSQL." : databases.find((x) => x.id === d.database)?.description)}
- ${select("kv", "Key-value store", d.kv || "none", stores, stores.find((x) => x.id === d.kv)?.description)}
- ${select("runtime.operations", "Dashboard access", d.runtime.operations || "off", sql() ? ["off", "read", "replay"] : ["off", "read"], "Uses separate keys from the application API.", !f.dashboard)}
+ ${select("transport", "Message transport", d.transport, catalog.transports, remote ? "SQL deliveries survive replacement." : sql() ? "Can replay native dead letters." : "Choose a SQL transport for replay.", remote)}
+ ${select("database", "Application storage", d.database || "memory", databases, remote ? "The queue and writes need the same database." : isCase() ? "The command journal uses SQLite or PostgreSQL." : databases.find((x) => x.id === d.database)?.description, remote)}
+ ${select("kv", "Key-value store", d.kv || "none", stores, (stores.find((x) => x.id === d.kv)?.description || "") + (remote && d.kv && d.kv !== "none" ? " Supply an external KV_URL. These changes cannot roll back with SQL." : ""))}
+ ${select("runtime.operations", "Dashboard access", d.runtime.operations || "off", sql() ? ["off", "read", "replay"] : ["off", "read"], remote ? "Read lets operators inspect failures. Replay adds a separate token to retry a reviewed message." : "Uses separate keys from the application API.", !f.dashboard)}
  </div></section>
  <section class="panel"><div class="row">${heading("Service features", "blocks")}</div>
  <div class="switches">${toggles.map(([id, n, h, lock]) => toggle("features." + id, n, !!f[id], h, lock)).join("")}</div></section>
@@ -467,7 +507,7 @@ import { compareBundles } from "./compare.js";
   const topicList = (str, empty) =>
     `<div class="topic">${(parts(str).length ? parts(str) : [empty]).map((x) => `<span>${esc(x)}</span>`).join("")}</div>`;
   const diagram = (r) =>
-    `${topicList(r.consume, "Source")}${icon("right")}<span class="node">${esc(r.name || "Handler")}</span>${icon("right")}${topicList(r.publish, "Finish")}`;
+    `${topicList(r.consume, "Source")}${icon("right")}<span class="node">${esc(r.name || "Handler")}</span>${icon("right")}${topicList(r.publish, r.deliver_http ? "HTTPS" : "Finish")}`;
   function routeRow(type, r, i) {
     const id = type + "." + i + ".",
       handler = type === "routes",
@@ -505,8 +545,13 @@ import { compareBundles } from "./compare.js";
          "Publish to",
          r.publish,
          "stock.reserve, audit.orders",
-         { full: true, optional: true },
-       )
+         { full: true, optional: true, disabled: !!r.deliver_http },
+       ) +
+       (distributed(draft) && r.type === "json"
+         ? toggle(id + "deliver_http", "Send the JSON to an idempotent HTTPS API", !!r.deliver_http,
+           "Use one input and no output topics. Only enable for a recipient that stores Idempotency-Key with its changes. Review the fields before supplying a worker credential.",
+           !r.deliver_http && (!!r.publish || parts(r.consume).length > 1))
+         : "")
      : text(
          id + "path",
          post ? "POST path" : "Collection path",
@@ -830,12 +875,13 @@ import { compareBundles } from "./compare.js";
       const replay =
         (edit ? catalog.local.operations : draft.runtime.operations) ===
         "replay";
-      const disabled = f.id === "poison-queue" && replay;
+      const locked = distributed(edit ? catalog.local : draft);
+      const disabled = f.id === "poison-queue" && (replay || locked);
       const hint =
         f.id === "cors"
           ? "Space-separated origins. Clear to turn off."
           : f.id === "poison-queue"
-            ? queueHint(replay)
+            ? locked ? "Shared deliveries stay in the native dead-letter queue." : queueHint(replay)
             : f.id === "sql-max-deliver"
               ? "1–16 total deliveries, including the first."
               : f.id === "retries"
@@ -890,7 +936,7 @@ import { compareBundles } from "./compare.js";
     return `<section class="panel">
  ${heading("Access & secrets", "lock")}
  <div class="fields">
- ${d.features.api ? select("runtime.auth", "Application routes", d.runtime.auth || "none", ["bearer", "none"], "Health checks and docs remain open.") : ""}
+ ${d.features.api ? select("runtime.auth", "Application routes", d.runtime.auth || "none", ["bearer", "none"], distributed(d) ? "Replicas require bearer auth. Health checks and docs remain open." : "Health checks and docs remain open.", distributed(d)) : ""}
  ${d.features.dashboard ? select("runtime.operations", "Dashboard access", d.runtime.operations || "off", sql() ? ["off", "read", "replay"] : ["off", "read"], "Replay requires SQLite or PostgreSQL transport.") : ""}
  ${text("secrets", "Additional secret names", d.runtime.secrets.join(", "), "SESSION_KEY, WEBHOOK_SECRET", { full: true, optional: true, hint: "Names only. Hatch generates a different random value for each key when you create the service.", max: 4224 })}
  </div></section>
@@ -917,6 +963,7 @@ import { compareBundles } from "./compare.js";
  ${plan.cgo ? '<p class="sub">Native SQLite builds require CGO and a C compiler.</p>' : ""}
  ${plan.dependencies?.length ? tags(plan.dependency_labels || plan.dependencies) : ""}
  </section>
+ ${deploymentReview(draft)}
  ${sharing.inventory(plan)}
  ${keyPanel(plan.secrets)}
  <details><summary>${plan.files.length} planned files</summary><ul class="paths" tabindex="0" aria-label="Planned files">${plan.files.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>
@@ -1035,6 +1082,7 @@ import { compareBundles } from "./compare.js";
         : starterName();
     $("liveSummary").innerHTML =
       `<h2 class="preview-name">${esc(p.name || "Your service")}</h2><p class="preview-code">${esc(title)}</p><dl>
+ ${distributed(p) ? info("Runs on", deploymentName(p)) : ""}
  ${info("Transport", pretty(p.transport))}${
    edit
      ? info("Live flow", pretty(p.operations)) +
@@ -1165,6 +1213,7 @@ import { compareBundles } from "./compare.js";
  <p>Restart this service to use your saved settings.</p>${portChanges(true)}${code("Verify configuration", "hatch validate --verbose\nhatch config", "check")}${tags(plan.changes)}
  <details><summary>Run and test this service</summary>${runInstructions({ ...catalog.local, links: plan.links, fresh: false }, false)}</details>`;
     return `<div class="success">${icon("check")} ${plan.files.length} files created in ${esc(draft.name)}/</div>
+ ${deploymentReview(draft)}
  <div class="panel">${heading("Try it locally", "terminal")}${runInstructions(plan, true)}</div>
  <details><summary>Share with your team</summary>
  <p class="sub">In the service folder, export the checked contracts or preview a private GitHub repository. Replace OWNER with your GitHub account or organization. Publishing requires an explicit --publish.</p>
@@ -1274,6 +1323,7 @@ import { compareBundles } from "./compare.js";
         (edit
           ? editView()
           : [service, stack, routes, settings, review][index]());
+    if (!edit && !saved && index === 1) explain(draft, "d");
     nav();
     rail();
     note(plan?.issue);
@@ -1446,6 +1496,12 @@ import { compareBundles } from "./compare.js";
     if (tools.includes("prometheus")) f.metrics = true;
     if (tools.includes("jaeger")) f.otel = true;
     d.tools = tools;
+    if (distributed(d)) {
+      f.metrics = true;
+      f.probes = !!f.api;
+      r.auth = f.api ? "bearer" : "none";
+      delete r.settings["poison-queue"];
+    }
     if (!f.api) {
       f.probes = false;
       f.kv_api = false;
@@ -1456,7 +1512,7 @@ import { compareBundles } from "./compare.js";
     if (!sql() && r.operations === "replay") r.operations = "read";
     const queue = $("runtime-settings-poison-queue");
     if (path === "runtime.operations" && queue) {
-      const replay = r.operations === "replay";
+      const replay = r.operations === "replay" || distributed(d);
       queue.disabled = replay;
       queue.placeholder = replay ? "Off" : "messages-poison";
       queue.value = replay
@@ -1484,7 +1540,7 @@ import { compareBundles } from "./compare.js";
       if (!f.api) allowed.delete("api");
       if (!f.metrics) allowed.delete("metrics");
       if (!f.dashboard) allowed.delete("dashboard");
-      if (["io", "channel", "sqlite"].includes(d.transport))
+      if (distributed(d) || ["io", "channel", "sqlite"].includes(d.transport))
         allowed.delete("broker");
       if (!d.database || ["memory", "sqlite"].includes(d.database))
         allowed.delete("db");
@@ -1528,21 +1584,31 @@ import { compareBundles } from "./compare.js";
         defaultModule(catalog, el.value) || "Based on the service name";
     if (path.startsWith("routes.")) {
       const i = path.split(".")[1];
-      $("diagram-" + i).innerHTML = diagram(draft.routes[i]);
+      const r = draft.routes[i], option = $("routes-" + i + "-deliver_http");
+      if (option) option.disabled = !r.deliver_http && (!!r.publish || parts(r.consume).length > 1);
+      $("diagram-" + i).innerHTML = diagram(r);
     }
     schedule();
   });
   $("form").addEventListener("change", (e) => {
     const el = e.target,
       path = el.dataset.path;
+    if (mode === "new" && (el.name === "d-target" || el.id === "d-scaling")) {
+      if (el.id === "d-scaling") draft.scaling = el.value;
+      else changeTarget(el.value);
+      render(false, el.id);
+      schedule(true);
+      return;
+    }
     if (!path || !(el.type === "checkbox" || el.tagName === "SELECT")) return;
     mutate(path, el.type === "checkbox" ? el.checked : el.value);
     if (mode === "new") {
       if (index === 1 || path === "runtime.operations") reconcile(path);
       if (index === 2) updateEndpoint(path);
-      if (path.startsWith("routes.") && /\.(type|proto_type)$/.test(path)) {
+      if (path.startsWith("routes.") && /\.(type|proto_type|deliver_http)$/.test(path)) {
         const route = draft.routes[path.split(".")[1]];
         if (route.type !== "proto") delete route.proto_type;
+        if (route.type !== "json" || !route.deliver_http) delete route.deliver_http;
         render(false, el.id);
       } else if (index === 1) render(false, el.id);
     }
@@ -1681,13 +1747,20 @@ import { compareBundles } from "./compare.js";
       document.querySelector('[data-action="tab:' + id + '"]')?.focus();
       return;
     }
-    if (act === "starter" && draft.starter !== id)
+    if (act === "starter" && draft.starter !== id) {
+      const target = draft.target;
+      const scaling = draft.scaling;
       setDraft(
         id,
         profile === "custom" || (profile === "starter" && tab === "cases")
           ? "local"
           : profile,
       );
+      if (target && target !== "local" && id !== "pipeline") {
+        changeTarget(target);
+        if (target === "kubernetes") draft.scaling = scaling || "fixed";
+      }
+    }
     if (act === "profile" && profile !== id) setDraft(draft.starter, id);
     if (act === "demo") demo();
     if (act === "add") {

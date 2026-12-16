@@ -291,6 +291,9 @@ func (m *wizard) subtitle() string {
 		return "Choose any row to edit it before confirming."
 	}
 	return map[step]string{
+		destination:  "Choose an environment. Only files are created unless you select local startup.",
+		recipient:    "An interrupted worker can send the same message again.",
+		traffic:      "Steady is a safe first choice. Queue scaling needs KEDA.",
 		profiles:     "Start with an orders API or press s for business scenarios.",
 		environment:  "Enter edits a setting. Use ← → to switch options.",
 		name:         "Choose a name for the new project directory.",
@@ -564,6 +567,8 @@ func (m *wizard) list(w, h int) []string {
 			detail = strings.Join(m.handler.Inputs(), ", ") + " → " + m.handler.Name
 			if m.handler.Publish != "" {
 				detail += " → " + strings.Join(m.handler.Outputs(), ", ")
+			} else if m.handler.DeliverHTTP {
+				detail += " → HTTPS · set the worker URL and token after reviewing the payload."
 			}
 		}
 		if m.action == "resource" {
@@ -622,6 +627,8 @@ func (m *wizard) list(w, h int) []string {
 				}
 			case profiles, scenarioProfile:
 				label = "INCLUDED"
+			case destination, traffic:
+				label = "WHY THIS OPTION"
 			case scenario, recipes:
 				label = "WHAT IT DOES"
 			case environment:

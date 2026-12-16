@@ -11,6 +11,7 @@ import {
   inspectBody,
   locateField,
 } from "./blueprint.js";
+import { deployControls, deploymentName, deploymentReview, distributed, explain } from "./deployment.js";
 import { walkthrough } from "./visuals.js";
 
 const goals = {
@@ -39,6 +40,11 @@ const defaults = (kind) => ({
   fields: [field(kind === "records" ? "title" : "message")],
   topics: "",
   forward: "",
+  owner: "here",
+  keyed: false,
+  target: "local",
+  scaling: "fixed",
+  replay: false,
   keep: true,
   bridge: true,
   limit: "",
@@ -197,6 +203,10 @@ function responseHint(kind, success) {
 }
 
 const workerPath = (topic) => "/events/" + topic;
+function destinationOwner(state) {
+  return distributed(state) && state.forward.trim() ? state.owner : "here";
+}
+
 function project(state) {
   const { name, path, inputs, outputs } = addresses(state);
   const api = state.kind !== "worker" || state.bridge,
@@ -205,15 +215,17 @@ function project(state) {
     starter: "minimal",
     name,
     module: state.module.trim(),
-    transport: "channel",
-    database: records && state.keep ? "sqlite" : "memory",
+    ...(distributed(state) ? { target: state.target } : {}),
+    ...(state.target === "kubernetes" ? { scaling: state.scaling } : {}),
+    transport: distributed(state) ? "postgres" : "channel",
+    database: distributed(state) ? "postgres" : records && state.keep ? "sqlite" : "memory",
     kv: "none",
     tools: [],
-    features: { api, probes: api, dashboard: true },
+    features: { api, probes: api, dashboard: true, metrics: distributed(state) },
     offline: state.offline,
     runtime: {
       auth: api ? "bearer" : "none",
-      operations: "read",
+      operations: distributed(state) && state.replay ? "replay" : "read",
       auto_ports: true,
       secrets: [],
       ports: {},
@@ -256,9 +268,10 @@ function project(state) {
     consume: inputs,
     publish: outputs.join(","),
   });
-  outputs.forEach((topic, i) =>
+  if (destinationOwner(state) !== "other") outputs.forEach((topic, i) =>
     draft.routes.push({
       name: "Destination" + (i + 1),
+      ...(destinationOwner(state) === "https" ? { deliver_http: true } : {}),
       type: "json",
       consume: topic,
       publish: "",
@@ -466,21 +479,31 @@ export function onboarding({
       "Forward a copy to",
       state.forward,
       "e.g. repairs.audit, repairs.notify",
-      "Optional. Each destination gets its own logging handler. Use commas for multiple topics.",
+      "Optional. Use one name per copy. Separate topics with commas.",
       'maxlength="1500"',
     );
+    const ownership = `<section class="q-recipients" id="q-owners" hidden>
+      <label class="label" for="q-owner">Who handles the forwarded messages?</label>
+      <select id="q-owner" aria-describedby="q-owner-help">
+        <option value="here" ${state.owner==="here"?"selected":""}>This service · one handler per topic</option>
+        <option value="other" ${state.owner==="other"?"selected":""}>Another consumer of this PostgreSQL queue</option>
+        <option value="https" ${state.owner==="https"?"selected":""}>An HTTPS API with idempotent writes</option>
+      </select>
+      <p class="hint" id="q-owner-help" aria-live="polite"></p>
+      <label class="q-check" id="q-keyed-choice" hidden><input type="checkbox" id="q-keyed" ${state.keyed?"checked":""}>The receiving API stores Idempotency-Key with its changes.</label>
+    </section>`;
     const more = `<details class="q-extra" id="q-extra">
   <summary id="q-advanced-title"></summary>
-  ${worker ? "" : topics + forward}
+  ${worker ? "" : topics + forward + ownership}
   ${label("q-limit", "Maximum request size (KiB)", state.limit, "1024", "Applies to all HTTP request bodies. For a 16 KiB limit, enter 16. Leave blank for 1 MiB.", 'inputmode="numeric" maxlength="8"')}
   ${label("q-module", "Go module path", state.module, defaultModule(catalog, name), "Optional. Use the import path of the new module, such as example.org/team/my-service.", 'maxlength="190"')}
   ${portable ? "" : `<label class="q-check"><input id="q-offline" type="checkbox" ${state.offline ? "checked" : ""}>Skip downloading Go dependencies for now</label>`}</details>`;
     if (worker)
       return `<p class="q-desc">Name the topics that start your handler. Keep the suggestions for a local test.</p>
-    <div class="panel q-worker">${topics}${forward}
+    <div class="panel q-worker">${topics}${forward}${ownership}
     <div class="q-storage"><label class="q-check"><input id="q-bridge" type="checkbox" ${state.bridge ? "checked" : ""} aria-describedby="q-bridge-help">Let other apps send JSON over HTTP</label>
     <p id="q-bridge-help" class="hint"></p></div>
-    <p class="q-tip"><b>Already using a broker?</b> ${portable ? "The ZIP starts with a local channel. For a shared transport, open its hatch.yaml in Hatch Studio." : "Pick a shared transport in the full builder to subscribe to an existing queue."}</p></div>${more}`;
+    <p class="q-tip"><b>Already using Kafka, NATS or another broker?</b> ${portable ? "Open the ZIP’s hatch.yaml in local Hatch Studio and choose your current transport." : "Choose the existing transport in the full builder."} The shared and Kubernetes modes below use PostgreSQL queues.</p></div>${deployControls(state,"q",true)}${more}`;
     const introduction = direct
       ? rec
         ? "Review the new record service. Change the name, route or fields here."
@@ -501,7 +524,7 @@ export function onboarding({
    <span id="q-storage" class="hint"></span></div>`
        : ""
    }
-   </div>${more}`;
+   </div>${deployControls(state,"q",true)}${more}`;
   }
   function summary() {
     const { name, path, inputs, outputs } = addresses(state),
@@ -513,6 +536,17 @@ export function onboarding({
       : state.bridge
         ? "POST " + workerPath(split(inputs)[0])
         : inputs;
+    const owner = destinationOwner(state);
+    const forwarding = {
+      here: "Hatch adds a Go handler to each topic. It logs delivery until you add your own behavior.",
+      other: "Hatch leaves these messages for another consumer. Use the same database and queue schema. Without a consumer, messages stay pending.",
+      https: "Use one destination topic. A worker sends the entire JSON object to one HTTPS endpoint. It reuses the same key on retry. Only choose this if the recipient deduplicates requests.",
+    }[owner];
+    if ($("q-owners")) {
+      $("q-owners").hidden = !distributed(state) || !state.forward.trim();
+      $("q-owner-help").textContent = forwarding;
+      $("q-keyed-choice").hidden = owner !== "https";
+    }
     const what = records
       ? "Save a record, then publish the change."
       : api
@@ -526,13 +560,14 @@ export function onboarding({
   <div class="preview-code">${esc(source)}</div>
   <dl>${item("First step", records ? "Save a record" : api ? "Accept JSON" : "Send an event")}
   ${api ? item("Fields", state.fields.length) : item("Input topics", split(inputs).length)}
-  ${item("Handlers", 1 + outputs.length)}
-  ${item("Storage", records ? (state.keep ? "SQLite" : "In memory") : "No database server")}</dl>`;
+  ${item("Handlers", 1 + (owner === "other" ? 0 : outputs.length))}
+  ${distributed(state) ? item("Runs on", deploymentName(state)) : ""}
+  ${item("Storage", distributed(state) ? "PostgreSQL" : records ? (state.keep ? "SQLite" : "In memory") : "No database server")}</dl>`;
     $("q-what").textContent =
       what +
       " " +
       (outputs.length
-        ? "Each destination has its own logging handler."
+        ? forwarding
         : "A Go handler logs each delivery.");
     if ($("q-destination"))
       $("q-destination").textContent = state.name.trim()
@@ -554,12 +589,17 @@ export function onboarding({
         portable ? "Go module" : "Go settings",
       ].join(" · ");
     }
+    $("q-badge").textContent = distributed(state) ? deploymentName(state) : "Local";
+    explain(state,"q",true);
+    if ($("q-keep")) $("q-keep").closest(".q-storage").hidden = distributed(state);
     if ($("q-bridge-help")) {
       $("q-bridge-help").textContent = state.bridge
         ? "A separate route per topic, starting with POST " +
           workerPath(split(inputs)[0]) +
-          ". Requires the local bearer key."
-        : "API off. Use hatch try for an isolated test. The in-process channel cannot receive messages from other services.";
+          ". Use your API bearer token."
+        : distributed(state)
+          ? "API off. A producer must write to the same Protoflow PostgreSQL queue. Use hatch try for an isolated test."
+          : "API off. Use hatch try for an isolated test. The in-process channel cannot receive messages from other services.";
     }
     if ($("q-storage"))
       $("q-storage").textContent = state.keep
@@ -915,10 +955,16 @@ export function onboarding({
      ${http && state.limit.trim() ? `<p>Maximum HTTP body · ${Number(state.limit)} KiB</p>` : ""}
      ${worker ? (http ? `<div class="q-tags">${draft.endpoints.map((e) => `<span>POST ${esc(e.path)}</span>`).join("")}</div>` : "") : `<div class="q-tags">${state.fields.map((f) => `<span>${esc(f.name.trim())} · ${kinds[f.type]}${f.required ? "" : " · optional"}${limits(f) ? " · " + esc(limits(f)) : ""}</span>`).join("")}</div>`}${worker ? "" : fieldSummary(state.fields, esc)}</div></li>
     <li><div><b>${outputs.length ? "Route to " + outputs.length + " destinations" : "Run a background handler"}</b>
-      <p>${worker ? "The local transport stays inside the process." : `An in-process message on <code>${esc(inputs)}</code> triggers the handler.`}
-       ${outputs.length ? `It forwards a copy to <code>${esc(outputs.join(", "))}</code>.` : ""} The generated handlers log deliveries. Add your business logic in <code>internal/usecase</code>.</p></div></li>
-    <li><div><b>Run locally</b><p>${plan.cgo ? "Go, CGO and a C compiler" : "Go"} · no Docker. Hatch checks for free ports ${portable ? "on local setup" : "when it creates the service"}. It generates ${http ? "separate API and dashboard read keys" : "a read key for the dashboard"} in the private <code>.env</code>.</p></div></li>
+      <p>${distributed(state) ? `PostgreSQL holds <code>${esc(inputs)}</code> until a worker handles each message.` : worker ? "The local transport stays inside the process." : `An in-process message on <code>${esc(inputs)}</code> triggers the handler.`}
+       ${outputs.length ? `It forwards a copy to <code>${esc(outputs.join(", "))}</code>.` : ""}
+       ${destinationOwner(state) === "other"
+         ? "A separate consumer must read those topics from the same PostgreSQL queue. This service leaves them pending."
+         : destinationOwner(state) === "https"
+           ? "A dedicated worker sends the JSON to an idempotent HTTPS recipient. Review the fields before configuring the URL and credential."
+           : "Generated handlers log deliveries. Add your business logic in <code>handlers</code>."}</p></div></li>
+    <li><div><b>Run locally</b><p>${plan.cgo ? "Go, CGO and a C compiler" : "Go"} · ${distributed(state) ? "Docker Compose for PostgreSQL" : "no Docker"}. Hatch checks for free ports ${portable ? "on local setup" : "when it creates the service"}. It generates ${distributed(state) ? "local credentials" : http ? "separate API and dashboard read keys" : "a read key for the dashboard"} in the private <code>.env</code>.</p></div></li>
    </ol></div>
+   ${deploymentReview(draft)}
    ${http && plan.body ? bodyCheck() : ""}
    <details class="q-extra"><summary>Preview the first test</summary><p class="sub">After creation, run this from the new folder${http ? " with the service running." : "."}</p><pre>${esc(http ? plan.request : plan.sample)}</pre></details>`;
   }
@@ -963,7 +1009,7 @@ export function onboarding({
    ${step === 0 && !portable ? `<div class="q-secondary">${btn("library", icon("stack") + "Browse examples", "link")}${btn("open", icon("folder") + "Open recipe or ZIP", "link")}${catalog.local ? btn("settings", "Local settings", "link") : ""}</div>` : ""}
    </div>
    <aside class="q-rail" aria-label="Your service">
-    <div class="preview"><div class="row"><span class="eyebrow">${icon("stack")}Your service</span><span class="pill">Local</span></div>
+    <div class="preview"><div class="row"><span class="eyebrow">${icon("stack")}Your service</span><span class="pill" id="q-badge">Local</span></div>
     ${illustration}<div id="q-summary"></div></div>
     <p id="q-what"></p>
     <div class="q-more">${icon("settings")}<p>${portable ? "Need a broker, another database or extra routes? Open hatch.yaml in Hatch Studio to customize your service." : "Need a broker, database or extra routes? Open the full builder to customize these choices."}</p></div>
@@ -985,6 +1031,11 @@ export function onboarding({
     if (step !== 1) return;
     for (const key of ["path", "topics", "forward", "module", "limit"])
       if ($("q-" + key)) state[key] = $("q-" + key).value;
+    state.target = root.querySelector('input[name="q-target"]:checked')?.value || "local";
+    state.scaling = $("q-scaling")?.value || "fixed";
+    state.replay = !!$("q-replay")?.checked;
+    state.owner = $("q-owner")?.value || "here";
+    state.keyed = !!$("q-keyed")?.checked;
     for (const key of ["keep", "offline", "bridge"])
       if ($("q-" + key)) state[key] = $("q-" + key).checked;
     if (state.kind !== "worker") state.fields = readFields(state.fields);
@@ -1119,6 +1170,12 @@ export function onboarding({
         "Use a whole number from 1 to 65536 KiB, or leave this blank for 1 MiB.",
         "q-limit",
       );
+    if (destinationOwner(state) === "https") {
+      if (outputs.length !== 1)
+        return problem("Choose one destination for the HTTPS recipient. Use the full builder for a mix of internal and external topics.", "q-forward");
+      if (!state.keyed)
+        return problem("Confirm that the recipient deduplicates the key. If it cannot, keep a local handler for manual reconciliation.", "q-keyed");
+    }
     const seen = new Set(),
       sources = split(inputs);
     if (state.kind === "worker" && state.bridge && sources.length > 32)
@@ -1642,7 +1699,7 @@ export function onboarding({
   // A sticky review button must not obscure keyboard focus. Some engines
   // skip scroll margins when tabbing, or when we replace a changed select.
   function showControl(input) {
-    if (!input.closest(".q-editor, .q-worker, #q-extra")) return;
+    if (!input.closest(".q-editor, .q-worker, .q-deploy, #q-extra")) return;
     const actions = root.querySelector(".actions");
     if (getComputedStyle(actions).position !== "sticky") return;
     const box = input.getBoundingClientRect();
@@ -1659,10 +1716,12 @@ export function onboarding({
       clearTest();
       return;
     }
+    const id = ev.target.id;
+    if ($("q-keyed") && ["q-forward", "q-topics", "q-owner", "q-target-local"].includes(id))
+      $("q-keyed").checked = false;
     read();
     clear();
     summary();
-    const id = ev.target.id;
     if (/^f-(min|max|nonblank|choices)-/.test(id)) {
       const key = id.split("-").slice(2).join("-");
       const current = Array.from(descendants(state.fields)).find(

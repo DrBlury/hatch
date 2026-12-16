@@ -71,7 +71,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/", "/studio.css", "/studio.js", "/handoff.js", "/compare.js", "/compare.css", "/hatch.svg",
-		"/visuals.js", "/onboarding.js", "/onboarding.css", "/blueprint.js", "/js-yaml.js":
+		"/visuals.js", "/deployment.js", "/onboarding.js", "/onboarding.css", "/blueprint.js", "/js-yaml.js":
 		s.asset(w, r)
 		return
 	case "/api/catalog", "/api/preview", "/api/apply", "/api/import", "/api/bundle", "/api/compare":
@@ -252,7 +252,7 @@ func (s *Server) catalog() map[string]any {
 			actual, fresh, err = s.space.Local(s.space.ProjectDir, p)
 			if err == nil {
 				data["local"] = map[string]any{"name": p.ProjectName, "revision": revision, "fresh": fresh, "auto": actual.Runtime.AutoPorts,
-					"operations": p.Operations(), "fields": fields(actual), "transport": p.Transport,
+					"operations": p.Operations(), "fields": fields(actual), "transport": p.Transport, "target": p.Target, "scaling": p.Scaling,
 					"links": serviceLinks(actual, fresh), "sample": p.SampleMessage(), "request": p.SampleRequest(), "cgo": p.CGO(),
 					"dependency_labels": p.DependencyLabels(), "first": p.FirstRequest(),
 					"dependencies": p.Dependencies(), "secrets": p.Secrets(), "module": p.Module}

@@ -36,15 +36,19 @@ func (m *wizard) toggles() []toggle {
 	if p.Scenario != "" && !p.WithExamples {
 		exampleLock = "The scenario uses its own command handler."
 	}
+	kvHint := "Expose /kv/{key}. Defaults to memory for development."
+	if p.Distributed() {
+		kvHint = "Use an external KV store, Redis by default. Writes cannot share the SQL transaction."
+	}
 	return []toggle{
 		{"HTTP API", &p.WithAPIWeaver, "Serve validated requests with APIWeaver.", locked(needsAPI, "Required by the selected template or an existing route.")},
-		{"Probes & API docs", &p.WithInfraEndpoints, "Health, readiness and local OpenAPI and AsyncAPI explorers.", locked(p.Scenario != "" && p.WithInfraEndpoints, "Required for scenario diagnostics and contracts.")},
-		{"Simulator", &p.WithSimulator, "Send a sample event every five seconds.", locked(p.Template == "pipeline", "The pipeline starts with simulated events.")},
+		{"Probes & API docs", &p.WithInfraEndpoints, "Health, readiness and local OpenAPI and AsyncAPI explorers.", locked(p.Distributed() || p.Scenario != "" && p.WithInfraEndpoints, "Required for replica diagnostics and contracts when HTTP is enabled.")},
+		{"Simulator", &p.WithSimulator, "Send a sample event every five seconds.", locked(p.Distributed() || p.Template == "pipeline", "Only a single-process development service can simulate traffic.")},
 		{"Example handlers", &p.WithExamples, "Send jobs through a two-stage example workflow.", exampleLock},
 		{"Dashboard", &p.WebUIEnabled, "See counts and latency. Choose live flow access in Setup.", ""},
-		{"Prometheus endpoint", &p.MetricsEnabled, "Expose service metrics on port 9090.", locked(p.Tool("prometheus"), "Required by the Prometheus collector.")},
+		{"Prometheus endpoint", &p.MetricsEnabled, "Expose service metrics on port 9090.", locked(p.Distributed() || p.Tool("prometheus"), "Required for internal health checks or the Prometheus collector.")},
 		{"OpenTelemetry", &p.WithOTEL, "Export traces, logs and metrics over OTLP.", locked(p.Tool("jaeger"), "Required by Jaeger.")},
-		{"Key-value API", &p.WithKVAPI, "Expose /kv/{key}. Defaults to memory. Local use only.", locked(p.Template == "cache", "Required by the cache starter.")},
+		{"Key-value API", &p.WithKVAPI, kvHint, locked(p.Template == "cache", "Required by the cache starter.")},
 	}
 }
 
@@ -99,7 +103,7 @@ func homeItems(p *scaffold.Project) []item {
 		}
 	}
 	add("init", "Create a service", "Build a standalone Go module in this directory.")
-	add("quick", "Quick start", "Choose a complete local, backend or full stack, then review and start.")
+	add("quick", "Quick start", "Choose a local stack, shared PostgreSQL or Kubernetes.")
 	add("scenarios", "Business scenarios", "Build a warehouse inventory, invoice reconciliation or canary rollout service.")
 	add("studio", "Hatch Studio", "Open the local browser to design a service or edit this checkout’s settings.")
 	add("browse", "Explore templates", "Pick a working service and customize it.")
@@ -160,6 +164,9 @@ func (m *wizard) items() []item {
 				}
 			}
 		}
+		if current == profiles || m.action == "scenarios" {
+			options("targets", scaffold.Targets[1:])
+		}
 		if current == scenarioProfile && m.profile == "custom" {
 			rows = append(rows, item{id: "custom", label: "Keep custom", note: "Current settings", detail: "Keep the transport, database, key-value store and tools from the recipe."})
 		}
@@ -171,7 +178,39 @@ func (m *wizard) items() []item {
 		}
 	case starter, browse:
 		for _, s := range scaffold.Starters {
+			if p.Distributed() && s.Name == "pipeline" {
+				continue
+			}
 			rows = append(rows, item{id: s.Name, label: s.Name, note: s.Description, detail: s.Flow})
+		}
+	case destination:
+		if p.WithSimulator {
+			options("targets", scaffold.Targets[:1])
+		} else {
+			options("targets", scaffold.Targets)
+		}
+		for i := range rows {
+			rows[i].detail = map[string]string{
+				"local":      "Choose your own transport and storage next. An in-process queue loses work on restart.",
+				"shared":     "Connect all processes to one PostgreSQL database. The inbox prevents committed SQL effects from repeating.",
+				"kubernetes": "Generate a Helm chart. Replaceable workers need external PostgreSQL, a service image and a Secret.",
+			}[rows[i].id]
+		}
+	case traffic:
+		options("traffic", scaffold.ScalingModes)
+		if len(p.ConsumerTopics()) == 0 {
+			rows = rows[:1]
+			rows[0].note = "No registered inputs. Add a handler before scaling."
+		}
+		for i := range rows {
+			rows[i].detail = map[string]string{
+				"fixed": "No autoscaler needed. Start here for predictable traffic.",
+				"queue": "KEDA scales on backlog with one warm worker. Supply a separate read-only database login.",
+				"idle":  "Accept a cold start to save idle capacity. KEDA needs its own PostgreSQL connection.",
+			}[rows[i].id]
+			preview := *p
+			preview.Scaling = rows[i].id
+			rows[i].detail += " " + preview.ReplicaPlan().Summary() + "."
 		}
 	case database:
 		options("database", scaffold.Databases)
@@ -180,6 +219,9 @@ func (m *wizard) items() []item {
 		}
 	case keys:
 		options("kv", scaffold.KeyValues)
+		if p.Distributed() {
+			rows = slices.DeleteFunc(rows, func(row item) bool { return row.id == "memory" || row.id == "bbolt" })
+		}
 	case tools:
 		options("tools", scaffold.DeveloperTools)
 	case transport, discover:
@@ -199,6 +241,11 @@ func (m *wizard) items() []item {
 	case features:
 		for _, t := range m.toggles() {
 			rows = append(rows, item{id: t.label, label: t.label, note: t.description, checked: *t.value, lock: t.lock})
+		}
+	case recipient:
+		rows = []item{
+			{id: "here", label: "Finish here", note: "Keep the result in this service.", detail: "No network call. Add your business logic to the generated handler."},
+			{id: "https", label: "Send to an idempotent HTTPS API", note: "The receiver must deduplicate Idempotency-Key.", detail: "Sends the full JSON object. Retries reuse one key. Only choose this if the receiver saves that key with the change."},
 		}
 	case kind:
 		for _, v := range scaffold.HandlerKinds {
@@ -308,7 +355,7 @@ func short(s step) string {
 	if s == scenarioProfile {
 		return "Profile"
 	}
-	if v := map[step]string{name: "Name", starter: "Template", module: "Module", transport: "Transport", database: "Database", keys: "Key-value", tools: "Tools", features: "Features", environment: "Setup", handlerName: "Handler", kind: "Format", consume: "Listen", publish: "Forward", resourceName: "Collection", route: "Path", fields: "Fields", change: "Publish", event: "Topic", payload: "Payload", receiptID: "Record ID", submissionID: "Request ID", stack: "Action"}[s]; v != "" {
+	if v := map[step]string{recipient: "Delivery", destination: "Run on", traffic: "Scaling", name: "Name", starter: "Template", module: "Module", transport: "Transport", database: "Database", keys: "Key-value", tools: "Tools", features: "Features", environment: "Setup", handlerName: "Handler", kind: "Format", consume: "Listen", publish: "Forward", resourceName: "Collection", route: "Path", fields: "Fields", change: "Publish", event: "Topic", payload: "Payload", receiptID: "Record ID", submissionID: "Request ID", stack: "Action"}[s]; v != "" {
 		return v
 	}
 	return string(s)
@@ -336,6 +383,16 @@ func (m *wizard) value(s step) string {
 			return scaffold.DefaultModule(p.ProjectName)
 		}
 		return p.Module
+	case destination:
+		if p.Kubernetes() {
+			return "Kubernetes · Helm · PostgreSQL"
+		}
+		if p.Distributed() {
+			return "Shared PostgreSQL"
+		}
+		return "Local"
+	case traffic:
+		return p.ScaleMode()
 	case transport:
 		return p.Transport
 	case database:
@@ -375,7 +432,15 @@ func (m *wizard) value(s step) string {
 		return m.handler.Type
 	case consume:
 		return m.handler.Consume
+	case recipient:
+		if m.handler.DeliverHTTP {
+			return "HTTPS · recipient deduplicates"
+		}
+		return "Finish here"
 	case publish:
+		if m.handler.DeliverHTTP {
+			return "No additional topic"
+		}
 		if m.handler.Publish == "" {
 			return "consumer only"
 		}
