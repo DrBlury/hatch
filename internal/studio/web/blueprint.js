@@ -31,6 +31,24 @@ export function checkName(name) {
   return "";
 }
 
+// The same vocabulary is supported in manual input, imported OpenAPI and
+// scaffold.Field. Choices become part of the shared contract.
+export function choiceError(options) {
+  if (!Array.isArray(options) || !options.length || options.length > 32)
+    return "Use 1 to 32 allowed values, or leave this blank to accept any text.";
+  if (new Set(options).size !== options.length)
+    return "List each allowed value only once.";
+  if (
+    options.some(
+      (v) =>
+        typeof v !== "string" ||
+        !/^[A-Za-z0-9](?:[A-Za-z0-9_. -]{0,62}[A-Za-z0-9_.-])?$/.test(v),
+    )
+  )
+    return "Use up to 64 letters A–Z, digits, spaces, dots, underscores or hyphens per value. Start with a letter or digit and remove empty entries.";
+  return "";
+}
+
 export function checkPath(path) {
   return (
     path.length <= 160 &&
@@ -641,14 +659,9 @@ function schemaFields(root, schema, budget, depth = 1, prefix = "") {
       const options = rule.enum;
       if (
         !text ||
-        !Array.isArray(options) ||
-        !options.length ||
-        options.length > 32 ||
-        new Set(options).size !== options.length ||
+        choiceError(options) ||
         options.some(
           (v) =>
-            typeof v !== "string" ||
-            !/^[A-Za-z0-9](?:[A-Za-z0-9_. -]{0,62}[A-Za-z0-9_.-])?$/.test(v) ||
             v.length < Number(bounds[0]) ||
             (bounds[1] && v.length > Number(bounds[1])),
         )

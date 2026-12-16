@@ -24,7 +24,7 @@ go install github.com/drblury/hatch/cmd/hatch@main
 hatch studio
 ```
 
-**Already have an app?** Choose **Use my request** on the first screen. Paste a JSON body or a POST in HTTP or cURL format. You can also drop in an OpenAPI file. Keep **Receive a webhook** to process requests in the background. Choose **Save and edit records** to keep submissions. Try your own data under **Review service → Check a JSON body**. [Save data from an existing form](docs/STUDIO.md#save-data-from-a-form) or [walk through a shipment with two items](docs/STUDIO.md#review-a-nested-request).
+**Already have an app?** Choose **Use my request** on the first screen. Paste a JSON body or a POST in HTTP or cURL format. You can also drop in an OpenAPI file. Keep **Receive a webhook** to process requests in the background. Choose **Save and edit records** to keep submissions. Try your own data under **Review service → Check a JSON body**. [Save data from an existing form](docs/STUDIO.md#save-data-from-a-form) or [set the rules for a shipment without an OpenAPI file](docs/STUDIO.md#match-a-client-without-an-openapi-file).
 
 [![Hatch Studio with a webhook selected beside an existing Go module](assets/studio-start.png)](docs/STUDIO.md#start-with-your-own-service)
 

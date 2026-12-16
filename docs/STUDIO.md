@@ -52,7 +52,7 @@ Look for `201 Created`, an ID and a revision. The list includes the record and i
 
 ### Use a request from your app
 
-Choose **Use my request** on the first screen. Under **What should this service do?**, leave **Receive a webhook** selected to process the request in the background. Choose **Save and edit records** to store submissions and add read, update and delete routes. The preview shows the HTTP response for each option. Hatch suggests a name from a short route segment such as `repairs-intake` for `/v2/repairs`. With a JSON body alone it suggests `incoming-events` or `saved-records`. You can rename the service and change the route. To start from a specific name and goal, choose **Use my request** on the fields screen instead.
+Choose **Use my request** on the first screen. If you already picked records or a webhook, Hatch keeps your choice. Otherwise **What should this service do?** suggests **Receive a webhook** for background processing. Choose **Save and edit records** to store submissions and add read, update and delete routes. The preview shows the HTTP response for each option. Hatch suggests a name from a short route segment such as `repairs-intake` for `/v2/repairs`. With a JSON body alone it suggests `incoming-events` or `saved-records`. You can rename the service and change the route. To start from a specific name and goal, choose **Use my request** on the fields screen instead.
 
 - Paste **one sample JSON object** from a test, with no confidential data. Use a representative value for each field. A JSON whole number becomes an integer. A decimal becomes a number. The guide marks example fields required at first. Uncheck optional ones. Enter the POST path you want, for example `/v2/repairs`.
 - Paste a **literal cURL POST** from a test. Strip credentials, custom headers and query parameters first. The importer takes the fixed path and the shape of one inline JSON body. It does not execute the command, expand variables, open referenced files or connect to its host. For example, `curl https://example.org/v2/repairs --json '{"machine":"Press 7","urgent":false}'` gives you `/v2/repairs`, a text field and a checkbox. If a command uses shell features, paste the JSON body instead.
@@ -124,7 +124,7 @@ hatch request /estimate-plans
 
 Look for HTTP 201 and a record with the submitted values under `data`. With **Keep records after restart** enabled, restart the service and run the second command again. The record should still be there.
 
-**How examples combine.** Start with a JSON object or a literal HTTP or cURL POST. The second sample must be a JSON body for the same operation. The path comes from the first request. A field missing from a request or list item starts as optional. Whole numbers and decimal numbers widen to a decimal when both occur. Incompatible values need review. A field with `null` is different from an omitted field. Use the actual wire format your client can send. Special rules such as allowed values and maximum counts need an explicit schema or manual limits.
+**How examples combine.** Start with a JSON object or a literal HTTP or cURL POST. The second sample must be a JSON body for the same operation. The path comes from the first request. A field missing from a request or list item starts as optional. Whole numbers and decimal numbers widen to a decimal when both occur. Incompatible values need review. A field with `null` is different from an omitted field. Use the actual wire format your client can send. Open **Add limits** to set allowed values and maximum counts by hand or supply an explicit schema.
 
 ### Add a database, a queue and a cache later
 
@@ -170,6 +170,35 @@ Open the [shipping contract](../tests/browser/testdata/shipping.yaml) using **Us
 
 You can also paste the JSON above on the first screen. Hatch learns field types from the items and marks `fragile` optional because only the first item has it. A sample alone cannot establish that `quantity` must be positive, which service levels are allowed or how many items the handler accepts. Supply those rules in an OpenAPI file to retain them.
 
+
+### Match a client without an OpenAPI file
+
+Start from one request a real client sends. In **Use my request**, paste your own test POST or try this one. Hatch reads it locally. Remove credentials, query strings and identifying data first.
+
+```http
+POST /v1/shipments HTTP/1.1
+Host: shipping.invalid
+Content-Type: application/json
+
+{"service":"priority","destination":{"postalCode":"50667","city":"Köln"},"items":[{"sku":"BIN-18","quantity":2,"fragile":true},{"sku":"LBL-76","quantity":1}]}
+```
+
+1. Choose **Review fields → Use these fields**. Leave **Receive a webhook** selected. Check the path `/v1/shipments`. The two line items tell Hatch that `fragile` can be absent.
+2. Open **Add limits** under `service`. Enter `ground, priority, overnight` in **Allowed values**. Commas separate choices. The first is used in the test request. Leave the field blank for free text. These choices appear in the shared schema. Keep sensitive data out.
+3. For each row below, open the relevant nested fields and choose **Add limits**. Enter the minimum and maximum. The values come from the shipping service’s rules. A sample alone cannot supply them.
+
+| Field | Minimum | Maximum |
+| --- | ---: | ---: |
+| `destination.postalCode` | 4 | 10 |
+| `destination.city` | 1 | 80 |
+| `items` | 1 | 12 |
+| `items[].sku` | 1 | 24 |
+| `items[].quantity` | 1 | 999 |
+
+4. Under **Topics · HTTP limit · Go module**, enter `packing.new, shipping.audit` in **Forward a copy to**. Keep the suggested input topic. Choose **Review service → Check a JSON body**. Paste just the JSON portion of the request. Change `priority` to `courier` and check again. Correct it and try a quantity of `0` in the second item. Both changes should be rejected.
+5. The generated intake accepts a valid request with HTTP 202 and routes the message to two destinations. The booking API returns HTTP 201 with a tracking number. Keep the booking call for clients that depend on that response.
+
+![Allowed values for service, with the three delivery methods entered by hand](../assets/text-choices.png)
 
 ### Connect multiple topics
 

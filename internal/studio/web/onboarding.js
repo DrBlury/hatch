@@ -2,6 +2,7 @@ import {
   kinds,
   readShape,
   canCompareSamples,
+  choiceError,
   EmptyLists,
   checkName,
   checkPath,
@@ -37,6 +38,7 @@ const field = (name = "", type = "string", required = true) => ({
 });
 const defaults = (kind) => ({
   kind,
+  choseGoal: false,
   name: "",
   module: "",
   path: "",
@@ -88,7 +90,7 @@ function addresses(state) {
     outputs: state.forward.trim() ? split(state.forward) : [],
   };
 }
-function limits({ min = "", max = "", type, nonblank }) {
+function limits({ min = "", max = "", type, nonblank, choices }) {
   const scale =
     type === "string"
       ? " characters"
@@ -105,7 +107,12 @@ function limits({ min = "", max = "", type, nonblank }) {
         : max
           ? "Max " + max
           : "";
-  return [bounds && bounds + scale, nonblank && "nonblank"]
+  return [
+    bounds && bounds + scale,
+    nonblank && "nonblank",
+    choices &&
+      (choices.length === 1 ? "1 choice" : choices.length + " choices"),
+  ]
     .filter(Boolean)
     .join(" · ");
 }
@@ -344,8 +351,9 @@ export function onboarding({
     ${label("f-max-" + i, "Maximum " + boundLabel, f.max, "No maximum", "", "maxlength=30")}
     </div>
     ${f.type === "string" ? `<label class="q-check"><input id="f-nonblank-${i}" type="checkbox" ${f.nonblank ? "checked" : ""} aria-label="${hint} reject blank text">Reject empty or whitespace-only text</label>` : ""}
+    ${f.type === "string" ? label("f-choices-" + i, "Allowed values", (f.choices || []).join(", "), "e.g. low, normal, urgent", "Optional. Separate values with commas. The first is used in the test request. These values become public in the API schema.", `aria-label="${hint} allowed values"`) : ""}
     </details>`;
-    return (f.choices ? choiceList(f, esc) : "") + constraints;
+    return constraints;
   }
   function inside(f, i) {
     if (!f.fields) return "";
@@ -386,7 +394,6 @@ export function onboarding({
     return [
       kinds[f.type],
       f.required ? "required" : "optional",
-      f.choices && f.choices.length + " choices",
       f.fields &&
         f.fields.length + (f.fields.length === 1 ? " field" : " fields"),
       limits(f),
@@ -406,7 +413,7 @@ export function onboarding({
   function rows() {
     return state.fields
       .map((f, i) => {
-        const fixed = f.fields || f.choices;
+        const fixed = f.fields;
         const container = compact() ? "details" : "div";
         return `<${container} class="q-row" data-row="${i}">
     ${compact() ? `<summary><span><b>${esc(f.name.trim() || "New field")}</b><small>${esc(description(f))}</small></span></summary>` : ""}
@@ -483,7 +490,7 @@ export function onboarding({
     return `<p class="q-desc">${introduction}</p>
    <div class="panel q-editor">${direct ? naming() : ""}${path}
    <div class="row"><h2>Fields</h2>${btn("import", icon("file") + "Use my request", "link")}</div>
-   ${shapeBackup ? `<div class="q-loaded row"><span>${compact() ? state.fields.length + " fields loaded. Open a field to edit it." : "Fields loaded. Check required fields and limits."}</span>${btn("restore", "Undo", "link")}</div>` : ""}
+   ${shapeBackup ? `<div class="q-loaded row"><span>${compact() ? state.fields.length + " fields loaded. Open a field to edit it." : "Fields loaded. Check required fields. Use Add limits for sizes and allowed values."}</span>${btn("restore", "Undo", "link")}</div>` : ""}
    <div id="q-rows">${rows()}</div>
    ${btn("add", icon("plus") + "Add field", "link", state.fields.length >= 32 ? "disabled" : "")}
    ${
@@ -739,11 +746,13 @@ export function onboarding({
     return fields.map((old, index) => {
       const i = prefix + index;
       const type = $("f-type-" + i)?.value ?? old.type;
+      const allowed = type === "string" && $("f-choices-" + i)?.value.trim();
       return {
         ...old,
         name: $("f-name-" + i)?.value ?? old.name,
         required: $("f-required-" + i).checked,
         nonblank: type === "string" && !!$("f-nonblank-" + i)?.checked,
+        choices: allowed ? allowed.split(",").map((v) => v.trim()) : undefined,
         type,
         min: old.type === type ? $("f-min-" + i)?.value ?? "" : "",
         max: old.type === type ? $("f-max-" + i)?.value ?? "" : "",
@@ -833,7 +842,9 @@ export function onboarding({
           const error = boundError(f.type, bound, value);
           if (error) return problem(error, "f-" + bound + "-" + i);
         }
-        if (f.choices)
+        if (f.choices) {
+          const message = choiceError(f.choices);
+          if (message) return problem(message, "f-choices-" + i);
           for (const bound of ["min", "max"]) {
             const value = f[bound].trim();
             if (
@@ -849,6 +860,7 @@ export function onboarding({
                 "f-" + bound + "-" + i,
               );
           }
+        }
         if (f.nonblank && f.max.trim() && Number(f.max) === 0)
           return problem(
             "Allow at least one character or turn off the blank text check.",
@@ -1003,7 +1015,12 @@ export function onboarding({
       },
       { once: true },
     );
-    let kind = fromStart ? "webhook" : state.kind;
+    // A request alone starts an intake. Respect a goal the caller already
+    // chose, including an explicit click on the default records card.
+    let kind =
+      fromStart && (!state.choseGoal || state.kind === "worker")
+        ? "webhook"
+        : state.kind;
     function showChoice(index) {
       const picked = selectedShapes[index];
       const serviceName = () =>
@@ -1031,7 +1048,7 @@ export function onboarding({
       ${differences(picked.notes, esc)}
       ${Array.from(descendants(picked.fields)).some(({ f }) => f.choices) ? '<p class="sub">Text choices become part of the service. Check the allowed values before using these fields.</p>' : ""}
       <details class="q-scope"><summary>What should I check?</summary>
-        <p>Use Add limits under a text field to reject blanks. Open HTTP limit to cap the total request size.</p>
+        <p>A sample can’t tell you the allowed values or size limits. Use Add limits on a field to set these rules. Open HTTP limit to cap the total request size.</p>
         <p>Check access, formats, responses and business rules separately. Named fields reject extra properties. Sample values stay in this tab. You can undo the import.</p>
       </details>`;
       if (fromStart) {
@@ -1062,7 +1079,13 @@ export function onboarding({
             fields: state.fields,
             success: state.success,
             notes: state.notes,
-            ...(fromStart ? { name: state.name, kind: state.kind } : {}),
+            ...(fromStart
+              ? {
+                  name: state.name,
+                  kind: state.kind,
+                  choseGoal: state.choseGoal,
+                }
+              : {}),
           },
         };
         if (fromStart) {
@@ -1070,6 +1093,7 @@ export function onboarding({
           step = 1;
           state.name = serviceName();
           state.kind = kind;
+          state.choseGoal = true;
           state.path = picked.path || "";
         }
         state.success = picked.success ?? [];
@@ -1317,7 +1341,7 @@ export function onboarding({
     clear();
     summary();
     const id = ev.target.id;
-    if (/^f-(min|max|nonblank)-/.test(id)) {
+    if (/^f-(min|max|nonblank|choices)-/.test(id)) {
       const key = id.split("-").slice(2).join("-");
       const current = Array.from(descendants(state.fields)).find(
         ({ id }) => id === key,
@@ -1362,10 +1386,12 @@ export function onboarding({
     clear();
     read();
     if (action === "goal") {
+      state.choseGoal = true;
       if (state.kind === id) return;
       const prior = defaults(state.kind);
       if (
         !shapeBackup &&
+        !structured(state.fields) &&
         state.fields.length === 1 &&
         signature(state.fields) === signature(prior.fields)
       )

@@ -9,6 +9,7 @@ import {
   inspectBody,
   locateField,
   checkName,
+  choiceError,
 } from "../../internal/studio/web/blueprint.js";
 const checkBody = (...args) =>
   inspectBody(...args).map((issue) => issue.message);
@@ -256,6 +257,22 @@ test("request bodies keep only field names, types and structure", () => {
   assert.ok(checkName("constructor"));
   assert.ok(checkName("a".repeat(81)));
 });
+test("Only intentional, portable text choices can become API rules", () => {
+  assert.equal(choiceError(["Next day", "GC_1.7", "ground", "2"]), "");
+  assert.equal(choiceError(["x".repeat(64)]), "");
+  assert.match(choiceError(["a", "a"]), /only once/);
+  assert.match(
+    choiceError(Array.from({ length: 33 }, (_, i) => String(i))),
+    /1 to 32/,
+  );
+  for (const entry of ["", " a", "a ", "é", "drop/item", "a".repeat(65), 123])
+    assert.ok(choiceError([entry]));
+  const [sample] = readShape('{"service":"one"}', {
+    second: '{"service":"two"}',
+  });
+  assert.equal(sample.fields[0].choices, undefined);
+});
+
 test("Browser headers change neither the route nor the suggested request", () => {
   const request = '{"title":"local example","hours":3}';
   const base = readShape("curl /v1/repairs --json '" + request + "'");

@@ -346,6 +346,25 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await l("#close").click();
 
   await p.reload();
+  await choose("goal:records");
+  await choose("start-request");
+  await l("#q-source").fill('{"service":"overnight"}');
+  await l("#q-inspect").click();
+  assert.equal(await l("#q-goal").inputValue(), "records");
+  await l("#q-use").click();
+  await choose("restore");
+  await l("#q-name").fill("statuses");
+  await choose("next");
+  await l('[data-row="0"] .q-limits summary').click();
+  await l("#f-choices-0").fill("draft, active, closed");
+  await choose("back");
+  await choose("goal:webhook");
+  await choose("next");
+  assert.equal(await l("#f-choices-0").inputValue(), "draft, active, closed");
+  await l("#f-type-0").selectOption("integer");
+  await l("#f-type-0").selectOption("string");
+  assert.equal(await l("#f-choices-0").inputValue(), "");
+  await p.reload();
   await choose("start-request");
   await l("#q-file").setInputFiles(
     fileURLToPath(new URL("./testdata/shipping.yaml", import.meta.url)),
@@ -355,6 +374,21 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await l("#q-use").click();
   assert.equal(await l("#q-name").inputValue(), "shipments-intake");
   assert.equal(await l("#f-type-2").inputValue(), "objects");
+  assert.equal(
+    await l("#f-choices-0").inputValue(),
+    "ground, priority, overnight",
+  );
+  await l('[data-row="0"] .q-limits summary').click();
+  await l("#f-choices-0").fill("");
+  await l("#f-choices-0").fill("ground, priority, overnight");
+  await l("#f-in-1 > summary").click();
+  await l("[data-nested='1-1'] summary").click();
+  await l("#f-choices-1-1").fill("Berlin, ,Paris");
+  await l("#f-in-1 > summary").click();
+  await choose("next");
+  await l("#f-choices-1-1:focus").waitFor();
+  await l("#f-choices-1-1").fill("");
+  await l("#f-in-1 > summary").click();
   await l("#f-in-2 > summary").click();
   assert.equal(await l("#f-required-2-2").isChecked(), false);
   await l("#f-required-2-2").check();

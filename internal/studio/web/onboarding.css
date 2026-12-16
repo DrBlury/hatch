@@ -311,6 +311,9 @@ details.q-limits[open] summary {
 .q-limits .fields {
   padding-bottom: 8px;
 }
+.q-limits > .q-label {
+  margin: 6px 0 10px;
+}
 .q-limits .q-check {
   padding: 5px 0;
   font-size: 13px;

@@ -214,8 +214,27 @@ export async function guidedStart(p, click, ready, capture) {
   await fill("f-max-1", "10");
   assert.match(await l('[data-row="1"] summary').innerText(), /3 to 10/);
   await l("#f-required-1").uncheck();
+  await l('[data-row="0"] .q-limits summary').click();
+  await fill("f-choices-0", "Arrival, Arrival");
+  await l('[data-row="0"] .q-limits summary').click();
+  await choose("next");
+  await l("#f-choices-0:focus").waitFor();
+  assert.match(await l("#q-inline-error").innerText(), /only once/);
+  await fill("f-choices-0", "Arrival, Safety check, Other");
+  await fill("f-max-0", "4");
+  await choose("next");
+  await l("#f-max-0:focus").waitFor();
+  await fill("f-max-0", "");
   await review();
   assert.match(await l("#quick pre").textContent(), /"level":3/);
+  assert.match(await l("#quick pre").textContent(), /"title":"Arrival"/);
+  await l("#q-try summary").click();
+  await fill("q-body", '{"title":"Unexpected"}');
+  await choose("check");
+  assert.match(
+    await l("#q-feedback").innerText(),
+    /Arrival, Safety check, Other/,
+  );
   await choose("back");
   await choose("import");
   for (const [text, why] of [
