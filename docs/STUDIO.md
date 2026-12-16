@@ -58,6 +58,17 @@ Choose **Use my request** on the first screen. Under **What should this service 
 - Paste a **literal cURL POST** from a test. Strip credentials, custom headers and query parameters first. The importer takes the fixed path and the shape of one inline JSON body. It does not execute the command, expand variables, open referenced files or connect to its host. For example, `curl https://example.org/v2/repairs --json '{"machine":"Press 7","urgent":false}'` gives you `/v2/repairs`, a text field and a checkbox. If a command uses shell features, paste the JSON body instead.
 - Open an **OpenAPI 3 file** in JSON or YAML. Select one fixed POST path with an `application/json` request body. Studio brings across the path, field names, supported types, required flags and supported bounds. Unavailable operations have an explanation. You can paste an example body instead.
 
+- Open or drop **one HTTP request** in a `.http` or `.rest` file. A fixed path or a full HTTP address works. Put a blank line before the inline JSON body. When you select a file, Hatch reviews it immediately. With pasted text, choose **Review fields**.
+
+```http
+POST /v2/repairs HTTP/1.1
+Content-Type: application/json
+
+{"machine":"Press 7","urgent":false}
+```
+
+**Finding the request.** Run the app with test data. In your browser’s developer tools, open **Network** and submit a test form. Pick the POST and copy its JSON payload, or use **Copy as cURL** to keep the route. Remove query parameters, credentials, cookies and custom headers. Browser headers such as `Cache-Control`, `Priority` and `Connection` are discarded. The host, headers and sample values are never used as project settings. Check the path for private identifiers. For form-encoded data, design a JSON object and adapt the caller before trying the new service.
+
 ![Field review for a POST operation from an existing OpenAPI file](../assets/studio-request.png)
 
 Choose **Use these fields**. Review the types and bounds and add or remove fields. **Undo** restores your previous list and path. In **Topics · HTTP limit · Go settings**, optionally enter a message topic and destinations such as `audit.write, schedule.check`. Each destination receives its own copy.
@@ -77,7 +88,7 @@ The checker accepts one JSON object up to 512 KiB. It checks the reviewed fields
 <details>
 <summary>Supported request shapes and limits</summary>
 
-- A JSON object or a literal cURL POST with an optional second JSON body, or one OpenAPI 3 document in JSON or YAML. The total input limit is 512 KiB. Choose from up to 100 POST operations. Use a top-level `openapi:` key in YAML. YAML aliases and external references are unsupported. Local JSON pointers such as `#/components/schemas/Repair` work.
+- A JSON object or a literal HTTP or cURL POST with an optional second JSON body, or one OpenAPI 3 document in JSON or YAML. The total input limit is 512 KiB. Choose from up to 100 POST operations. Use a top-level `openapi:` key in YAML. YAML aliases and external references are unsupported. Local JSON pointers such as `#/components/schemas/Repair` work.
 - Start field names with a letter. Use letters, digits and underscores. Use strings for long identifiers. Put credentials in the service environment. A name check alone cannot detect sensitive data.
 - Use text, integers, decimal numbers, booleans, objects, lists of text and lists of objects. Name 1–32 fields per object, up to 64 fields across five levels. The service rejects extra keys on objects with named fields. Check this difference if your existing API allows additional properties. Use representative values for `null`. For empty lists, confirm text items or supply another example containing an item.
 - Supported bounds include inclusive numeric limits, string lengths and list sizes. Studio recognizes Hatch’s fixed `:nonblank` pattern and string enums with 1–32 distinct short choices. Choices become part of the service and its examples. Check **Review** for notes about formats and extra keys. Review other patterns, header requirements, response bodies and authentication separately. Composed schemas and unsupported field rules can make a POST unavailable.
@@ -113,7 +124,7 @@ hatch request /estimate-plans
 
 Look for HTTP 201 and a record with the submitted values under `data`. With **Keep records after restart** enabled, restart the service and run the second command again. The record should still be there.
 
-**How examples combine.** Start with a JSON object or a literal cURL POST. The second sample must be a JSON body for the same operation. The path comes from the first request. A field missing from a request or list item starts as optional. Whole numbers and decimal numbers widen to a decimal when both occur. Incompatible values need review. A field with `null` is different from an omitted field. Use the actual wire format your client can send. Special rules such as allowed values and maximum counts need an explicit schema or manual limits.
+**How examples combine.** Start with a JSON object or a literal HTTP or cURL POST. The second sample must be a JSON body for the same operation. The path comes from the first request. A field missing from a request or list item starts as optional. Whole numbers and decimal numbers widen to a decimal when both occur. Incompatible values need review. A field with `null` is different from an omitted field. Use the actual wire format your client can send. Special rules such as allowed values and maximum counts need an explicit schema or manual limits.
 
 ### Add a database, a queue and a cache later
 

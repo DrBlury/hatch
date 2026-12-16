@@ -730,6 +730,78 @@ function commandWords(text) {
   finish();
   return words;
 }
+// Read one literal POST, either as cURL or a request copied from an HTTP
+// client. Discard the authority and every header. Never resolve variables,
+// load referenced files or interpret a second request.
+function postPath(address) {
+  const match = /^(?:https?:\/\/([^/?#@\s\\]+))?(\/[^\s?#]*)$/i.exec(address);
+  if (!match || !checkPath(match[2]))
+    fail(
+      "Use a fixed path such as /repairs. Remove any query, embedded credentials and extra options.",
+    );
+  if (match[1]) {
+    try {
+      new URL(address);
+    } catch {
+      fail("Use a path like /repairs or a complete HTTP address.");
+    }
+  }
+  return match[2];
+}
+const browserHeader =
+  /^(?:accept(?:-language|-encoding)?|user-agent|origin|referer|sec-(?:ch-ua|fetch)(?:-[a-z0-9-]+)?|sec-gpc|dnt|host|connection|content-length|cache-control|pragma|priority|content-type):/i;
+function checkHeader(header) {
+  if (!browserHeader.test(header) || /[\r\n\0]/.test(header))
+    fail(
+      "Remove credentials, cookies and custom headers. Keep the POST path and JSON body.",
+    );
+  if (
+    /^content-type:/i.test(header) &&
+    !/^content-type:\s*application\/json\s*(?:;|$)/i.test(header)
+  )
+    fail(
+      "Only JSON requests are supported. Paste a JSON object or a POST with Content-Type application/json.",
+    );
+}
+
+// A .http file may start with a request label or comments. Leave YAML
+// comments alone unless the next line really is a request line.
+const leadingComments = /^(?:(?:#|\/\/)[^\r\n]*\r?\n\s*)*/;
+function requestStart(text) {
+  return text.trimStart().replace(leadingComments, "");
+}
+export function canCompareSamples(text) {
+  return (
+    /^\s*(?:\{|curl[\t ])/.test(text) || /^POST[\t ]/i.test(requestStart(text))
+  );
+}
+function httpShape(text, options) {
+  if (!/^POST[\t ]/i.test(text))
+    fail(
+      "Choose a POST request. To design a new POST from another method, paste just its JSON body.",
+    );
+  const source = text.replaceAll("\r\n", "\n");
+  const separator = /\n[ \t]*\n/.exec(source);
+  if (!separator)
+    fail("Leave a blank line between the POST headers and the JSON body.");
+  const lines = source.slice(0, separator.index).split("\n");
+  const line =
+    /^POST[ \t]+(\S+)(?:[ \t]+HTTP\/(?:1\.[01]|2(?:\.0)?|3))?[ \t]*$/i.exec(
+      lines.shift(),
+    );
+  if (!line || lines.length > 100)
+    fail(
+      "Use one POST with a path, optional headers, a blank line and a JSON object.",
+    );
+  const path = postPath(line[1]);
+  for (const header of lines) checkHeader(header);
+  const body = source.slice(separator.index + separator[0].length).trim();
+  if (!body.startsWith("{") || /^(?:###|POST[ \t])/im.test(body))
+    fail(
+      "Copy one POST at a time with its JSON body. Leave out file references and other requests.",
+    );
+  return [{ ...sample(decode(body), options), path }];
+}
 function curlShape(source, options) {
   const args = commandWords(source);
   let path = "",
@@ -763,20 +835,7 @@ function curlShape(source, options) {
     if (arg === "-H" || arg === "--header" || arg.startsWith("-H")) {
       const header =
         arg.startsWith("-H") && arg.length > 2 ? arg.slice(2) : next();
-      if (
-        !/^(?:accept(?:-language)?|user-agent|origin|referer|sec-[a-z-]+|content-type):/i.test(
-          header,
-        ) ||
-        /[\r\n]/.test(header)
-      )
-        fail(
-          "Remove credentials and custom headers first. Only the JSON body and path are needed.",
-        );
-      if (
-        /^content-type:/i.test(header) &&
-        !/^content-type:\s*application\/json\s*(?:;|$)/i.test(header)
-      )
-        limits();
+      checkHeader(header);
       continue;
     }
     if (
@@ -788,23 +847,18 @@ function curlShape(source, options) {
       if (!body.trimStart().startsWith("{")) limits();
       continue;
     }
+    if (
+      arg === "-b" ||
+      arg === "--cookie" ||
+      arg === "--user" ||
+      arg.startsWith("-u")
+    )
+      fail(
+        "Remove cookies and credentials first. You can paste just the JSON body.",
+      );
     if (path) limits();
     const address = arg === "--url" ? next() : arg;
-    const matched = /^(?:https?:\/\/([^/?#@\s\\]+))?(\/[^\s?#]*)$/i.exec(
-      address,
-    );
-    if (!matched || !checkPath(matched[2]))
-      fail(
-        "Use a fixed path such as /repairs. Remove any query, embedded credentials and extra cURL options.",
-      );
-    if (matched[1]) {
-      try {
-        new URL(address);
-      } catch {
-        limits();
-      }
-    }
-    path = matched[2];
+    path = postPath(address);
   }
   if (!body || !path) limits();
   return [{ ...sample(decode(body), options), path }];
@@ -814,11 +868,16 @@ function curlShape(source, options) {
 // Return selectable results only. Drop the source document immediately.
 export function readShape(text, { second = "", textLists = false } = {}) {
   const options = { second, textLists };
-  if (second && new TextEncoder().encode(text + second).length > 512 * 1024)
-    fail("Keep both requests together under 512 KB.");
+  if (new TextEncoder().encode(text + second).length > 512 * 1024)
+    fail(
+      second
+        ? "Keep both requests together under 512 KB."
+        : "Use a request or OpenAPI document up to 512 KB.",
+    );
+  const start = requestStart(text);
+  if (/^(?:POST|PATCH|PUT|GET|DELETE|HEAD|OPTIONS)[ \t]/i.test(start))
+    return httpShape(start, options);
   if (/^\s*curl[\t ]/.test(text)) {
-    if (new TextEncoder().encode(text).length > 512 * 1024)
-      fail("Use one cURL command under 512 KB.");
     return curlShape(text.trim(), options);
   }
   const data = decode(text);

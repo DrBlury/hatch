@@ -24,14 +24,14 @@ go install github.com/drblury/hatch/cmd/hatch@main
 hatch studio
 ```
 
-**Already have an app?** Choose **Use my request** on the first screen. Paste a test JSON body, a literal cURL POST or open an OpenAPI file. Keep **Receive a webhook** to process requests in the background. Choose **Save and edit records** to keep submissions. Try your own data under **Review service → Check a JSON body**. [Save data from an existing form](docs/STUDIO.md#save-data-from-a-form) or [walk through a shipment with two items](docs/STUDIO.md#review-a-nested-request).
+**Already have an app?** Choose **Use my request** on the first screen. Paste a JSON body or a POST in HTTP or cURL format. You can also drop in an OpenAPI file. Keep **Receive a webhook** to process requests in the background. Choose **Save and edit records** to keep submissions. Try your own data under **Review service → Check a JSON body**. [Save data from an existing form](docs/STUDIO.md#save-data-from-a-form) or [walk through a shipment with two items](docs/STUDIO.md#review-a-nested-request).
 
 [![Hatch Studio with a webhook selected beside an existing Go module](assets/studio-start.png)](docs/STUDIO.md#start-with-your-own-service)
 
 | If your app needs to… | Choose | What you supply |
 | --- | --- | --- |
 | Keep and edit data | Save and edit records | A name is enough. Rename the suggested `title` field or use your own JSON. |
-| Process a POST in the background | Receive a webhook | Keep the default path or [reuse a request](docs/STUDIO.md#use-a-request-from-your-app) from JSON, a cURL POST or OpenAPI. |
+| Process a POST in the background | Receive a webhook | Keep the default path or [reuse a request](docs/STUDIO.md#use-a-request-from-your-app) from JSON, a POST or OpenAPI. |
 | Consume and forward events | Process messages | Enter one topic or several separated by commas. Each can receive JSON from a local HTTP client. |
 
 In local Studio choose **Review service** and **Create service**. Start `hatch dev` in the new folder. When the [console](docs/CHARM_INTEGRATION.md#test-a-request) says **running**, press `t` to review a sample, then `Enter` to send it once. After a published message, press `f` to see the handlers for this request. The console uses the local keys for you.

@@ -159,6 +159,41 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await l("#launch-studio").waitFor();
   await l("#dismiss").click();
   await choose("start-request");
+  await l("#q-find-request summary").click();
+  assert.match(await l("#q-find-request").innerText(), /Copy as cURL/);
+  const postFile = (name, headers = "") => ({
+    name,
+    mimeType: "text/plain",
+    buffer: Buffer.from(
+      "### Create a shift\r\nPOST /sites/shifts HTTP/1.1\r\nHost: test.invalid\r\n" +
+        headers +
+        'Content-Type: application/json\r\n\r\n{"start":10,"operator":"private-test-value"}',
+    ),
+  });
+  const drop = (files) => l("#q-source").drop({ files });
+  await drop([postFile("one.rest"), postFile("two.http")]);
+  await l("#q-failed").filter({ hasText: "one file" }).waitFor();
+  await drop(
+    postFile("blocked.http", "Authorization: Bearer private-test-value\r\n"),
+  );
+  await l("#q-failed").filter({ hasText: "Remove credentials" }).waitFor();
+  assert.doesNotMatch(await l("#q-failed").innerText(), /private-test-value/);
+  await drop(postFile("request.http", "Pragma: no-cache\r\n"));
+  await l("#q-use").waitFor();
+  assert.match(await l("#q-proposal").innerText(), /POST \/sites\/shifts/);
+  await l("#q-edit-source").click();
+  await l("#q-add-example").click();
+  await l("#q-another").fill('{"start":9}');
+  await l("#q-inspect").click();
+  assert.match(await l("#q-shape").innerText(), /operator · Text · optional/);
+  await l("#q-use").click();
+  assert.equal(await l("#q-path").inputValue(), "/sites/shifts");
+  assert.doesNotMatch(
+    await l("#quick").innerText(),
+    /private-test-value|test.invalid/,
+  );
+  await choose("restore");
+  await choose("start-request");
   await l("#q-source").fill('{"operator":"private-test-value"}');
   await l("#q-inspect").click();
   await l("#q-use").click();

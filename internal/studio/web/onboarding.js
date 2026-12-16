@@ -1,6 +1,7 @@
 import {
   kinds,
   readShape,
+  canCompareSamples,
   EmptyLists,
   checkName,
   checkPath,
@@ -312,7 +313,7 @@ export function onboarding({
   function entry() {
     return `<p class="q-desc">${portable ? "Pick a job and give it a name. Download the Go source when you’re ready." : "Choose what it should do first. You can change the stack later."}</p>
   ${catalog.existing_module ? `<div class="q-module">${icon("folder")}<p><b>Go module found in ${esc(catalog.folder)}/</b><br>Build a separate service in a new subfolder. Your current code stays in place. You can reuse the fields from an existing request.</p></div>` : ""}
-  <div class="q-start-from">${btn("start-request", icon("file") + "Use my request", "link")}<span>Build from JSON, cURL or OpenAPI</span></div>
+  <div class="q-start-from">${btn("start-request", icon("file") + "Use my request", "link")}<span>JSON, HTTP, cURL or OpenAPI</span></div>
   <div class="q-goals" role="group" aria-label="What should the service do?">
   ${Object.entries(goals)
     .map(([id, [title, body, symbol]]) =>
@@ -478,7 +479,7 @@ export function onboarding({
       : (rec
           ? "Choose what each saved record contains."
           : "Describe the JSON your service should receive.") +
-        " Keep the suggested field or use JSON, cURL or OpenAPI from an app.";
+        " Keep the suggested field or bring a request from your app.";
     return `<p class="q-desc">${introduction}</p>
    <div class="panel q-editor">${direct ? naming() : ""}${path}
    <div class="row"><h2>Fields</h2>${btn("import", icon("file") + "Use my request", "link")}</div>
@@ -915,12 +916,17 @@ export function onboarding({
     dialog(
       "Use my request",
       `<div id="q-import" tabindex="0" role="region" aria-label="Request details">
-    <div id="q-paste"><p>${fromStart ? "Start a separate service. " : ""}Paste a JSON object or a cURL POST, or open an OpenAPI 3 file (JSON or YAML). Use test data. Remove credentials first.</p>
+    <div id="q-paste"><p>${fromStart ? "Start a separate service. " : ""}Paste JSON or a POST request, or drop in an OpenAPI 3 file. Use test data and remove credentials first.</p>
+    <details class="q-scope" id="q-find-request"><summary>Where do I find a request?</summary>
+      <p><b>Browser</b> · Open the Network panel in developer tools. Submit a test form. Pick the POST and copy its JSON payload or use Copy as cURL. Remove tokens, cookies and query parameters.</p>
+      <p><b>HTTP client</b> · Copy one POST, a blank line and its JSON body. You can also open a <code>.http</code> or <code>.rest</code> file.</p>
+      <p><b>API specification</b> · Open an OpenAPI 3 file in JSON or YAML. Choose the POST your app uses.</p>
+    </details>
     <div class="q-file"><label class="label" for="q-source">Request or OpenAPI document</label>
     <button class="link" id="q-choose" type="button">${icon("folder")}Open file</button>
-    <input type="file" id="q-file" accept=".json,.yml,.yaml,application/json,application/yaml,text/yaml" hidden></div>
-    <textarea id="q-source" spellcheck="false" autocomplete="off" placeholder='{"machine":"Press 7","hours":2,"urgent":false}'></textarea>
-    <p class="hint">Only field rules, including text choices, and the chosen path go into the plan. Sample values stay in this tab.</p>
+    <input type="file" id="q-file" accept=".json,.yml,.yaml,.http,.rest,.curl,.txt,application/json,application/yaml,text/yaml" hidden></div>
+    <textarea id="q-source" aria-describedby="q-privacy" spellcheck="false" autocomplete="off" placeholder='{"machine":"Press 7","hours":2,"urgent":false}'></textarea>
+    <p class="hint" id="q-privacy">Only field rules, including text choices, and the path go into the plan. Sample values stay in this tab. Hatch never sends the request.</p>
     <button class="link" id="q-add-example" type="button" aria-controls="q-second" hidden>${icon("plus")}Add a second example</button>
     <div id="q-second" hidden>
       <div class="q-file"><label class="label" for="q-another">Second request body</label>
@@ -949,7 +955,7 @@ export function onboarding({
       inspect = $("q-inspect");
     function reset() {
       revision++;
-      add.hidden = !second.hidden || !/^\s*(?:\{|curl[\t ])/.test(source.value);
+      add.hidden = !second.hidden || !canCompareSamples(source.value);
       $("q-text-lists")?.remove();
       selectedShapes = null;
       choices.hidden = true;
@@ -1004,7 +1010,7 @@ export function onboarding({
         state.name.trim() || intakeName(picked.path, kind);
       const message = picked.example
         ? (picked.path
-            ? `Use POST ${esc(picked.path)}. The command stays in this tab and never runs. `
+            ? `Use POST ${esc(picked.path)}. The request stays in this tab. `
             : "") +
           "Check required fields. Fields missing from some items start as optional."
         : "This replaces the path and fields. You can undo it.";
@@ -1147,12 +1153,35 @@ export function onboarding({
       $("q-import").scrollTop = 0;
     }
     choose.onclick = () => file.click();
-    file.onchange = async () => {
-      const chosen = file.files[0];
+    file.onchange = () => openSource(file.files[0]);
+    const area = $("q-import");
+    area.ondragover = (event) => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      area.classList.add("q-dropping");
+    };
+    area.ondragleave = (event) => {
+      if (!area.contains(event.relatedTarget))
+        area.classList.remove("q-dropping");
+    };
+    area.ondrop = (event) => {
+      area.classList.remove("q-dropping");
+      const files = event.dataTransfer?.files;
+      if (!files?.length) return;
+      event.preventDefault();
+      if (files.length !== 1) {
+        reset();
+        return failed(
+          "Drop one file. Use Add a second example to compare two request bodies.",
+        );
+      }
+      openSource(files[0]);
+    };
+    async function openSource(chosen) {
       if (!chosen) return;
-      removeExample();
       file.value = "";
-      source.value = "";
+      reset();
       if (chosen.size > 512 * 1024)
         return failed("Choose a file up to 512 KB.");
       choose.disabled = true;
@@ -1160,7 +1189,9 @@ export function onboarding({
       try {
         const data = await chosen.text();
         if (revision !== start) return;
+        removeExample();
         source.value = data;
+        $("q-find-request").open = false;
         inspectSource();
       } catch {
         if (revision === start) {
@@ -1168,7 +1199,7 @@ export function onboarding({
           failed("Could not read the file. Try pasting the request instead.");
         }
       }
-    };
+    }
     inspect.onclick = () => inspectSource();
     source.focus();
   }

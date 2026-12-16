@@ -256,6 +256,92 @@ test("request bodies keep only field names, types and structure", () => {
   assert.ok(checkName("constructor"));
   assert.ok(checkName("a".repeat(81)));
 });
+test("Browser headers change neither the route nor the suggested request", () => {
+  const request = '{"title":"local example","hours":3}';
+  const base = readShape("curl /v1/repairs --json '" + request + "'");
+  const headers = [
+    "Host: internal.invalid:8501",
+    "Content-Type: application/json; charset=utf-8",
+    "Content-Length: 35",
+    "Origin: https://internal.invalid",
+    "Connection: keep-alive",
+    "Accept-Encoding: gzip, deflate",
+    "accept-language: en",
+    "sec-fetch-site: same-origin",
+    "sec-ch-ua-platform: Linux",
+    "Pragma: no-cache",
+    "Cache-Control: no-cache",
+    "priority: u=1, i",
+  ];
+  const copied = [
+    "curl 'https://internal.invalid:8501/v1/repairs'",
+    ...headers.map((h) => "-H '" + h + "'"),
+    "--data-raw '" + request + "'",
+  ].join(" \\\n");
+  assert.deepEqual(readShape(copied), base);
+  const input = ["POST /v1/repairs HTTP/1.1", ...headers, "", request];
+  for (const sep of ["\n", "\r\n"])
+    assert.deepEqual(readShape(input.join(sep)), base);
+  const file =
+    "### Repair\nPOST https://internal.invalid/v1/repairs\nContent-Type: application/json\n\n" +
+    request;
+  assert.deepEqual(readShape(file), base);
+  const [merged] = readShape(file, { second: '{"hours":1}' });
+  assert.equal(merged.fields[0].required, false);
+  assert.equal(merged.path, "/v1/repairs");
+  assert.doesNotMatch(JSON.stringify(merged), /internal|local example|8501/);
+});
+
+test("An HTTP import takes one fixed, credential-free JSON POST", () => {
+  const data = '{"hours":3}';
+  for (const h of [
+    "Authorization: Bearer private-sentinel",
+    "Cookie: private-sentinel",
+    "Proxy-Authorization: private-sentinel",
+    "X-Custom: private-sentinel",
+    "X-API-Key: private-sentinel",
+    "Content-Type: application/x-www-form-urlencoded",
+    "Transfer-Encoding: chunked",
+    "Referer: ok\rAuthorization: private-sentinel",
+    "Host: another.invalid\n private-sentinel",
+  ]) {
+    for (const src of [
+      "POST /work HTTP/1.1\n" + h + "\n\n" + data,
+      "curl /work -H '" + h + "' --json '" + data + "'",
+    ]) {
+      assert.throws(
+        () => readShape(src),
+        (e) => !e.message.includes("private-sentinel"),
+      );
+    }
+  }
+  for (const bad of [
+    "GET /jobs HTTP/1.1\n\n" + data,
+    "PATCH /jobs HTTP/1.1\n\n" + data,
+    "POST /jobs\n" + data,
+    "POST /jobs HTTP/1.1\n\n< ./source.json",
+    "POST /jobs\n\n" + data + "\n### next\nPOST /more\n\n" + data,
+    "POST /jobs\n\n" + data + "\n" + data,
+    "POST /work?x=private-sentinel\n\n" + data,
+    "POST /teams/{{id}}\n\n" + data,
+    "POST https://private-sentinel@host/work\n\n" + data,
+    "POST /work\n\n" + '{"hours":2,"hours":4}',
+    "POST /work\n\n" + '{"token":"private-sentinel"}',
+  ])
+    assert.throws(
+      () => readShape(bad),
+      (e) => !e.message.includes("private-sentinel"),
+    );
+  assert.throws(
+    () =>
+      readShape("POST /work\n\n" + '{"note":"' + "a".repeat(512 * 1024) + '"}'),
+    /512/,
+  );
+  assert.throws(
+    () => readShape("POST /work\n\n" + data + "\n###\nPOST /more\n\n" + data),
+    /one POST/i,
+  );
+});
 test("cURL imports a literal POST path and shape without contacting the source", () => {
   const [item] = readShape(`curl 'https://private.example.org/v2/sites' \\
    -H 'content-type: application/json' --request POST \\

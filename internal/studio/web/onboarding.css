@@ -443,6 +443,12 @@ details.q-limits[open] summary {
   margin: 0 -4px;
   scroll-padding: 7px;
 }
+#q-import.q-dropping {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+  background: var(--wash);
+  border-radius: 8px;
+}
 #q-submit button {
   width: 100%;
   min-height: 44px;
