@@ -12,7 +12,39 @@ installControls();
 const go = "go run github.com/drblury/hatch/cmd/hatch@main";
 const unavailable =
   "This browser couldn’t run the local generator. Use a recent browser with WebAssembly or open How to run for local Studio.";
-function render(_action, { create }) {
+// The form is usable while the browser is still parsing the embedded engine.
+// Never send a partial runtime to the worker or replace a draft on completion.
+function waitForGenerator() {
+  const panel = $("preparing");
+  return new Promise((resolve) => {
+    const ready = () => {
+      // Escape or "Keep editing" can close the dialog just before the
+      // DOMContentLoaded event. In that case the close event wins.
+      if (panel.open) panel.close("ready");
+    };
+    panel.returnValue = "";
+    panel.addEventListener(
+      "close",
+      () => {
+        document.removeEventListener("DOMContentLoaded", ready);
+        resolve(panel.returnValue === "ready");
+      },
+      { once: true },
+    );
+    $("resume-edit").onclick = () => panel.close("edit");
+    document.addEventListener("DOMContentLoaded", ready, { once: true });
+    panel.showModal();
+  });
+}
+
+async function render(_action, { create }) {
+  if (document.readyState === "loading" && !(await waitForGenerator()))
+    return { cancelled: true };
+  if (!$("complete"))
+    return {
+      issue:
+        "The generator download was interrupted. Check your connection and reopen the page to try again.",
+    };
   return new Promise((resolve) => {
     let worker, timer;
     const finish = (result) => {

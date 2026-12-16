@@ -28,6 +28,17 @@ footer a:is(:hover, :focus-visible) {
 #quick:not(:has(.q-body)) pre {
   margin-top: 18px;
 }
+@media (scripting: none) {
+  #loading {
+    display: none;
+  }
+}
+#preparing {
+  width: min(430px, 94vw);
+}
+#preparing button {
+  width: 100%;
+}
 #modal .code h3 {
   font-weight: 620;
 }

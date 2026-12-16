@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { unzipSync } from "fflate";
 import { load } from "js-yaml";
+import { once } from "node:events";
+import { createServer } from "node:http";
 
 const env = { ...process.env, GOWORK: "off" };
 async function compare(hatch, dir, file, recipe) {
@@ -52,6 +54,68 @@ async function compare(hatch, dir, file, recipe) {
   }
   assert.deepEqual(Object.keys(tree).sort(), keys.sort());
   return bytes("README.md").toString("utf8");
+}
+
+// Send only the HTML and editor first. The heavy engine may still be in
+// flight when someone on a slower connection reaches the second step.
+export async function testStreaming(t, browser, pagePath) {
+  const page = await readFile(pagePath);
+  const split = page.indexOf('<script id="runtime"');
+  assert(
+    split > 0 && split < page.length / 10,
+    "editor is too far into the page",
+  );
+  assert(page.indexOf("</script>") < split, "engine blocks the editor");
+  const ctx = await browser.newContext({
+    viewport: { width: 360, height: 640 },
+    reducedMotion: "reduce",
+  });
+  const errors = [];
+  let release;
+  const server = createServer((req, res) => {
+    if (req.url !== "/" || req.method !== "GET") {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Length": page.length,
+    });
+    res.write(page.subarray(0, split));
+    release = () => res.end(page.subarray(split));
+  });
+  t.after(async () => {
+    await ctx.close();
+    server.closeAllConnections();
+    server.close();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(15000);
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text().slice(0, 130));
+  });
+  await p.goto("http://127.0.0.1:" + server.address().port, {
+    waitUntil: "commit",
+  });
+  const l = (s) => p.locator(s);
+  await l("#q-name").fill("Workshop Logs");
+  await l("#q-next").click();
+  await l("#f-name-0").fill("part");
+  assert.equal(await l("#runtime").count(), 0);
+  await l("#q-next").click();
+  await l("#resume-edit").click();
+  await l("#q-next:focus").waitFor();
+  assert.equal(await l("#f-name-0").inputValue(), "part");
+  await l("#f-name-0").fill("part_name");
+  await l("#q-next").click();
+  await l("#preparing[open]").waitFor();
+  release();
+  await l("#q-next").filter({ hasText: "Download ZIP" }).waitFor();
+  assert.match(await l(".q-review").innerText(), /part_name/);
+  assert.deepEqual(errors, []);
 }
 
 export async function testStarter(t, browser, hatch, pagePath) {

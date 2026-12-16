@@ -21,6 +21,8 @@ go run github.com/drblury/hatch/cmd/hatch@main dev
 
 4. Copy the first request shown after download. Run it in a second terminal in the same directory once the service is ready. A successful record creation returns HTTP 201. For a webhook expect HTTP 202. Press `Tab` in the dev console for addresses and `q` to stop. If you disabled HTTP, the suggested `try` command runs in isolation.
 
+The editor loads first. On a slow connection you can already choose fields and topics while the generator downloads. If you request a review early, wait for the preview or choose **Keep editing**. Your input stays in the current tab.
+
 The generator runs in a local WebAssembly worker. It uses no remote API. The browser can generate a project from a saved copy of the page while offline. Go may need the network for modules and the CLI at startup. The generated project has a blank `.env.example`. The first `dev` run picks ports and creates private credentials on this machine.
 
 **Already using a broker or database?** Choose **Save hatch.yaml for Studio**. Run `hatch studio` in a parent folder and open the YAML file. Select the integration, review and generate a new folder. A source project ZIP is meant to be extracted. Use its `hatch.yaml` for Studio, or a [contract bundle](BUNDLES.md) to share interfaces separately.

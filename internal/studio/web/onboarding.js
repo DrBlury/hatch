@@ -848,6 +848,10 @@ export function onboarding({
         (apply ? "Create service" : "Review service") + icon("right");
       $("q-progress").textContent = "";
     }
+    if (portable && result.cancelled) {
+      $("q-next").focus();
+      return;
+    }
     if (
       result.issue ||
       !(apply

@@ -1,5 +1,5 @@
 import { buildStarter } from "./build-starter.js";
-import { testStarter } from "./starter.js";
+import { testStarter, testStreaming } from "./starter.js";
 import { testStudio } from "./studio.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -536,6 +536,7 @@ test("generated monitoring and API pages", async (t) => {
       }
       const browser = await engines[name].launch(options);
       t.after(() => browser.close());
+      await t.test("Editor before the download completes", (t) => testStreaming(t, browser, starter));
       await t.test("Offline source generator", (t) => testStarter(t, browser, hatch, starter));
       for (const width of [1440,320]) {
         await t.test("Studio "+width+"px", t=>testStudio(t,browser,hatch,name,width));
