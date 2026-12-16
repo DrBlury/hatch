@@ -124,7 +124,7 @@ Start `hatch dev` and wait for **running**. Press `o` to open the generated API 
 
 Check the project name and the method and path. On a protected route, copy only the value after `HATCH_API_TOKEN=` in this service’s private `.env`. Use **Fields** to change one value or **JSON** to paste your own body. Select **Send request** once and read **Response**. HTTP 202 signals acceptance. Use **Open receipt** or **Open Live flow** when offered to check what happened next.
 
-If the page does not open, press `Tab`. The **API explorer** address is available for services with the API and documentation enabled. A saved port can belong to another project. Check the service name before pasting a key. [Move to a free port](STUDIO.md#work-alongside-a-service-that-is-already-running) if needed.
+If the page does not open, press `Tab` to see [your running service’s addresses](../assets/dev-addresses.png). The **API explorer** address is available for services with the API and documentation enabled. A saved port can belong to another project. Check the service name before pasting a key. [Move to a free port](STUDIO.md#work-alongside-a-service-that-is-already-running) if needed.
 
 ### Test a request
 
@@ -146,7 +146,7 @@ The console contacts the local API and reads events with the separate reader cre
 
 - `hatch --no-motion` or `HATCH_NO_MOTION=1` disables the moving illustration, animated progress, cursor blink and spinner. `--no-color` and `NO_COLOR=1` turn off color.
 - `hatch tui` explicitly opens the builder. Redirecting plain `hatch` prints help. For automation, pass flags, use `--interactive=false` and add `--dry-run` to preview generator changes.
-- `hatch dev --plain` streams the service's original output. Add `--watch=false` to run once. Redirected development sessions automatically use plain output.
+- `hatch dev --plain` prints the configured local addresses on startup and streams the service's original output. Add `--watch=false` to run once. Redirected development sessions automatically use plain output.
 - `hatch scenarios --json`, `hatch templates --json`, `hatch integrations --json` and `hatch inspect --json` are suitable for scripts. Use `hatch completion --help` for shell integration.
 
 ## Implementation

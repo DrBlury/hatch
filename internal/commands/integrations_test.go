@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/drblury/hatch/internal/scaffold"
+	"github.com/drblury/hatch/internal/serviceconfig"
 )
 
 func TestIntegrationFlags(t *testing.T) {
@@ -21,8 +23,27 @@ func TestIntegrationFlags(t *testing.T) {
 		t.Fatalf("catalog: %v", items)
 	}
 	t.Setenv("HATCH_MAILPIT_PORT", "8205")
+	const prometheus = "HATCH_PROMETHEUS_PORT"
+	t.Setenv(prometheus, "")
+	if err := os.Unsetenv(prometheus); err != nil {
+		t.Fatal(err)
+	}
 	out := runCLI(t, "init", "bench", "--template", "orders", "--database", "postgres", "--kv", "redis", "--with-kv-api", "--tools", "adminer,mailpit", "--tools", "grafana,redis-commander", "--skip-tidy")
-	for _, want := range []string{"hatch dev --deps", "http://localhost:8205", "http://localhost:9091"} {
+	// 9091 can already belong to another project. Check the portable
+	// default separately from the address Hatch saved on this host.
+	defaults, err := serviceconfig.ReadEnv("bench/.env.example")
+	if err != nil || defaults[prometheus] != "9091" {
+		t.Fatal("expected the default Prometheus port in .env.example")
+	}
+	values, err := serviceconfig.ReadEnv("bench/.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(values[prometheus])
+	if err != nil || port < 1 || port > 65535 {
+		t.Fatal("missing local Prometheus port")
+	}
+	for _, want := range []string{"hatch dev --deps", "http://localhost:8205", "http://localhost:" + values[prometheus] + "/"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("want %q in %s", want, out)
 		}

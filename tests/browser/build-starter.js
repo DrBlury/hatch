@@ -13,7 +13,7 @@ import { gzipSync } from "node:zlib";
 // has cached an earlier main, or a team reopens the HTML months later.
 // Update after publishing CLI support for any new recipe syntax.
 export const starterModule =
-  "github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216120049-cb4ae1710903";
+  "github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216125935-586eea78f84b";
 
 const root = resolve(import.meta.dirname, "../..");
 const app = join(root, "tools/starter");
