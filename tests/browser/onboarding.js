@@ -64,6 +64,51 @@ export async function reopenRequest(p, previous) {
   assert.deepEqual(result, { kept: true, replaced: true, cleared: true });
 }
 
+// The first Tab from the second step can take a borrowed shape straight
+// to preview. Leave every field reachable to someone who keeps tabbing.
+export async function keyboardReview(p, action) {
+  const name = p.context().browser().browserType().name();
+  const tab =
+    name === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+  const visible = (el) => {
+    const b = el.getBoundingClientRect();
+    return (
+      b.top >= 0 &&
+      b.bottom <= innerHeight &&
+      el.contains(
+        document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2),
+      )
+    );
+  };
+  await p.locator("#q-heading:focus").waitFor();
+  const review = p.getByRole("button", { name: "Review service", exact: true });
+  assert.equal(
+    await review.getAttribute("aria-keyshortcuts"),
+    "Control+Enter Meta+Enter",
+  );
+  assert.ok(
+    await review.evaluate(visible),
+    "Review service is outside the viewport",
+  );
+  await p.keyboard.press(tab);
+  const skip = p.getByRole("button", { name: "Skip to review" });
+  assert.ok(
+    await skip.evaluate((el) => el === document.activeElement),
+    "Tab must offer review without traversing each input",
+  );
+  assert.ok(
+    await skip.evaluate(visible),
+    "The focused shortcut must be visible",
+  );
+  await p.keyboard.press("Enter");
+  await p.locator("#q-next").filter({ hasText: action }).waitFor();
+  assert.equal(await skip.count(), 0);
+  assert.equal(
+    await p.locator("#q-next").getAttribute("aria-keyshortcuts"),
+    null,
+  );
+}
+
 export async function guidedStart(p, click, ready, capture) {
   const { l, choose, value, fill, review } = controls(p);
   // One required decision beyond the initial goal. No options or syntax
@@ -152,7 +197,7 @@ export async function guidedStart(p, click, ready, capture) {
   assert.equal(await value("f-type-0"), "objects");
   assert.equal(await l("#f-required-0-1").isChecked(), false);
   assert.equal(await l("#f-required-1").isChecked(), false);
-  await review();
+  await keyboardReview(p, "Create service");
   assert.match(await l("#q-checks").innerText(), /Both examples fit/);
   await choose("back");
   // The second list item omits gift. Requiring it would reject that client.
@@ -379,10 +424,11 @@ export async function guidedStart(p, click, ready, capture) {
   await choose("next");
   await fill("q-topics", "audit.web, audit.app");
   await fill("q-forward", "audit.web");
-  await choose("next");
+  await l("#q-forward").press("Control+Enter");
   await l("#q-forward:focus[aria-invalid=true]").waitFor();
   await fill("q-forward", "alerts.send, history.store");
-  await review();
+  await l("#q-forward").press("Meta+Enter");
+  await l("#q-next").filter({ hasText: "Create service" }).waitFor();
   assert.match(
     await l("#quick pre").textContent(),
     /hatch request POST \/events\/audit.web /,

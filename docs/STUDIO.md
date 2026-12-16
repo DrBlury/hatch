@@ -43,6 +43,8 @@ Use the three-step guide in an empty folder or inside an application you already
 2. **Choose fields** for HTTP data or **Choose topics** for a worker. Leave the suggested values in place for a first run. Open the extra settings only to change topics, the Go module path or dependency downloads.
 3. **Review service.** Check the path, fields, handlers, storage and first command. You can go back without losing edits. **Create service** writes the new folder and a private `.env` with fresh keys. The guide asks Hatch to find available ports.
 
+**Want to keep the suggested fields?** On the second step, choose **Review service** at the bottom. Using a keyboard, press Tab from the heading and Enter on **Skip to review**. Use Option-Tab if the browser skips buttons on a Mac. While editing a field, you can also press Ctrl+Enter or Command+Enter. Hatch still checks the fields before previewing. Creating the service or downloading the ZIP takes a separate action.
+
 **Full builder** takes your current choices into the detailed editor. If you open it before naming a service, it begins with the minimal template. **Guided setup** restores the last guided choices. It asks before dropping changes made in the full builder.
 
 ### Save records with one input

@@ -951,12 +951,13 @@ export function onboarding({
     ${portable ? btn("help", icon("terminal") + "How to run", "link") : btn("advanced", icon("settings") + "Full builder", "link")}
    </div>
    <h1 id="q-heading" tabindex="-1">${titles[step]}</h1>
+   ${step === 1 ? btn("skip-edit", "Skip to review", "skip q-skip") : ""}
    ${step === 1 && comparison ? `<div id="q-rechecking" class="q-loaded"><p>You expect this body to be ${comparison.expectValid ? "accepted" : "rejected"}. Choose <b>Review and retest</b> to check it again.</p>${btn("forget", "Forget test", "link")}</div>` : ""}
    ${step === 0 ? entry() : step === 1 ? routing() : review()}
    <div id="q-issue" role="alert" hidden></div>
    <div class="actions">
      ${step ? btn("back", icon("left") + "Back", "link") : `<span class="q-hint">${icon("lock")}${portable ? "Built in this tab. No uploads." : "Nothing is written until you confirm."}</span>`}
-     ${btn("next", next + icon(portable && step === 2 ? "download" : "right"), "primary", 'id="q-next"')}
+     ${btn("next", next + icon(portable && step === 2 ? "download" : "right"), "primary", step === 1 ? 'id="q-next" aria-keyshortcuts="Control+Enter Meta+Enter" title="Review with Ctrl+Enter or Command+Enter"' : 'id="q-next"')}
    </div>
    ${portable && step === 2 ? `<div class="q-secondary">${btn("recipe", icon("file") + "Save hatch.yaml for Studio", "link")}</div>` : ""}
    ${step === 0 && !portable ? `<div class="q-secondary">${btn("library", icon("stack") + "Browse examples", "link")}${btn("open", icon("folder") + "Open recipe or ZIP", "link")}${catalog.local ? btn("settings", "Local settings", "link") : ""}</div>` : ""}
@@ -1631,7 +1632,7 @@ export function onboarding({
   // A sticky review button must not obscure keyboard focus. Some engines
   // skip scroll margins when tabbing, or when we replace a changed select.
   function showControl(input) {
-    if (!input.closest(".q-editor, #q-extra") || !compact()) return;
+    if (!input.closest(".q-editor, .q-worker, #q-extra")) return;
     const actions = root.querySelector(".actions");
     if (getComputedStyle(actions).position !== "sticky") return;
     const box = input.getBoundingClientRect();
@@ -1681,11 +1682,21 @@ export function onboarding({
   });
   root.addEventListener("keydown", (ev) => {
     if (
-      ev.key === "Enter" &&
-      !ev.isComposing &&
-      !ev.repeat &&
-      ev.target.id === "q-name"
-    ) {
+      ev.key !== "Enter" ||
+      ev.isComposing ||
+      ev.repeat ||
+      ev.defaultPrevented
+    )
+      return;
+    // The shortcut only previews. Leave the final create or download
+    // action and the JSON comparison editor under the user's control.
+    const review =
+      step === 1 &&
+      (ev.ctrlKey || ev.metaKey) &&
+      !ev.altKey &&
+      !ev.shiftKey &&
+      ev.target.matches("input, select, textarea");
+    if (ev.target.id === "q-name" || review) {
       ev.preventDefault();
       $("q-next").click();
     }
@@ -1713,7 +1724,8 @@ export function onboarding({
       root
         .querySelector('[data-quick="goal:' + id + '"]')
         .focus({ preventScroll: true });
-    } else if (action === "next") next();
+    } else if (action === "next" || (action === "skip-edit" && step === 1))
+      next();
     else if (action === "forget") {
       comparison = null;
       $("q-rechecking").remove();

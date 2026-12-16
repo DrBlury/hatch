@@ -39,6 +39,12 @@
 .q-walkthrough:is(:hover, :focus-visible) {
   text-decoration-color: currentColor;
 }
+.q-skip:focus {
+  position: fixed;
+  top: 10px;
+  min-width: min(190px, 85vw);
+  border: 1px solid var(--stroke);
+}
 #q-heading:focus {
   outline: none;
 }
@@ -282,14 +288,16 @@ details.q-row[open] > summary b {
   color: var(--accent);
 }
 @media (min-height: 440px) {
-  #quick .q-body:has(details.q-row) .actions {
+  #quick .q-body:has(.q-editor, .q-worker) .actions {
     background: var(--bg);
     position: sticky;
     bottom: 0;
     z-index: 1;
     padding-block: 10px max(10px, env(safe-area-inset-bottom));
   }
-  #quick .q-body:has(details.q-row) :is(summary, input, select, button) {
+  #quick
+    .q-body:has(.q-editor, .q-worker)
+    :is(summary, input, select, textarea, button, #q-inline-error) {
     scroll-margin-bottom: 84px;
   }
 }

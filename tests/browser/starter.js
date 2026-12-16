@@ -11,7 +11,7 @@ import { load } from "js-yaml";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { starterModule } from "./build-starter.js";
-import { reopenRequest } from "./onboarding.js";
+import { keyboardReview, reopenRequest } from "./onboarding.js";
 
 const go = "go run " + starterModule;
 
@@ -255,6 +255,9 @@ export async function testStarter(t, browser, hatch, pagePath) {
   assert.match(await l("#q-shape").innerText(), /operator · Text · optional/);
   await l("#q-use").click();
   assert.equal(await l("#q-path").inputValue(), "/sites/shifts");
+  await keyboardReview(p, "Download ZIP");
+  assert.match(await l("#q-checks").innerText(), /Both examples fit/);
+  await choose("back");
   assert.doesNotMatch(
     await l("#quick").innerText(),
     /private-test-value|test.invalid/,
@@ -263,7 +266,7 @@ export async function testStarter(t, browser, hatch, pagePath) {
   // imported bodies before download without putting either in the page.
   await l('[data-row="0"] summary').click();
   await l("#f-min-0").fill("10");
-  await choose("next");
+  await l("#f-min-0").press("Control+Enter");
   await l("#q-fix-import").waitFor();
   assert.match(await l("#q-checks").innerText(), /Example 2 conflicts/);
   assert.match(await l("#q-checks").innerText(), /start needs at least 10/);
