@@ -64,13 +64,40 @@ The change event wraps a complete versioned record. The `action` is `created`, `
 
 For a custom `hatch api add-endpoint ... --publish` operation, the event is the JSON request object. Give it a `--request` schema to document its fields. A generic JSON handler accepts an object. Protoflow exchanges Protobuf messages as ProtoJSON. The contract records the Go type and supplies a sample for the default `structpb.Struct`. CloudEvents identify the envelope type, and raw handlers accept bytes. Hatch leaves unknown payload fields unspecified.
 
+## Route several inputs to several outputs
+
+Take orders from two sales channels. Each arrival should update stock and produce an audit record. Start in an empty directory.
+
+```sh
+hatch init router --template minimal
+cd router
+hatch add RouteOrder --type json --consume orders.web,orders.shop \
+  --publish stock.reserve --publish audit.orders
+hatch add Observe --type json --consume stock.reserve,audit.orders
+hatch contracts
+hatch events
+hatch try orders.shop --example
+hatch try orders.web --example
+```
+
+Each run prints the selected input, then `stock.reserve` and `audit.orders`. The sample handlers forward the order and log each delivery. Put the stock and audit writes in separate consumers when you add business logic. Each input triggers independent work immediately. To combine several events into one order, persist the parts under an order ID and decide when the order is complete.
+
+Separate topics with commas or repeat `--consume` and `--publish`. The terminal builder accepts comma-separated topics and shows both lists before writing. In **Event contracts**, follow either output or navigate back to an input and try a sample. The `consume` and `publish` fields in `hatch.yaml` remain strings. Omit `publish` for a terminal consumer. Duplicate subscriptions and loops through generated topics are rejected before files change.
+
+For an existing service, preview `hatch add` with `--dry-run`. If the project pins an older Protoflow version, Hatch shows the upgrade command. Review `hatch diff --file go.mod` and [the upgrade guide](UPGRADING.md) before updating. Local replacements and forks need to provide the `Register*Routes` functions themselves. Single-topic handlers keep their original registration API.
+
+JSON, Protobuf, raw and CloudEvents handlers all support these routes. Use the same input format on every source. Inspect `protoflow.InputTopic(ctx)` inside a handler to identify the source. CloudEvents use the input and output types as topics, preserving the original data and source with a new ID per output. A custom Protobuf type still needs a compatible payload passed with `--data`.
+
+Publishers send to destinations in the listed order. An error stops later sends and can cause redelivery of the input, including a repeat of any earlier successful sends. Downstream handlers can read `protoflow.MetadataKeyRouteID` from message metadata or the forwarded CloudEvent extension. Store it alongside the business change to handle repeated deliveries. Keep a separate business key for orders that could be submitted twice with different IDs. See [Protoflow routing](https://github.com/drblury/protoflow/blob/main/docs/handlers/routing.md) for retry behavior and examples.
+
 ## Read the contract
 
 The service is the subject of each operation. `send` publishes a message and `receive` consumes one. A single topic can have both operations. For example, the `orders` starter sends to `orders.created` from HTTP and consumes it in the same process. Direct storage calls, including `PUT /kv/{key}`, do not create an event.
 
 - `channels` uses logical Protoflow topic names as keys. `operations` uses `send.<topic>` and `receive.<topic>`, so adding a handler on another topic keeps existing IDs stable.
 - Each operation references its channel and messages locally. A publisher’s output describes the message on that channel. For an input-only topic, Hatch documents the consumer’s expected message.
-- `x-hatch-sources` lists senders. `x-hatch-handler` and `x-hatch-kind` identify a consumer. `x-hatch-operation-id` links an event to its HTTP operation. `x-hatch-operation-ids` lists the create, replace and delete operations for a resource. `x-hatch-forward` identifies the output topic of a consumer. `x-hatch-transport` records the recipe’s chosen transport.
+- `x-hatch-sources` lists senders. `x-hatch-handler` and `x-hatch-kind` identify a consumer. `x-hatch-operation-id` links an event to its HTTP operation. `x-hatch-operation-ids` lists the create, replace and delete operations for a resource. `x-hatch-transport` records the recipe’s chosen transport.
+- Each input has a receive operation. `x-hatch-forward` identifies a single destination and `x-hatch-forwards` lists multiple destinations in publication order. For multi-topic handlers, each outgoing message lists its possible sources under `x-hatch-inputs`.
 - `info.version` starts at `1.0.0` for the contract. Runtime settings, local addresses, credentials and `.env` are excluded. Review topic names, type names and schemas before sharing a document.
 
 New API services with probes enabled expose `/info/asyncapi.html` and `/info/asyncapi.json`. With the service running, `hatch request /info/asyncapi.json` uses the local configuration. Go embeds `internal/eventcontract/asyncapi.json` in the binary, so rebuild after contract changes.

@@ -32,6 +32,7 @@ info.WithInfoResponder(responder.NewResponder(responder.WithLogger(logger),respo
 			info.WithBaseURL(baseURL), info.WithInfoProvider(func() any { return version }),
 			{{if .WithInfraEndpoints}}
 			info.WithHatchExplorer("{{.ProjectName}}"),
+			{{if ne .Operations "off"}}info.WithHatchTrace(),{{end}}
 			info.WithAsyncAPIProvider(eventcontract.JSON),info.WithOfflineAsyncAPI(),
 			{{end}}
 			info.WithSwaggerProvider(swagger), info.WithReadinessChecks(logic.Ready),

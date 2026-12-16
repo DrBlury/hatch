@@ -1,0 +1,210 @@
+package scaffold
+
+import (
+	"fmt"
+	"go/ast"
+	"strconv"
+	"strings"
+
+	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/semver"
+)
+
+// Keep existing recipe scalars intact. Commas cannot occur in a valid topic,
+// so the same syntax works in flags, editable recipes and the terminal form.
+func handlerTopics(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	values := strings.Split(raw, ",")
+	for i := range values {
+		values[i] = strings.TrimSpace(values[i])
+	}
+	return values
+}
+
+func (h Handler) Inputs() []string  { return handlerTopics(h.Consume) }
+func (h Handler) Outputs() []string { return handlerTopics(h.Publish) }
+func (h Handler) Routed() bool {
+	return strings.Contains(h.Consume, ",") || strings.Contains(h.Publish, ",")
+}
+
+// EditSources includes the module pin only when adding Register*Routes calls.
+// Existing single-topic handlers continue to use the original Protoflow API.
+func (h Handler) EditSources() []string {
+	if h.Routed() {
+		return []string{"handlers", "go.mod"}
+	}
+	return []string{"handlers"}
+}
+
+const routeVersion = "v0.5.2-0.20261215231551-e11bf3e9a311"
+
+func checkRouteVersion(raw []byte) error {
+	const module = "github.com/drblury/protoflow"
+	f, err := modfile.Parse("go.mod", raw, nil)
+	if err != nil {
+		return err
+	}
+	var version string
+	for _, dep := range f.Require {
+		if dep.Mod.Path == module {
+			version = dep.Mod.Version
+		}
+	}
+	for _, r := range f.Replace {
+		if r.Old.Path != module || (r.Old.Version != "" && r.Old.Version != version) {
+			continue
+		}
+		// Local paths and forks may already implement routing.
+		if r.New.Path == module && semver.Compare(r.New.Version, routeVersion) < 0 {
+			return fmt.Errorf("multi-topic handlers need Protoflow %s or newer, update the replace directive in go.mod", routeVersion)
+		}
+		return nil
+	}
+	if semver.Compare(version, routeVersion) < 0 {
+		return fmt.Errorf("multi-topic handlers need Protoflow %s or newer, run go get %s@%s and go mod tidy before retrying", routeVersion, module, routeVersion)
+	}
+	return nil
+}
+
+func (h Handler) validateTopics() error {
+	if h.Consume == "" {
+		return fmt.Errorf("specify at least one --consume topic")
+	}
+	seen := map[string]string{}
+	for _, list := range []struct {
+		flag  string
+		names []string
+	}{{"consume", h.Inputs()}, {"publish", h.Outputs()}} {
+		for i, value := range list.names {
+			if !topic.MatchString(value) {
+				return fmt.Errorf("invalid --%s topic %d, use letters, numbers, underscores, hyphens and dots with commas between topics", list.flag, i+1)
+			}
+			if previous := seen[value]; previous == list.flag {
+				return fmt.Errorf("duplicate --%s topic %q", list.flag, value)
+			} else if previous != "" {
+				return fmt.Errorf("consuming and publishing %q would create a loop", value)
+			}
+			seen[value] = list.flag
+		}
+	}
+	return nil
+}
+
+func topicLiterals(topics []string) string {
+	quoted := make([]string, len(topics))
+	for i, name := range topics {
+		quoted[i] = strconv.Quote(name)
+	}
+	return strings.Join(quoted, ", ")
+}
+
+// RouteLiteral emits static expressions that hatch events can verify from
+// source without executing a project's Go code.
+func (h Handler) RouteLiteral() string {
+	literal := "protoflow.Routes{\nInputs: []string{" + topicLiterals(h.Inputs()) + "},\n"
+	if h.Publish != "" {
+		literal += "Outputs: []string{" + topicLiterals(h.Outputs()) + "},\n"
+	}
+	return literal + "}"
+}
+
+// A handler fans each input out to all outputs. Look for a path from any
+// proposed output back to any proposed input. A diamond is a valid graph.
+func (h Handler) checkRouting(registered []registeredHandler) error {
+	graph := map[string][]string{}
+	for _, current := range registered {
+		if strings.EqualFold(current.name, h.Name) {
+			return fmt.Errorf("handler name %s is already used in %s", h.Lower(), current.file)
+		}
+		outputs := handlerTopics(current.publish)
+		for _, input := range handlerTopics(current.consume) {
+			graph[input] = outputs
+		}
+	}
+	inputs := map[string]bool{}
+	for _, name := range h.Inputs() {
+		if _, found := graph[name]; found {
+			return fmt.Errorf("topic %s already has a consumer", name)
+		}
+		inputs[name] = true
+	}
+	visited := map[string]bool{}
+	pending := h.Outputs()
+	for i := 0; i < len(pending); i++ {
+		next := pending[i]
+		if inputs[next] {
+			return fmt.Errorf("publishing to %s would create a message loop back to %s", h.Publish, next)
+		}
+		if !visited[next] {
+			visited[next] = true
+			pending = append(pending, graph[next]...)
+		}
+	}
+	return nil
+}
+
+func literalTopics(expr ast.Expr) (string, bool) {
+	list, ok := expr.(*ast.CompositeLit)
+	if !ok {
+		return "", false
+	}
+	var names []string
+	for _, elem := range list.Elts {
+		value := literalString(elem)
+		if !topic.MatchString(value) {
+			return "", false
+		}
+		names = append(names, value)
+	}
+	return strings.Join(names, ","), true
+}
+
+func routeRegistration(call *ast.CallExpr, file string) (registeredHandler, bool) {
+	if len(call.Args) != 3 {
+		return registeredHandler{}, false
+	}
+	kind := registrationKind(call.Fun)
+	switch kind {
+	case "RegisterJSONRoutes", "RegisterProtoRoutes", "RegisterMessageRoutes", "RegisterCloudEventsRoutes":
+	default:
+		return registeredHandler{}, false
+	}
+	routes, ok := call.Args[1].(*ast.CompositeLit)
+	if !ok || registrationKind(routes.Type) != "Routes" {
+		return registeredHandler{}, false
+	}
+	cfg, ok := call.Args[2].(*ast.CompositeLit)
+	if !ok {
+		return registeredHandler{}, false
+	}
+	reg := registeredHandler{file: file, kind: kind}
+	for _, elem := range routes.Elts {
+		if pair, ok := elem.(*ast.KeyValueExpr); ok {
+			names, literal := literalTopics(pair.Value)
+			if !literal {
+				return registeredHandler{}, false
+			}
+			switch registrationKind(pair.Key) {
+			case "Inputs":
+				reg.consume = names
+			case "Outputs":
+				reg.publish = names
+			}
+		}
+	}
+	for _, elem := range cfg.Elts {
+		if pair, ok := elem.(*ast.KeyValueExpr); ok {
+			switch registrationKind(pair.Key) {
+			case "Name":
+				reg.name = literalString(pair.Value)
+			case "ConsumeQueue", "PublishQueue", "EventType":
+				if literalString(pair.Value) != "" {
+					return registeredHandler{}, false
+				}
+			}
+		}
+	}
+	return reg, reg.consume != ""
+}

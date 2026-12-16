@@ -20,6 +20,7 @@ type eventDoc struct{
    ContentType string
    Operation string `json:"x-hatch-operation-id"`
    Operations []string `json:"x-hatch-operation-ids"`
+   Inputs []string `json:"x-hatch-inputs"`
   }
  }
  Operations map[string]struct{
@@ -27,6 +28,7 @@ type eventDoc struct{
   Channel reference
   Messages []reference
   Forward string `json:"x-hatch-forward"`
+  Forwards []string `json:"x-hatch-forwards"`
  }
 }
 
@@ -48,6 +50,9 @@ func TestEmbeddedContracts(t *testing.T) {
   for key,msg:=range ch.Messages{
    if msg.Name==""||msg.ContentType==""{t.Errorf("incomplete message %s on %s",key,topic)}
    messages["#/channels/"+topic+"/messages/"+key]=true
+   for _,input:=range msg.Inputs{
+    if _,found:=doc.Operations["receive."+input];!found{t.Errorf("%s has no receiver for source %s",topic,input)}
+   }
    for _,id:=range append(msg.Operations,msg.Operation){
     if id==""{continue}
     if _,ok:=doc.Operations["send."+topic];!ok{t.Errorf("%s has no sender for %s",id,topic)}
@@ -69,8 +74,9 @@ func TestEmbeddedContracts(t *testing.T) {
    if seen[m.Ref]||!messages[m.Ref]||!strings.HasPrefix(m.Ref,op.Channel.Ref+"/messages/"){t.Errorf("invalid message %s on %s",m.Ref,id)}
    seen[m.Ref]=true
   }
-  if op.Forward!=""{
-   if _,found:=doc.Operations["send."+op.Forward];!found{t.Errorf("%s forwards to missing topic %s",id,op.Forward)}
+  if op.Forward!=""{op.Forwards=append(op.Forwards,op.Forward)}
+  for _,next:=range op.Forwards{
+   if _,found:=doc.Operations["send."+next];!found{t.Errorf("%s forwards to missing topic %s",id,next)}
   }
  }
  {{if .WithAPIWeaver}}

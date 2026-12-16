@@ -2,6 +2,15 @@
 
 A generated module is your application. Updating the CLI leaves that application, its dependencies, local secrets and data untouched. Use a clean branch and review any local edits before bringing in newer templates.
 
+## Adopt the new dashboard and routes
+
+Generated Go code stays at the versions you installed. To compare a project with a clean render, use `hatch diff` first. In a separate directory, run `hatch init preview --from ../service/hatch.yaml --operations read`, adjusting the path to your existing recipe. Review the dependency pins and your changes to the runtime configuration, service environment, Compose files, dashboard registration, HTTP explorer and tests together.
+
+- Older generated projects can have a local dashboard HTML file and embed directive. The current service uses `dashboard.ForService` from the pinned Protoflow module. Remove a stale file only after checking for local customizations.
+- Keep existing data credentials. Generate independent random reader and operator keys for the selected mode and provision them outside version control. Neither the old dashboard nor a change to the CLI alone enables protected routes. [Check access and transport requirements](SETUP.md#follow-messages-and-handle-dead-letters) before rollout.
+- For native SQL queues, drain and upgrade every worker on that queue. Mixing worker versions prevents reliable lease ownership checks on long deliveries. Review [Protoflow’s recovery notes](https://github.com/DrBlury/protoflow/blob/main/docs/operations.md#slow-workers-and-restarts).
+- Before adding a [multi-topic route](EVENTS.md), make sure the dependency supports `Register*Routes`. Test every source, partial delivery and duplicate processing in each destination. Compare embedded contracts with `hatch contracts --live` after a restart.
+
 ## Upgrading a scenario
 
 Identify the case with `hatch inspect --json` or the `scenario` field in `hatch.yaml`. Keep the API, worker, domain rules, command validation route and command history schema in the same change. The new exercise checks command digests, including old rows, and expects the matching APIWeaver and Protoflow versions. Preserve the journal and the original fixtures when reviewing a change.

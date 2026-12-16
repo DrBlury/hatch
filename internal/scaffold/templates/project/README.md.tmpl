@@ -17,7 +17,7 @@ Prefer containers for the whole stack? Run `hatch up` in place of `hatch dev{{if
 
 ### Your local environment
 
-`hatch config` prints the current ports and addresses. Use `hatch setup -i` to change this machine’s settings or `hatch setup --set level=debug{{if .WithAPIWeaver}} --port api=8210{{end}}` for a script. Restart containers with `hatch up` after a change. Process variables override [.env.example](.env.example) defaults and local `.env` values when running with Go.
+`hatch config` prints the current ports and addresses. Open [Hatch Studio](https://github.com/DrBlury/hatch/blob/main/docs/STUDIO.md) with `hatch studio` to review local changes in a browser. Use `hatch setup -i` to change this machine’s settings in a terminal or `hatch setup --set level=debug{{if .WithAPIWeaver}} --port api=8210{{end}}` for a script. Restart containers with `hatch up` after a change. Process variables override [.env.example](.env.example) defaults and local `.env` values when running with Go.
 
 Keep `.env` private and back it up with the volumes. It contains the Compose project ID{{if .Secrets}} and randomly generated credentials{{end}}. Copying it to a second project can point both services at the same containers. Share `hatch.yaml` and `.env.example` instead.
 {{if .Secrets}}
@@ -99,9 +99,22 @@ The table shows recipe ports. Check `hatch config` for ports allocated on this m
 {{end}}
 {{if .Bearer}}Bearer authentication covers the application API only. {{end}}Keep development endpoints on loopback. Restrict access before exposing any listener outside your machine.
 {{end}}
+{{if ne .Operations "off"}}
+### Follow a message
+
+Open **Live flow** on the dashboard. Unlock it with `PROTOFLOW_OPERATIONS_READ_TOKEN` from the private `.env`. Filter by topic or follow a correlation ID. Up to 512 recent events are held in this process, without message bodies. The counters and `/api/handlers` are public on this listener.
+{{if eq .Operations "replay"}}
+For **Dead letters**, choose a subscribed SQL topic. The read key can inspect the queue. Unlock with `PROTOFLOW_OPERATIONS_TOKEN` to review and requeue one entry. Resolve the cause first and keep handlers idempotent. Replay returns a message to the queue. Check its next outcome in Live flow.
+{{else if .SQLTransport}}
+The read key can inspect native SQL dead letters. A configured poison topic receives forwarded messages separately. Set `poison-queue=off` for native failure handling.
+{{end}}
+Run `hatch trace <correlation-id>` here to see the same events in a terminal. Add `--follow --timeout 15s` to keep watching or `--json` to export a snapshot.{{if or .Submissions .Scenario}} Use the saved receipt’s `correlation_id` to find the original submission.{{end}} Review identifiers before sharing a trace.
+
+Rotate a key with `hatch secrets rotate PROTOFLOW_OPERATIONS_READ_TOKEN` and restart the service. Keep the token out of URLs and shared screenshots.
+{{end}}
 ## Configuration and storage
 
-- Change transport settings, logging and retries in `.env`. Use `hatch setup --set poison-queue=events.failed` for a separate failure topic. Keep credentials out of Git.
+- Change transport settings, logging and retries in `.env`. {{if eq .Operations "replay"}}Leave `POISON_QUEUE` empty so failures reach the native queue.{{else}}Use `hatch setup --set poison-queue=events.failed` for a separate failure topic.{{end}} Keep credentials out of Git.
 {{if .WithAPIWeaver}}- For a local web frontend, run `hatch setup --set cors=http://localhost:5173` with the exact origin. Use `cors=off` to return to same-origin access.
 {{end -}}
 {{if eq .Transport "channel"}}- The in-process bus delivers to running subscribers. Queued work does not survive a restart.
@@ -158,6 +171,10 @@ With the service running, `hatch contracts --live` reads the public documents an
 {{end}}{{if and .WithAPIWeaver (or .Submissions (eq .Template "catalog") .WithKVAPI)}}
 `hatch smoke --json` exercises the running API. {{if .Submissions}}It creates a sample {{if .Orders}}order{{else}}job{{end}} and leaves the receipt for inspection.{{else if eq .Template "catalog"}}It writes and removes a temporary product, checking its revision before deletion.{{else}}It writes, reads and deletes a temporary key with a 60-second expiry.{{end}}
 {{end}}
+### Hand off the contracts
+
+Run `hatch bundle ../{{.ProjectName}}-contracts.zip` to package the checked recipe and AsyncAPI{{if .WithAPIWeaver}}, OpenAPI and Postman collection{{end}}. Review contract examples and settings before sharing. The bundle excludes `.env`, source files and runtime data. Consumers can verify it without this checkout using `hatch bundle verify ../{{.ProjectName}}-contracts.zip --sha256 <trusted-digest>`. See the [bundle guide](https://github.com/DrBlury/hatch/blob/main/docs/BUNDLES.md).
+
 ## Run the whole stack
 
 Stop any native copy before starting the containerized service. Compose publishes to loopback. `hatch down` keeps named volumes. {{if .DataVolume}}Local files inside the container use a named volume separate from the files on your host.{{end}}
@@ -169,7 +186,7 @@ hatch stack logs
 hatch down
 ```
 {{if and .WithInfraEndpoints (or (eq .Transport "nats") (eq .Transport "nats-jetstream"))}}
-If the NATS client disconnects, `/healthz` stays available and `/readyz` returns HTTP 503. Allow the clients to reconnect and use `hatch status --wait 1m` to check readiness.{{if .Submissions}} Check an existing receipt before retrying a submission. Each accepted POST creates a new ID.{{end}}
+If the NATS client disconnects, `/healthz` stays available and `/readyz` returns HTTP 503. Allow the clients to reconnect and use `hatch status --wait 1m` to check readiness.{{if .Submissions}} Check an existing receipt before retrying a submission. {{if .Scenario}}Use the original idempotency key and command body to retry.{{else}}Each accepted POST creates a new ID.{{end}}{{end}}
 {{end}}{{if eq .DB "optional"}}
 To use MongoDB in Compose, run `task stack-mongo` or start `mongo` first and then run `HATCH_COMPOSE_MONGO_URL=mongodb://mongo:27017 docker compose --profile mongo up --build -d --wait`. The stack keeps volumes on shutdown.
 {{end}}

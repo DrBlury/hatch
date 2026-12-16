@@ -20,14 +20,14 @@ func (p Project) SampleMessage() string {
 		return `hatch try simulator.input --data '{"id":"one","sequence":1}'`
 	}
 	for _, h := range p.Handlers {
-		if h.ProtoType != "" {
+		if h.ProtoType != "" || h.Consume == "" {
 			continue
 		}
 		flags := ""
 		if h.Type == "cloudevents" {
 			flags = " --cloudevent"
 		}
-		return fmt.Sprintf(`hatch try %s%s --data '{"id":"one"}'`, h.Consume, flags)
+		return fmt.Sprintf(`hatch try %s%s --data '{"id":"one"}'`, h.Inputs()[0], flags)
 	}
 	return ""
 }

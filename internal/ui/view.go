@@ -303,8 +303,8 @@ func (m *wizard) subtitle() string {
 		features:     "Customize the starter. Space turns a feature on or off.",
 		handlerName:  "Choose a Go identifier for the registration.",
 		kind:         "How should the handler read incoming data?",
-		consume:      "Which topic should trigger this handler?",
-		publish:      "Leave this empty for a terminal consumer.",
+		consume:      "Which topics should trigger this handler?",
+		publish:      "List destinations in order, or leave empty to stop here.",
 		resourceName: "Name the record in singular form.",
 		route:        "Press Enter for the suggested collection path.",
 		fields:       "List the fields or press Enter to start with a title and status.",
@@ -336,9 +336,9 @@ func (m *wizard) contextNote() string {
 	case handlerName:
 		return "For example, OrderCreated or Dispatch. Hatch adds the Go file and registers it for you."
 	case consume:
-		return "Use letters, numbers, dots, hyphens or underscores. Each generated topic has one consumer."
+		return "Separate topics with commas. Each event runs independently, without waiting for the other inputs."
 	case publish:
-		return "Choose a different topic to continue the flow. Hatch checks for routing loops."
+		return "Separate topics with commas. Every result goes to each output. A retry can repeat an earlier send."
 	case resourceName:
 		return "One collection includes create, list, get, replace and delete operations."
 	case route:
@@ -560,9 +560,9 @@ func (m *wizard) list(w, h int) []string {
 			}
 		}
 		if m.steps[0] == handlerName {
-			detail = m.handler.Consume + " → " + m.handler.Name
+			detail = strings.Join(m.handler.Inputs(), ", ") + " → " + m.handler.Name
 			if m.handler.Publish != "" {
-				detail += " → " + m.handler.Publish
+				detail += " → " + strings.Join(m.handler.Outputs(), ", ")
 			}
 		}
 		if m.action == "resource" {

@@ -76,7 +76,7 @@ func (p Project) reservedTopicError(source string) error {
 func (p Project) validateScenarioExtensions() error {
 	topic := p.ScenarioTopic()
 	for _, h := range p.Handlers {
-		if h.Consume == topic || h.Publish == topic {
+		if slices.Contains(h.Inputs(), topic) || slices.Contains(h.Outputs(), topic) {
 			return p.reservedTopicError("handler " + h.Name)
 		}
 	}

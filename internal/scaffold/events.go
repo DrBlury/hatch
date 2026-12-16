@@ -27,7 +27,7 @@ type eventTopic struct {
 	messages map[string]object
 	sources  []string
 	consumer string
-	forward  string
+	forward  []string
 	input    object
 }
 
@@ -57,12 +57,19 @@ func (p Project) renderEvents(out Files) ([]byte, error) {
 		custom[h.Lower()] = h
 	}
 	for _, h := range registrations {
-		channel := topics.channel(h.consume)
-		channel.consumer = h.name
-		channel.forward = h.publish
-		channel.input = handlerMessage(custom[h.name], h.consume)
-		if h.publish != "" {
-			topics.send(h.publish, "handler."+h.name, handlerMessage(custom[h.name], h.publish), "handler "+h.name)
+		inputs, outputs := handlerTopics(h.consume), handlerTopics(h.publish)
+		for _, address := range inputs {
+			channel := topics.channel(address)
+			channel.consumer = h.name
+			channel.forward = outputs
+			channel.input = handlerMessage(custom[h.name], address)
+		}
+		for _, address := range outputs {
+			msg := handlerMessage(custom[h.name], address)
+			if len(inputs) > 1 || len(outputs) > 1 {
+				msg["x-hatch-inputs"] = inputs
+			}
+			topics.send(address, "handler."+h.name, msg, "handler "+h.name)
 		}
 	}
 	if p.WithSimulator {
@@ -138,8 +145,10 @@ func (p Project) renderEvents(out Files) ([]byte, error) {
 		if ch.consumer != "" {
 			op := operation("receive", "Consume "+address+" in handler "+ch.consumer)
 			op["x-hatch-handler"] = ch.consumer
-			if ch.forward != "" {
-				op["x-hatch-forward"] = ch.forward
+			if len(ch.forward) == 1 {
+				op["x-hatch-forward"] = ch.forward[0]
+			} else if len(ch.forward) > 1 {
+				op["x-hatch-forwards"] = ch.forward
 			}
 			op["x-hatch-kind"] = ch.input["x-hatch-kind"]
 			if typ, ok := ch.input["x-hatch-proto-type"]; ok {

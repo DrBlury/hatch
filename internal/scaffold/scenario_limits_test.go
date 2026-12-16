@@ -1,7 +1,6 @@
 package scaffold
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -78,11 +77,13 @@ func TestScenarioMessageLimits(t *testing.T) {
 			if got := len(msg.Payload); got != minimum {
 				t.Fatalf("largest event takes %d bytes, configured minimum is %d", got, minimum)
 			}
-			env, err := serviceconfig.ParseEnv(".env", bytes.NewReader(files[".env"]))
-			if err != nil {
+			// Materialize the profile's private settings as hatch init does.
+			// The rendered preview intentionally contains empty credentials.
+			dir := t.TempDir()
+			if err := files.WriteNew(dir); err != nil {
 				t.Fatal(err)
 			}
-			env["HATCH_API_TOKEN"] = strings.Repeat("a", 32)
+			env := readLocal(t, dir)
 			if err = serviceconfig.ValidateFile(env, p.Defaults()); err != nil {
 				t.Fatal(err)
 			}

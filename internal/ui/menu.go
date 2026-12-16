@@ -40,7 +40,7 @@ func (m *wizard) toggles() []toggle {
 		{"Probes & API docs", &p.WithInfraEndpoints, "Health, readiness and local OpenAPI and AsyncAPI explorers.", locked(p.Scenario != "" && p.WithInfraEndpoints, "Required for scenario diagnostics and contracts.")},
 		{"Simulator", &p.WithSimulator, "Send a sample event every five seconds.", locked(p.Template == "pipeline", "The pipeline starts with simulated events.")},
 		{"Example handlers", &p.WithExamples, "Send jobs through a two-stage example workflow.", exampleLock},
-		{"Dashboard", &p.WebUIEnabled, "See live handler counts, rates and latency.", ""},
+		{"Dashboard", &p.WebUIEnabled, "See counts and latency. Choose live flow access in Setup.", ""},
 		{"Prometheus endpoint", &p.MetricsEnabled, "Expose service metrics on port 9090.", locked(p.Tool("prometheus"), "Required by the Prometheus collector.")},
 		{"OpenTelemetry", &p.WithOTEL, "Export traces, logs and metrics over OTLP.", locked(p.Tool("jaeger"), "Required by Jaeger.")},
 		{"Key-value API", &p.WithKVAPI, "Expose /kv/{key}. Defaults to memory. Local use only.", locked(p.Template == "cache", "Required by the cache starter.")},
@@ -102,6 +102,7 @@ func homeItems(p *scaffold.Project) []item {
 	add("init", "Create a service", "Build a standalone Go module in this directory.")
 	add("quick", "Quick start", "Choose a complete local, backend or full stack, then review and start.")
 	add("scenarios", "Business scenarios", "Build a warehouse inventory, invoice reconciliation or canary rollout service.")
+	add("studio", "Hatch Studio", "Open the local browser to design a service or edit this checkout’s settings.")
 	add("browse", "Explore templates", "Pick a working service and customize it.")
 	add("discover", "Browse integrations", "Choose a broker, database, key-value store or tool.")
 	add("quit", "Exit", "Return to the terminal.")

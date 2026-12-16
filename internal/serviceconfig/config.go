@@ -54,6 +54,7 @@ func ValidOrigins(raw string) bool {
 var originHost = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]*$`)
 
 type Defaults struct {
+	Operations                                              string
 	Auth                                                    bool
 	Secrets                                                 []string
 	CommandTopic                                            string
@@ -190,6 +191,32 @@ func ValidateFile(values map[string]string, d Defaults) error {
 	return err
 }
 
+// Read only the dashboard roles selected in the recipe. A parent shell's
+// operator key must never grant replay on a read-only service.
+func (c *Config) readOperations(replay bool, problem func(string, string)) {
+	p := &c.Protoflow
+	read := func(key string) string {
+		v := c.Value(key, "")
+		if len(v) < 32 || len(v) > 256 || strings.IndexFunc(v, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
+			problem(key, "expected 32–256 visible ASCII characters, run hatch setup to generate a new key")
+		} else if v == c.APIToken || v == p.OperationsReadToken {
+			problem(key, "use separate keys for the application, read access and replay")
+		}
+		return v
+	}
+	p.OperationsReadToken = read("PROTOFLOW_OPERATIONS_READ_TOKEN")
+	if !replay {
+		return
+	}
+	p.OperationsToken = read("PROTOFLOW_OPERATIONS_TOKEN")
+	if p.PubSubSystem != "sqlite" && p.PubSubSystem != "postgres" {
+		problem("PUB_SUB_SYSTEM", "replay needs the sqlite or postgres message transport")
+	}
+	if p.PoisonQueue != "" {
+		problem("POISON_QUEUE", "leave empty for native SQL replay")
+	}
+}
+
 func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, error) {
 	c := &Config{values: values, fileOnly: fileOnly}
 	get := c.Value
@@ -276,7 +303,11 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 	}
 	p := &c.Protoflow
 	p.PubSubSystem = get("PUB_SUB_SYSTEM", d.Transport)
-	p.PoisonQueue = get("POISON_QUEUE", "messages-poison")
+	defaultPoison := "messages-poison"
+	if d.Operations == "replay" {
+		defaultPoison = ""
+	}
+	p.PoisonQueue = get("POISON_QUEUE", defaultPoison)
 	if d.CommandTopic != "" && p.PoisonQueue == d.CommandTopic {
 		problem("POISON_QUEUE", "choose a separate topic for failed messages, the command topic is reserved")
 	}
@@ -304,6 +335,11 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 	}
 	if p.WebUIEnabled {
 		listen("WEBUI_PORT", p.WebUIPort)
+		if d.Operations == "read" || d.Operations == "replay" {
+			c.readOperations(d.Operations == "replay", problem)
+		} else if d.Operations != "" && d.Operations != "off" {
+			problem("operations", "choose off, read or replay")
+		}
 	}
 	if d.API {
 		c.BodyLimit = integer("APP_SERVER_BODY_LIMIT", 1<<20, 1, 64<<20)

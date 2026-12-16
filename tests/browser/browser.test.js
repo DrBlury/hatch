@@ -1,8 +1,10 @@
+import { testStudio } from "./studio.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
+import { createServer as createHTTPServer } from "node:http";
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -58,7 +60,7 @@ async function startService(t, inventory = false) {
   if (inventory) {
     execFileSync(hatch, ["init", "dispatch", "--scenario", "inventory"], { cwd: dir, env });
   } else {
-    execFileSync(hatch, ["init", "dispatch", "--template", "orders", "--with-simulator", "--kv", "memory", "--with-kv-api", "--auth", "bearer"], { cwd: dir, env });
+    execFileSync(hatch, ["init", "dispatch", "--template", "orders", "--with-simulator", "--kv", "memory", "--with-kv-api", "--auth", "bearer", "--operations", "read"], { cwd: dir, env });
     execFileSync(
       hatch,
       [
@@ -83,8 +85,18 @@ async function startService(t, inventory = false) {
   execFileSync("go", ["build", "-mod=readonly", "-o", service, "."], { cwd, env });
   const token = (await readFile(join(cwd, ".env"), "utf8")).match(/^HATCH_API_TOKEN=([a-f0-9]{64})$/m)?.[1];
   assert.ok(token, "missing local API token");
+  const reader = (await readFile(join(cwd, ".env"), "utf8")).match(/^PROTOFLOW_OPERATIONS_READ_TOKEN=([a-f0-9]{64})$/m)?.[1];
+  assert.ok(reader && reader !== token, "missing independent flow key");
   const [api, web] = await ports();
-  execFileSync(hatch, ["setup", "--set", `cors=http://127.0.0.1:${web}`], { cwd, env });
+  const client = createHTTPServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end("<!doctype html><title>Local client</title>");
+  });
+  client.listen(0, "127.0.0.1");
+  await once(client, "listening");
+  t.after(() => client.close());
+  const frontendOrigin = "http://127.0.0.1:" + client.address().port;
+  execFileSync(hatch, ["setup", "--set", "cors=" + frontendOrigin, "--port", "api=" + api, "--port", "dashboard=" + web], { cwd, env });
   const proc = spawn(service, [], {
     cwd,
     stdio: ["ignore", "ignore", "inherit"],
@@ -116,14 +128,14 @@ async function startService(t, inventory = false) {
     try {
       const res = await fetch(origin + api + "/readyz", { signal: AbortSignal.timeout(1000) });
       await res.text();
-      if (res.ok) return { api: origin + api, web: origin + web, token };
+      if (res.ok) return { api: origin + api, web: origin + web, token, reader, frontendOrigin, hatch, cwd };
     } catch {}
     await delay(100);
   }
   throw Error("service did not become ready");
 }
 
-async function dashboard(p, web) {
+async function dashboard(p, web, reader) {
   await p.goto(web);
   await p.getByText("Live", { exact: true }).waitFor();
   await p.waitForFunction(() => Number(document.getElementById("total").textContent) > 0);
@@ -137,10 +149,21 @@ async function dashboard(p, web) {
   assert.equal(await p.locator("details[open]").count(), 1);
   await p.locator("#query").fill("no such topic");
   await p.locator("#list .empty").filter({hasText:"No matching handlers"}).waitFor();
+  await p.getByRole("link", { name: "Live flow" }).click();
+  await p.locator("#token").fill(reader);
+  await p.getByRole("button", { name: "Unlock", exact: true }).click();
+  await p.locator("#events .event").filter({ hasText: "simulator.input" }).first().waitFor();
+  assert.equal(await p.locator("#access").textContent(), "Read only");
+  await p.locator("#lock").click();
+  assert.equal(await p.locator("#events").innerText(), "");
+  assert.equal((await p.content()).includes(reader), false);
 }
 
-// The dashboard runs on a separate port, just like a local frontend.
-async function frontend(p, api, token) {
+// Serve a separate test page on the explicitly allowed origin. The operator
+// dashboard itself has a same-origin-only connect policy. All API traffic
+// still goes to the generated server and through the browser's real CORS checks.
+async function frontend(p, api, token, frontendOrigin) {
+  await p.goto(frontendOrigin);
   const result = await p.evaluate(async ({ api, token }) => {
     const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
     const denied = await fetch(api + "/tickets");
@@ -176,7 +199,7 @@ async function frontend(p, api, token) {
   assert.equal(result.updated, 200);
 }
 
-async function explorer(p, api, width, token) {
+async function explorer(p, api, width, token, hatch, cwd) {
   // Keep the copied example inside the isolated page and off the user's clipboard.
   await p.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {
@@ -215,6 +238,8 @@ async function explorer(p, api, width, token) {
   const requestID = headers.match(/X-Request-ID ([0-9A-Z]{26})/)?.[1];
   assert.ok(requestID, "no request ID on accepted order");
   assert.match(headers, /Hatch-Event published/);
+  const trace = p.locator("#trace-command");
+  assert.equal(await trace.textContent(), "hatch trace " + requestID);
   // Make delivery visibly asynchronous even on a fast in-memory transport.
   // Only delay the first GET. The submission and final receipt are real.
   await p.route(api + "/orders/*", route => {
@@ -227,6 +252,19 @@ async function explorer(p, api, width, token) {
   const receipt = JSON.parse(await p.locator("#output").innerText());
   assert.equal(receipt.total_cents, 3897);
   assert.equal(receipt.correlation_id, requestID);
+  await p.locator("#copy-trace").click();
+  const command = await p.evaluate(() => window.copiedExample);
+  assert.equal(command, "hatch trace " + requestID, "the trace must use the submission ID");
+  if (width > 800) {
+    // Execute the copied arguments with the built binary, without a shell.
+    // The local .env supplies only the read credential to the dashboard.
+    const snapshot = JSON.parse(execFileSync(hatch, [...command.split(" ").slice(1), "--json"], {cwd, encoding:"utf8",timeout:15000}));
+    const items = snapshot.items;
+    assert.ok(items.length >= 3 && items.every(e=>e.correlation_id === requestID));
+    assert.ok(items.some(e=>e.topic === "orders.created" && e.kind === "published"));
+    assert.ok(items.some(e=>e.topic === "orders.priced" && e.kind === "published"));
+    assert.ok(!JSON.stringify(snapshot).includes(token));
+  }
   const previous = await p.locator("#headers").innerText();
   assert.ok(!previous.includes(requestID), "receipt read reused the submission ID");
   const origin = p.locator("#topic-link");
@@ -243,6 +281,7 @@ async function explorer(p, api, width, token) {
   assert.equal(JSON.parse(await p.locator("#output").innerText()).correlation_id, requestID);
   await p.locator("#params input").first().fill("another-order");
   assert.equal(await origin.isVisible(), false);
+  assert.equal(await trace.isVisible(), false);
   assert.equal(await p.locator("#delivery").isVisible(), false);
   if (width > 800) {
     await p.locator("#filter").fill("tickets");
@@ -357,10 +396,12 @@ async function warehouse(p, {api, token}, scope) {
   assert.equal(replay.headers().location, location);
   assert.equal(replay.headers()["idempotency-replayed"], "true");
   assert.notEqual(replay.headers()["x-request-id"], submission);
+  assert.equal(await p.locator("#trace-command").textContent(),"hatch trace "+submission);
   await follow.click();
   await delivery.filter({ hasText: "matches the original request ID" }).waitFor();
   const receipt = JSON.parse(await p.locator("#output").innerText());
   assert.equal(receipt.correlation_id, submission);
+  assert.equal(await p.locator("#trace-command").textContent(),"hatch trace "+submission);
   assert.equal(receipt.state, "applied");
   assert.equal(receipt.scope, scope);
   assert.equal(await p.locator("#topic-link").getAttribute("href"), api + "/info/asyncapi.html#inventory.commands");
@@ -393,7 +434,7 @@ async function warehouse(p, {api, token}, scope) {
 }
 
 test("generated monitoring and API pages", async (t) => {
-  const { api, web, token } = await startService(t);
+  const { api, web, token, reader, frontendOrigin, hatch, cwd } = await startService(t);
   const inventory = await startService(t, true);
   const unlisted = await fetch(api + "/orders", {
     method: "OPTIONS",
@@ -421,6 +462,9 @@ test("generated monitoring and API pages", async (t) => {
       }
       const browser = await engines[name].launch(options);
       t.after(() => browser.close());
+      for (const width of [1440,320]) {
+        await t.test("Studio "+width+"px", t=>testStudio(t,browser,hatch,name,width));
+      }
       for (const [width, height, colorScheme] of screens) {
         await t.test(width + "px " + colorScheme, async (t) => {
           const ctx = await browser.newContext({
@@ -435,14 +479,14 @@ test("generated monitoring and API pages", async (t) => {
           p.on("pageerror", (err) => errors.push(err.message));
           await p.route("**/*", (route) => {
             const url = new URL(route.request().url());
-            if ([api, web, inventory.api].includes(url.origin)) return route.continue();
+            if ([api, web, inventory.api, frontendOrigin].includes(url.origin)) return route.continue();
             errors.push("external request " + url.origin);
             return route.abort();
           });
-          await dashboard(p, web);
+          await dashboard(p, web, reader);
           assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width);
-          if (width > 800) await frontend(p, api, token);
-          await explorer(p, api, width, token);
+          if (width > 800) await frontend(p, api, token, frontendOrigin);
+          await explorer(p, api, width, token, hatch, cwd);
           const retained = await p.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
           assert.ok(!retained.includes(token), "token persisted in browser storage");
           await p.reload();

@@ -56,6 +56,10 @@ hatch add -i Dispatch --type json
 hatch api add-resource -i Ticket
 ```
 
+## Design a service in a browser
+
+Choose **Hatch Studio** from the menu or run `hatch studio`. [Follow the parcel tutorial](STUDIO.md) to connect two inputs and two outputs. In the terminal handler wizard, enter comma-separated topic names for both **Consume** and **Publish**. Review the entire list before saving. For the [live timeline and dead-letter queue](SETUP.md#follow-messages-and-handle-dead-letters), select read or replay access in setup. Replay needs a SQLite or PostgreSQL message transport.
+
 ## Edit an existing service
 
 Select **Configure environment** inside a project or run `hatch setup -i`. Use `/` to find a setting, choose ports or mark application keys for rotation. Press `Ctrl+R` to review and `f` to see the affected names. Confirm to update just `.env`. Use `Ctrl+C` to leave the file untouched. Run `hatch setup -i --dry-run` to rehearse.

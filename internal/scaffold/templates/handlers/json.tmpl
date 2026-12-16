@@ -13,20 +13,20 @@ type {{.Name}}Input map[string]json.RawMessage
 type {{.Name}}Output map[string]json.RawMessage
 
 func Register{{.Name}}(svc *protoflow.Service) error {
-	return protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*{{.Name}}Input, *{{.Name}}Output]{
-		Name: "{{.Lower}}", ConsumeQueue: "{{.Consume}}",
-		{{if .Publish}}
+	return protoflow.{{if .Routed}}RegisterJSONRoutes(svc, {{.RouteLiteral}},{{else}}RegisterJSONHandler(svc,{{end}} protoflow.JSONHandlerRegistration[*{{.Name}}Input, *{{.Name}}Output]{
+		Name: "{{.Lower}}", {{if not .Routed}}ConsumeQueue: "{{.Consume}}",{{end}}
+		{{if and .Publish (not .Routed)}}
 		PublishQueue: "{{.Publish}}",
 		{{end}}
 		Handler: handle{{.Name}},
 	})
 }
 
-func handle{{.Name}}(_ context.Context, evt protoflow.JSONMessageContext[*{{.Name}}Input]) ([]protoflow.JSONMessageOutput[*{{.Name}}Output], error) {
+func handle{{.Name}}({{if .Routed}}ctx{{else}}_{{end}} context.Context, evt protoflow.JSONMessageContext[*{{.Name}}Input]) ([]protoflow.JSONMessageOutput[*{{.Name}}Output], error) {
 	if evt.Payload == nil || *evt.Payload == nil {
 		return nil, protoflow.ErrUnprocessable
 	}
-	evt.Logger.Info("Processed {{.Name}}", protoflow.LogFields{"fields": len(*evt.Payload)})
+	evt.Logger.Info("Processed {{.Name}}", protoflow.LogFields{ {{if .Routed}}"topic": protoflow.InputTopic(ctx), {{end}}"fields": len(*evt.Payload)})
 	{{if .Publish}}
 	result := {{.Name}}Output(*evt.Payload)
 	return []protoflow.JSONMessageOutput[*{{.Name}}Output]{

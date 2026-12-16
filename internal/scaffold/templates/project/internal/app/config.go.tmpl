@@ -14,7 +14,7 @@ func LoadConfig() (*serviceconfig.Config, error) {
 	return serviceconfig.Load(".env", serviceconfig.Defaults{
 		Name: "{{.ProjectName}}", Transport: "{{.Transport}}",
 		{{if .Scenario}}CommandTopic: "{{.ScenarioTopic}}", MinHTTPMessageBytes: {{.MinHTTPMessageBytes}},{{end}}
-		Auth: {{.Bearer}}, Secrets: []string{ {{range .Runtime.Secrets}}"{{.}}",{{end}} },
+		Auth: {{.Bearer}}, Operations: "{{.Operations}}", Secrets: []string{ {{range .Runtime.Secrets}}"{{.}}",{{end}} },
         API: {{.WithAPIWeaver}}, Metrics: {{.MetricsEnabled}}, Dashboard: {{.WebUIEnabled}},
 		Database: {{.Mongo}}, DB: "{{.DB}}", KV: "{{.KVName}}", Mail: {{.Tool "mailpit"}}, S3: {{.Tool "s3"}}, Telemetry: {{.WithOTEL}}, Simulator: {{.WithSimulator}},
 	}, true)

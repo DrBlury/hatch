@@ -1,6 +1,6 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="assets/banner.jpg">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/brand/banner.svg">
     <img src="assets/banner.gif" width="100%" alt="Hatch · An ASCII capsule opens around a rotating command prompt">
   </picture>
 </h1>
@@ -9,9 +9,9 @@
 [![Go Version](https://img.shields.io/github/go-mod/go-version/drblury/hatch?filename=go.mod)](https://go.dev/)
 [![License](https://img.shields.io/github/license/drblury/hatch)](LICENSE)
 
-**Go from an empty directory to a running Go service in one command.** Hatch builds the [APIWeaver](https://github.com/DrBlury/apiweaver) HTTP API, [Protoflow](https://github.com/DrBlury/protoflow) handlers, storage, local infrastructure and tests. The result is a Go module you own, with a recipe you can share.
+**Build a Go service you can follow from the first HTTP request to the last worker.** Start in a local browser, in the terminal or from a recipe. Hatch generates Go source, [APIWeaver](https://github.com/DrBlury/apiweaver) routes, [Protoflow](https://github.com/DrBlury/protoflow) handlers, storage, Compose infrastructure, contracts and tests. The service runs independently of the generator.
 
-[Quick start](#quick-start) · [Business scenarios](#run-a-business-scenario) · [Follow an order](docs/WORKFLOW.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Local setup](docs/SETUP.md) · [Starters](#choose-a-starter) · [Integrations](docs/INTEGRATIONS.md) · [Recipes](#reuse-a-recipe) · [Guide](docs/GETTING_STARTED.md)
+[Quick start](#quick-start) · [Studio](docs/STUDIO.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Scenarios](#run-a-business-scenario) · [Live flow](docs/TRACE.md) · [Operations](docs/SETUP.md#follow-messages-and-handle-dead-letters) · [Team handoff](#share-with-a-team) · [Brand kit](assets/brand/README.md)
 
 ## Quick start
 
@@ -19,10 +19,14 @@ Install with Go 1.26 or newer. Put your Go binary directory on `PATH`.
 
 ```sh
 go install github.com/drblury/hatch/cmd/hatch@main
-hatch
+hatch studio
 ```
 
-Choose **Quick start** and name your service. Review the infrastructure, edit settings and pick how to start. For the same workflow in a script, choose one of three profiles.
+Pick a starting point, choose the infrastructure and review the generated files. **Create service** writes the project. Open the suggested directory and run `hatch dev` for native development or `hatch up` to start the container stack.
+
+[![Hatch Studio with the warehouse, reconciliation and canary cases and a live service plan](assets/studio-start.png)](docs/STUDIO.md)
+
+Prefer the keyboard? Run `hatch` and choose **Quick start**. To script the whole launch, pick one of these profiles.
 
 | Profile | Included | Start it |
 | --- | --- | --- |
@@ -30,7 +34,37 @@ Choose **Quick start** and name your service. Review the infrastructure, edit se
 | `backend` | NATS JetStream, PostgreSQL and Redis | `hatch init shop --profile backend --up` |
 | `full` | Backend, mail, S3-compatible storage, data browsers, traces and dashboards | `hatch init shop --profile full --up` |
 
-The profiles include an orders API with bearer authentication, health probes, metrics and a live dashboard. Each project gets its own random credentials and free local ports. Native SQLite needs a C compiler. The container stacks need Docker Compose v2.
+The profiles include an orders API with bearer authentication, health probes, metrics and a dashboard with read access to recent events. Hatch generates independent credentials and checks local ports when preparing the installation. Native SQLite needs a C compiler. The container stacks need Docker Compose v2.
+
+## Connect two inputs and two outputs
+
+A parcel can arrive from the website or the shop. Both should notify stock and audit. In [Studio](docs/STUDIO.md), choose **Add parcel example** under **Routes** to generate both HTTP endpoints, a dispatch handler and the two consumers.
+
+[![POST to the web or shop path, dispatch an order and forward to stock and audit](assets/brand/workflow.svg)](docs/STUDIO.md)
+
+To build just the messaging portion in a fresh project, run the following commands. Each input triggers dispatch independently.
+
+```sh
+hatch init parcels --template minimal --operations read
+cd parcels
+hatch add Dispatch --type json --consume orders.web,orders.shop \
+  --publish stock.reserve,audit.orders
+hatch add Observe --type json --consume stock.reserve,audit.orders
+hatch try orders.web --data '{"sku":"glaze","quantity":3}'
+hatch try orders.shop --data '{"sku":"clay","quantity":2}'
+hatch contracts
+```
+
+`hatch try` runs the Go handlers on an isolated channel. The sample consumers log each delivery. Add your own business logic and make each destination safe to retry. If the second publication fails, the first may already have succeeded. [Read about multi-topic delivery](docs/EVENTS.md).
+
+<details>
+<summary><strong>See the live trace of a parcel sent through Studio’s generated service</strong></summary>
+
+![A request on orders.web delivered to stock.reserve and audit.orders](assets/studio-fanout.png)
+
+One correlation ID links three messages. Each destination receives a separate message ID. [Run this example](docs/STUDIO.md#send-the-two-requests) and follow the other input.
+
+</details>
 
 ## Run a business scenario
 
@@ -44,7 +78,7 @@ hatch exercise --scope trial-01
 hatch exercise --check trial-01
 ```
 
-The first run sends **16 commands** through APIWeaver and Protoflow. It verifies the original receipt on retry, a conflict on changed input, 12 applied operations and four expected rejections. The second run reads the history, receipts and final stock again. Run `hatch down` to stop the stack.
+The first exercise sends **16 distinct commands** through APIWeaver and Protoflow. It verifies the original receipt on retry, a conflict on changed input, 12 applied operations and four expected rejections. The second run reads the history, receipts and final stock again. Run `hatch down` to stop the stack.
 
 | Choose a scenario | Decisions you can inspect | Applied / rejected |
 | --- | --- | ---: |
@@ -63,6 +97,8 @@ The first run sends **16 commands** through APIWeaver and Protoflow. It verifies
 
 ## Place an order
 
+Start a different service from its parent directory. This example uses a protected API and persists the receipt in PostgreSQL.
+
 ```sh
 hatch init storefront --profile backend --with-simulator --secret SESSION_KEY --up
 cd storefront
@@ -76,31 +112,38 @@ APIWeaver validates the order. Protoflow delivers `orders.created` to the pricin
 
 `hatch contracts --live` is read-only. For a repeatable end-to-end test, run `hatch smoke --json`. It submits its own sample order, verifies the receipt and leaves it in the local database.
 
-Run `hatch config` for the dashboard URL and other local addresses. `hatch request` reads the token from the private `.env`. You can keep it out of shell history.
+## Trace a change across the service
+
+Use `hatch config` to find the explorers and dashboard. **Copy trace command** in the HTTP explorer takes the original submission ID from an accepted order or a matching receipt. Run the command in the project directory. For a live view use `hatch trace <request-id> --follow` or open **Live flow** with the reader key from `.env`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-dark.png">
-  <img src="assets/dashboard.png" alt="The storefront service dashboard showing a minute of traffic through audit, price, receipts and simulator handlers">
+  <img src="assets/dashboard.png" alt="One minute of measured activity in the storefront price, receipts, simulator and audit handlers">
 </picture>
 
-*Captured from a generated service processing orders. Filter by handler or topic, open a row for latency and throughput, or pause updates to inspect a sample.*
+*Captured on a local storefront with the simulator enabled. One order passes through multiple handlers. The graph counts attempts, including failures.*
+
+| Question | Where to look |
+| --- | --- |
+| Which routes and topics should be connected? | [`hatch events` and the contract explorers](docs/EVENTS.md) |
+| What did the worker process? | [`hatch trace`](docs/TRACE.md) reads the last 512 observations in one process, filtered by correlation ID. |
+| Was the record saved? | [`hatch receipt`](docs/WORKFLOW.md#resume-a-receipt-check) checks the stored result. |
+| Can I retry one failed delivery? | Choose a SQLite or PostgreSQL **message transport** with [`--operations replay`](docs/SETUP.md#follow-messages-and-handle-dead-letters). A separate operator key unlocks replay. |
 
 Stop containers with `hatch down`. Your volumes stay intact. To work on Go code, run `hatch dev --deps`. Press `Tab` for local URLs, `/` to filter logs and `q` to stop. Save an edit to rebuild. A compile error leaves the previous service running.
 
-## Trace a change across the service
+## Share with a team
 
-Open `hatch` inside a project. Search **HTTP routes** for `POST /orders`, choose **Follow event** and inspect the example. Follow the next topic or choose **Try locally** to edit the payload and run the actual handlers on an isolated channel.
-
-[![Hatch showing the order’s event flow and sample payload in the terminal](assets/terminal-events.png)](docs/EVENTS.md)
+Create a checked contract bundle inside the service. Verify it from any directory, including CI.
 
 ```sh
-hatch api routes orders.created
-hatch events
-hatch try orders.created --example
-hatch contracts
+hatch bundle ../storefront.zip --json
+hatch bundle verify ../storefront.zip
 ```
 
-The [order walkthrough](docs/WORKFLOW.md) connects both browser explorers to the CLI. The [event guide](docs/EVENTS.md) shows how to add a publisher, export OpenAPI and AsyncAPI documents and test custom handlers. For an existing service, [compare it with current templates](docs/UPGRADING.md) before merging changes.
+The [bundle](docs/BUNDLES.md) contains the recipe, AsyncAPI, a manifest and, for HTTP services, OpenAPI and a Postman collection. It excludes `.env` and source code. Review schema examples and use `--sha256` with a digest from a trusted source when exchanging files.
+
+To start a new GitHub repository, preview the initial commit in a fresh generated project with `hatch github owner/repo`. Publishing requires `--publish`. To create and push in one command, pass `--github owner/repo` to `hatch init`. The repository defaults to private. Hatch checks the generated baseline and refuses existing repositories. [Review permissions, scope and recovery](docs/GITHUB.md).
 
 ## Tune the setup
 
@@ -111,7 +154,7 @@ hatch secrets list
 hatch doctor --live
 ```
 
-The [setup guide](docs/SETUP.md) covers private credentials, port allocation, broker settings, replay and troubleshooting. After cloning a generated module, run `hatch setup` to prepare a new local environment.
+Use [`hatch studio`](docs/STUDIO.md#configure-an-existing-checkout) for a browser review of local settings. The [setup guide](docs/SETUP.md) covers private credentials, port allocation, broker settings, replay and troubleshooting. After cloning a generated module, run `hatch setup` to prepare a new local environment.
 
 ## Choose a starter
 
@@ -148,19 +191,11 @@ hatch dev --deps
 
 `hatch stack deps` starts dependencies for native development. `hatch stack up` runs the whole application in containers. Stop it with `hatch stack down` to keep named volumes. The [integration guide](docs/INTEGRATIONS.md) covers credentials, ports, sample requests and storage behavior.
 
-**Local development only.** Profiles protect application routes. Use `--auth bearer` to enable the same protection on a custom starter. Metrics, monitoring, documentation and probes stay open on loopback by default. Select `--kv` alone to give handlers a store without adding HTTP routes. The `cache` starter and `--with-kv-api` enable the HTTP interface.
+**Local development only.** Profiles protect application routes. Use `--auth bearer` to enable the same protection on a custom starter. Metrics, handler counters, documentation and probes stay open on loopback by default. Keep the listeners private. Select `--kv` alone to give handlers a store without adding HTTP routes. The `cache` starter and `--with-kv-api` enable the HTTP interface.
 
 ## Extend a service
 
-From inside the generated project, add two handlers and pass a message through them. `hatch try` runs the project's Go code on an isolated channel, even when your configured broker is offline.
-
-```sh
-hatch add Dispatch --type json --consume shipments.in --publish shipments.dispatched
-hatch add RecordShipment --type raw --consume shipments.dispatched
-hatch try shipments.in --data '{"order_id":"demo","tracking_number":"A42"}'
-```
-
-For an API-enabled service, a single command adds five HTTP operations, request validation, an OpenAPI contract and storage.
+In an API-enabled service, add five HTTP operations, request validation, an OpenAPI contract and storage.
 
 ```sh
 hatch api add-resource Ticket --path /tickets \
@@ -171,7 +206,7 @@ hatch inspect
 hatch doctor
 ```
 
-`hatch dev` picks up the new code automatically. Collections use the selected application database. The default `orders` service starts in memory and can switch to MongoDB with `MONGO_URL`. See [the resource guide](docs/GETTING_STARTED.md#work-with-stored-records) for paging, conditional updates and change delivery.
+`hatch dev` picks up the new code automatically. Collections use the selected application database. Without a profile or explicit database, the `orders` starter starts in memory and can switch to MongoDB with `MONGO_URL`. See [the resource guide](docs/GETTING_STARTED.md#work-with-stored-records) for paging, conditional updates and change delivery.
 
 ## Reuse a recipe
 
@@ -182,7 +217,7 @@ cd ..
 hatch init wholesale --from storefront/hatch.yaml --module example.com/wholesale --dry-run
 ```
 
-From the repository root, run `hatch init --from examples/storefront.yaml --up` to launch the first recipe in Docker.
+From the Hatch repository root, run `hatch init --from examples/storefront.yaml --up` to launch the first recipe in Docker.
 
 | Recipe | Flow |
 | --- | --- |
@@ -206,4 +241,4 @@ Every new module includes its own `CONTRIBUTING.md`, CI workflow and embedded co
 
 Use `go test -short ./...` for a fast generator check. The full suite also builds and exercises generated modules. Use `task integration` for live transports and `task stores` for databases, key-value stores and tools. See the [contributing guide](CONTRIBUTING.md) for individual transports, CI and snapshot builds.
 
-[Architecture](docs/ARCHITECTURE.md) · [How the ASCII animation works](tools/banner/README.md) · [MIT license](LICENSE) · [Protoflow](https://github.com/DrBlury/protoflow) · [APIWeaver](https://github.com/DrBlury/apiweaver)
+[Upgrade an existing module](docs/UPGRADING.md) · [Architecture](docs/ARCHITECTURE.md) · [How the ASCII animation works](tools/banner/README.md) · [MIT license](LICENSE) · [Protoflow](https://github.com/DrBlury/protoflow) · [APIWeaver](https://github.com/DrBlury/apiweaver)

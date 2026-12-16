@@ -43,8 +43,8 @@ const (
 	features     step = "Service features"
 	handlerName  step = "Handler name"
 	kind         step = "Message format"
-	consume      step = "Consume topic"
-	publish      step = "Publish topic"
+	consume      step = "Input topics"
+	publish      step = "Output topics"
 	resourceName step = "Resource name"
 	route        step = "Collection path"
 	fields       step = "Record fields"
@@ -223,9 +223,11 @@ func (m *wizard) open() {
 	case kind:
 		id = m.handler.Type
 	case consume:
-		v, hint = m.handler.Consume, "orders.created"
+		v, hint = m.handler.Consume, "orders.web, orders.shop"
+		m.input.CharLimit = 2048
 	case publish:
-		v, hint = m.handler.Publish, "Optional"
+		v, hint = m.handler.Publish, "stock.reserve, audit.orders"
+		m.input.CharLimit = 2048
 	case resourceName:
 		v, hint = m.resource.Name, "Ticket"
 	case route:
@@ -344,7 +346,7 @@ func (m *wizard) chooseHome(id string) error {
 		m.begin(id, []step{review})
 	case "stack":
 		m.begin(id, []step{stack, review})
-	case "doctor", "inspect", "dev", "dev-deps", "setup", "config", "live", "diff":
+	case "studio", "doctor", "inspect", "dev", "dev-deps", "setup", "config", "live", "diff":
 		m.action = id
 		m.confirmed = true
 	case "quit":
@@ -506,12 +508,13 @@ func (m *wizard) next() error {
 		if err := h.Validate(); err != nil {
 			return err
 		}
-		m.handler.Consume = value
+		m.handler.Consume = strings.Join(h.Inputs(), ",")
 	case publish:
 		m.handler.Publish = value
 		if err := m.handler.Validate(); err != nil {
 			return err
 		}
+		m.handler.Publish = strings.Join(m.handler.Outputs(), ",")
 	case resourceName:
 		if err := scaffold.ValidateIdentifier(value); err != nil {
 			return err

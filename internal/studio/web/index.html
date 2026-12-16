@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Hatch Studio · Service builder</title>
+    <link rel="icon" href="/hatch.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/studio.css" />
+    <script src="/studio.js" defer></script>
+  </head>
+  <body>
+    <a href="#main" class="skip">Skip to project</a>
+    <header class="mast">
+      <div class="wrap head">
+        <div class="brand">
+          <img src="/hatch.svg" alt="" width="34" height="38" /><strong
+            >Hatch</strong
+          ><span>Studio</span>
+        </div>
+        <div class="head-tools">
+          <div class="online" id="session"><span></span>Connecting</div>
+          <button
+            type="button"
+            class="icon"
+            id="theme"
+            aria-label="Toggle color theme"
+            title="Toggle color theme"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              aria-hidden="true"
+            >
+              <path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="icon"
+            id="motion"
+            aria-label="Pause animation"
+            title="Pause animation"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              aria-hidden="true"
+            >
+              <path d="M8 5v14m8-14v14" />
+            </svg>
+          </button>
+          <button type="button" class="help" id="help">
+            Guide <kbd>?</kbd>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main id="main" class="wrap workspace" tabindex="-1">
+      <nav id="nav" aria-label="Builder steps"></nav>
+      <div id="center">
+        <h1 id="heading" tabindex="-1">Opening Studio…</h1>
+        <noscript
+          >Enable JavaScript for Studio, or use hatch init in the
+          terminal.</noscript
+        >
+        <div id="form"></div>
+        <div id="note" role="status" hidden></div>
+        <div id="actions" class="actions"></div>
+      </div>
+      <aside id="rail" aria-label="Service preview"></aside>
+    </main>
+    <div id="notice" role="status" hidden></div>
+    <dialog id="dialog" aria-labelledby="modalHeading">
+      <div id="modal"></div>
+      <button id="close" class="ghost">Close</button>
+    </dialog>
+  </body>
+</html>

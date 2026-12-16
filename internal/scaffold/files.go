@@ -128,7 +128,7 @@ func Edit(dir string, folders []string, dryRun bool, change Change) ([]string, e
 			if !entry.Type().IsRegular() {
 				return fmt.Errorf("refusing non-regular file %s", name)
 			}
-			if name != AsyncAPIFile && !slices.Contains([]string{".yaml", ".yml", ".go"}, path.Ext(name)) {
+			if name != AsyncAPIFile && name != "go.mod" && !slices.Contains([]string{".yaml", ".yml", ".go"}, path.Ext(name)) {
 				return nil
 			}
 			info, err := entry.Info()

@@ -39,11 +39,8 @@ func (h Handler) Validate() error {
 	if !slices.Contains(HandlerKinds, h.Type) {
 		return fmt.Errorf("unsupported handler type %q (choose %s)", h.Type, strings.Join(HandlerKinds, ", "))
 	}
-	if !topic.MatchString(h.Consume) || h.Publish != "" && !topic.MatchString(h.Publish) {
-		return fmt.Errorf("specify --consume and optional --publish topics using letters, numbers, underscores, hyphens and dots")
-	}
-	if h.Publish == h.Consume {
-		return fmt.Errorf("consume and publish topics would create a loop")
+	if err := h.validateTopics(); err != nil {
+		return err
 	}
 	if h.ProtoType != "" {
 		i := strings.LastIndex(h.ProtoType, ".")
@@ -153,6 +150,12 @@ func (f Files) registeredHandlers(reserved string) ([]registeredHandler, error) 
 			}
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if route, routed := routeRegistration(call, name); routed {
+					found = append(found, route)
+					return false
+				}
+			}
 			lit, ok := n.(*ast.CompositeLit)
 			if !ok {
 				return true
@@ -197,6 +200,12 @@ func (h Handler) Add(f Files) error {
 	if err := h.Validate(); err != nil {
 		return err
 	}
+	if h.Routed() && f["go.mod"] != nil {
+		if err := checkRouteVersion(f["go.mod"]); err != nil {
+			return err
+		}
+	}
+	h.Consume, h.Publish = strings.Join(h.Inputs(), ","), strings.Join(h.Outputs(), ",")
 	if _, ok := f[registry]; !ok {
 		return fmt.Errorf("missing %s, run hatch add inside a generated service", registry)
 	}
@@ -205,23 +214,8 @@ func (h Handler) Add(f Files) error {
 	if err != nil {
 		return err
 	}
-	graph := map[string]string{}
-	for _, current := range registered {
-		if strings.EqualFold(current.name, h.Name) {
-			return fmt.Errorf("handler name %s is already used in %s", h.Lower(), current.file)
-		}
-		graph[current.consume] = current.publish
-	}
-	if _, found := graph[h.Consume]; found {
-		return fmt.Errorf("topic %s already has a consumer", h.Consume)
-	}
-	graph[h.Consume] = h.Publish
-	visited := map[string]bool{}
-	for q := h.Consume; q != ""; q = graph[q] {
-		if visited[q] {
-			return fmt.Errorf("publishing to %s would create a message loop", h.Publish)
-		}
-		visited[q] = true
+	if err := h.checkRouting(registered); err != nil {
+		return err
 	}
 	tmpl, err := templates.ReadFile("templates/handlers/" + h.Type + ".tmpl")
 	if err != nil {
@@ -237,7 +231,7 @@ func (h Handler) Add(f Files) error {
 		}
 		expect := ""
 		if len(params) == 2 && len(params[1].Names) == 1 {
-			expect = fmt.Sprintf("%s.Expect(%q)\n", params[1].Names[0].Name, h.Consume)
+			expect = fmt.Sprintf("%s.Expect(%s)\n", params[1].Names[0].Name, topicLiterals(h.Inputs()))
 		}
 		return expect + fmt.Sprintf("if err := %s(%s); err != nil {return err}", regName, params[0].Names[0].Name), nil
 	}); err != nil {

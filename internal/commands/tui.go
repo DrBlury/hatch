@@ -42,7 +42,7 @@ func preview(r ui.Request) ([]string, error) {
 			return nil, err
 		}
 		if r.Action == "add" {
-			return scaffold.Edit(dir, []string{"handlers"}, true, r.Handler.Add)
+			return scaffold.Edit(dir, r.Handler.EditSources(), true, r.Handler.Add)
 		}
 		return scaffold.Edit(dir, []string{"api", "internal"}, true, r.Resource.Add)
 	}
@@ -83,7 +83,7 @@ func launch(cmd *cobra.Command, _ []string) error {
 	case "init":
 		return createProject(cmd, r.Project, false, false, r.Operation)
 	case "add":
-		return editProject(cmd, []string{"handlers"}, false, r.Handler.Add)
+		return editProject(cmd, r.Handler.EditSources(), false, r.Handler.Add)
 	case "resource":
 		return editProject(cmd, []string{"api", "internal"}, false, r.Resource.Add)
 	case "dev", "dev-deps":
@@ -93,6 +93,8 @@ func launch(cmd *cobra.Command, _ []string) error {
 		}
 	case "inspect":
 		sub = inspectCmd()
+	case "studio":
+		sub = studioCmd()
 	case "setup":
 		sub = setupCmd()
 		args = []string{"--interactive"}

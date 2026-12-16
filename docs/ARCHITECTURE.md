@@ -21,6 +21,12 @@ Hatch writes a standalone Go module. The generator embeds the same configuration
 
 `hatch setup` applies a local patch to `.env`. It uses the same [service configuration parser](../internal/serviceconfig/config.go) as the generated module. Validation reads the candidate file in isolation. Runtime loads allow the process environment to override it. The editor sees an allowlist of public options and secret names. Rotation requires explicit key selection. The writer stages a private file, checks for concurrent edits and refuses non-regular files.
 
+## Browser planning and handoff
+
+[Studio](../internal/studio) binds to a loopback listener. A private session authorizes requests. A reviewed plan ties creation to the checked inputs. New services use the scaffolder and installation path from `init`. The separate checkout editor limits writes to the local environment. [The browser tests](../tests/browser/studio.js) exercise both paths with a real generated module.
+
+[Contract bundles](BUNDLES.md) reuse offline validation and rebuild the file inventory on verification. [GitHub publishing](GITHUB.md) compares a clean render against the service before creating a disposable Git repository. This distinction keeps a client export independent of the source tree and makes first-push scope explicit.
+
 ## Terminal and development runner
 
 The [terminal models](../internal/ui) produce typed requests. A preview calls the same renderer or edit planner as the corresponding command. The UI can inspect the resulting file names before confirmation. [The integration catalog](../internal/scaffold/integrations.go) supplies the direct flags, guided choices and JSON output. Implied settings are resolved before validation.
@@ -105,6 +111,8 @@ For `--auth bearer`, the [router configuration](../internal/scaffold/templates/p
 When configured, [the store adapter](../internal/scaffold/templates/project/internal/kv) validates names, values, TTLs and canceled contexts consistently. Only the chosen network or disk backend is rendered. The in-memory implementation also backs isolated event tests. The optional key-value API uses the same store as event handlers. See [the adapter guide](INTEGRATIONS.md) for retention, limits and local tools.
 
 ## Monitoring
+
+The application mounts [Protoflow’s dashboard](https://github.com/DrBlury/protoflow/tree/main/dashboard) when enabled. The [trace command](TRACE.md) uses the protected events endpoint on loopback. The in-memory window is independent of the persisted business journal. Native SQL queue inspection and replay require separate transport support and the appropriate dashboard role.
 
 The dashboard samples Protoflow's `/api/handlers` every two seconds and computes rates from consecutive counts. The chart covers the most recent minute of active sampling. Counts refer to handler invocations, so one event can cause several increments. CloudEvents counters unavailable from the underlying library appear as dashes. Prometheus runs on a separate listener. OpenTelemetry uses HTTP/protobuf for the enabled signals.
 

@@ -14,7 +14,7 @@ import (
 var templates embed.FS
 
 func (p Project) Defaults() serviceconfig.Defaults {
-	return serviceconfig.Defaults{Auth: p.Bearer(), Secrets: p.Runtime.Secrets, Name: p.ProjectName, Transport: p.Transport, API: p.WithAPIWeaver, Database: p.Mongo(), DB: p.DB(), KV: p.KVName(), Mail: p.Tool("mailpit"), S3: p.Tool("s3"),
+	return serviceconfig.Defaults{Auth: p.Bearer(), Operations: p.Operations(), Secrets: p.Runtime.Secrets, Name: p.ProjectName, Transport: p.Transport, API: p.WithAPIWeaver, Database: p.Mongo(), DB: p.DB(), KV: p.KVName(), Mail: p.Tool("mailpit"), S3: p.Tool("s3"),
 		CommandTopic: p.ScenarioTopic(), MinHTTPMessageBytes: p.MinHTTPMessageBytes(),
 		Metrics: p.MetricsEnabled, Dashboard: p.WebUIEnabled, Telemetry: p.WithOTEL, Simulator: p.WithSimulator}
 }

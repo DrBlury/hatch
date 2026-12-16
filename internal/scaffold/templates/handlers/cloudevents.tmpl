@@ -7,11 +7,14 @@ import (
 )
 
 func Register{{.Name}}(svc *protoflow.Service) error {
-	return protoflow.RegisterCloudEventsHandler(svc, protoflow.CloudEventsHandlerRegistration{
-		Name: "{{.Lower}}", EventType: "{{.Consume}}",
+	return protoflow.{{if .Routed}}RegisterCloudEventsRoutes(svc, {{.RouteLiteral}},{{else}}RegisterCloudEventsHandler(svc,{{end}} protoflow.CloudEventsHandlerRegistration{
+		Name: "{{.Lower}}", {{if not .Routed}}EventType: "{{.Consume}}",{{end}}
 		Handler: func(ctx context.Context, evt protoflow.Event) error {
 			svc.Logger.Info("Processed {{.Name}}", protoflow.LogFields{"id": evt.ID, "type": evt.Type})
-			{{if .Publish}}
+			{{if and .Publish .Routed}}
+			// A successful return forwards a fresh CloudEvent to each output type.
+			return nil
+			{{else if .Publish}}
 			// Start a new delivery. Attempt counters, delays and dead-letter
 			// flags belong to the consumed event only.
 			next := protoflow.NewCloudEvent("{{.Publish}}", "urn:hatch:{{.Lower}}", evt.Data)

@@ -6,14 +6,17 @@ import (
 )
 
 func Register{{.Name}}(svc *protoflow.Service) error {
-	return protoflow.RegisterMessageHandler(svc, protoflow.MessageHandlerRegistration{
-		Name: "{{.Lower}}", ConsumeQueue: "{{.Consume}}",
-		{{if .Publish}}
+	return protoflow.{{if .Routed}}RegisterMessageRoutes(svc, {{.RouteLiteral}},{{else}}RegisterMessageHandler(svc,{{end}} protoflow.MessageHandlerRegistration{
+		Name: "{{.Lower}}", {{if not .Routed}}ConsumeQueue: "{{.Consume}}",{{end}}
+		{{if and .Publish (not .Routed)}}
 		PublishQueue: "{{.Publish}}",
 		{{end}}
 		Handler: func(msg *message.Message) ([]*message.Message, error) {
-			svc.Logger.Info("Processed {{.Name}}", protoflow.LogFields{"id": msg.UUID, "bytes": len(msg.Payload)})
-			{{if .Publish}}
+			svc.Logger.Info("Processed {{.Name}}", protoflow.LogFields{ {{if .Routed}}"topic": protoflow.InputTopic(msg.Context()), {{end}}"id": msg.UUID, "bytes": len(msg.Payload)})
+			{{if and .Publish .Routed}}
+			// Protoflow creates an independent delivery per output.
+			return []*message.Message{msg}, nil
+			{{else if .Publish}}
 			out := msg.Copy()
 			out.UUID = protoflow.NewEventID()
 			return []*message.Message{out}, nil

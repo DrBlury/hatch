@@ -1,0 +1,11 @@
+{
+  "name": "Hatch",
+  "colors": {
+    "ink": "#282026",
+    "paper": "#FFF7EC",
+    "night": "#121015",
+    "highlight": "#FFF1DD",
+    "accent": "#FF8C45",
+    "secondary": "#FFCC86"
+  }
+}

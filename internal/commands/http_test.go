@@ -181,8 +181,9 @@ func TestOrdersEndToEnd(t *testing.T) {
 	if body := request(base(0)+"/tickets/one", "", 200); !bytes.Contains(body, []byte(`"id":"one"`)) {
 		t.Fatalf("path param: %s", body)
 	}
-	if body := request(base(1)+"/", "", 200); !bytes.Contains(body, []byte("Service activity")) {
-		t.Fatal("no dashboard")
+	if body := request(base(1)+"/", "", 200); !bytes.Contains(body, []byte(`id="service">shop</strong>`)) ||
+		!bytes.Contains(body, []byte(`href="/api/handlers"`)) || !bytes.Contains(body, []byte(`id="pause"`)) {
+		t.Fatal("missing service name, handler data or live controls in dashboard")
 	}
 	if body := request(base(2)+"/metrics", "", 200); !bytes.Contains(body, []byte("# HELP")) {
 		t.Fatal("no Prometheus metrics")

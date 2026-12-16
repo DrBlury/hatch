@@ -115,10 +115,11 @@ func (plan Files) checkScenarioEvents(handlers []registeredHandler, publishers [
 	topic := p.ScenarioTopic()
 	var consumer, relay bool
 	for _, h := range handlers {
-		if h.publish == topic || (h.consume == topic && consumer) {
+		consumes := slices.Contains(handlerTopics(h.consume), topic)
+		if slices.Contains(handlerTopics(h.publish), topic) || (consumes && consumer) {
 			return p.reservedTopicError("handler " + h.name)
 		}
-		consumer = consumer || h.consume == topic
+		consumer = consumer || consumes
 	}
 	for _, pub := range publishers {
 		if pub.topic == topic {

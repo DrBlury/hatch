@@ -2,10 +2,8 @@ package events
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"log/slog"
-	"net/http"
 
 	"{{.Module}}/handlers"
 	"{{.Module}}/internal/usecase"
@@ -14,10 +12,8 @@ import (
 	{{end}}
 
 	"github.com/drblury/protoflow"
+	"github.com/drblury/protoflow/dashboard"
 )
-
-//go:embed dashboard.html
-var dashboard []byte
 
 func Build(ctx context.Context, cfg *protoflow.Config, logger *slog.Logger, logic *usecase.AppLogic, outbox protoflow.OutboxStore) (*protoflow.Service, error) {
 	chain := []protoflow.MiddlewareRegistration{
@@ -42,6 +38,7 @@ func Build(ctx context.Context, cfg *protoflow.Config, logger *slog.Logger, logi
 	}
 	chain = append(chain, protoflow.RecovererMiddleware())
 	svc, err := protoflow.TryNewService(cfg, protoflow.NewSlogServiceLogger(logger), ctx, protoflow.ServiceDependencies{
+		Dashboard: dashboard.ForService("{{.ProjectName}}"),
 		DisableDefaultMiddlewares: true, Middlewares: chain, Validator: Validator{}, Outbox: outbox, TransportFactory: factory{},
 	})
 	if err != nil {
@@ -52,13 +49,6 @@ func Build(ctx context.Context, cfg *protoflow.Config, logger *slog.Logger, logi
 		return nil, err
 	}
 	logic.Producer = svc
-	if cfg.WebUIEnabled {
-		svc.RegisterHTTPHandler(cfg.WebUIPort, "GET /{$}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-store")
-			_, _ = w.Write(dashboard)
-		}))
-	}
 	return svc, nil
 }
 

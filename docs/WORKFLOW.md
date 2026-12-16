@@ -63,13 +63,15 @@ You can also pass a bare record ID. Hatch uses `/orders` or `/examples` accordin
 
 ## Explore in the browser
 
-Use the addresses shown by `hatch config`. Select **POST /orders** in the API explorer. On a protected service enter the local API token in the masked field. Sending a request here makes a real write. The captures below use a demonstration service named Stoneware.
+Use the addresses shown by `hatch config`. Select **POST /orders** in the API explorer. On a protected service enter the local API token in the masked field. Sending a request here makes a real write. These screenshots use a disposable `storefront` on loopback with the local profile, `--with-simulator` and `--auth none`. The backend profile requires the application token.
 
 ![An order accepted in the embedded API explorer with the submission ID and receipt location](../assets/http.png)
 
 Choose **Open receipt**. The browser retries the read briefly when the consumer is still processing the order. The result shows whether the receipt’s correlation ID matches the submission.
 
 ![Receipt for the same order with 3897 cents and matching request ID](../assets/receipt.png)
+
+Choose **Copy trace command** on a successful submission or matched receipt to query recent deliveries from the project directory. The copied command contains the original correlation ID. It uses the project’s local dashboard credential at execution time. Add `--follow` to [watch subsequent events](TRACE.md). The same ID works in **Live flow**. The browser’s code examples for curl, Python and Node.js omit request data by default. Review your input before including real data.
 
 Use the topic link to open **Events**. Select `orders.created` and follow the output to `orders.priced`. The event page shows the schema, example and linked HTTP operations. Copy a local command when the topic has a compatible consumer.
 
@@ -90,6 +92,8 @@ In a terminal, open `hatch` and choose **HTTP routes**. Search `/orders.created`
 
 | Command | Scope | Effect |
 | --- | --- | --- |
+| [`hatch trace <request-id>`](TRACE.md) | Recent events from one process | Read-only. Can include failures and later attempts. |
+| [`hatch bundle ../service.zip`](BUNDLES.md) | Offline contract checks and client handoff | Writes the reviewed files to a new archive. |
 | `hatch contracts` | Recipe, generated Go registrations, API indexes, linked publishers and request schemas | Reads project files only |
 | `hatch contracts --live` | Local checks and complete served OpenAPI and AsyncAPI documents | Two unauthenticated GETs on a probe-enabled API |
 | `hatch status --wait 30s` | Reachable application and selected dependencies | Readiness and connection checks |

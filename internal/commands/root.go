@@ -19,7 +19,7 @@ func Root(version string) *cobra.Command {
 	root := &cobra.Command{
 		Use: "hatch", Short: "Create and extend event-driven Go services",
 		Long:    "Hatch  /  Build a Go service with Protoflow\n\nRun hatch in a terminal to start the interactive builder. Inside a service,\nuse the project menu to develop, test and extend it.",
-		Example: "  hatch profiles\n  hatch init shop --profile backend --up\n  cd shop\n  hatch smoke\n  hatch down",
+		Example: "  hatch studio\n  hatch profiles\n  hatch init shop --profile backend --up\n  cd shop\n  hatch smoke\n  hatch down",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if ui.AutoLaunch() {
@@ -46,10 +46,10 @@ func Root(version string) *cobra.Command {
 		}
 		root.AddCommand(commands...)
 	}
-	group("create", "Get started", tuiCmd(), NewInitCmd(), profilesCmd(), templatesCmd(), scenariosCmd(), integrationsCmd())
-	group("setup", "Configure a service", setupCmd(), configCmd(), secretsCmd(), NewValidateCmd(), contractsCmd(), diffCmd())
-	group("develop", "Develop locally", devCmd(), stackShortcut("up"), stackShortcut("down"), stackCmd(), statusCmd(), inspectCmd(), tryCmd(), requestCmd(), receiptCmd(), exerciseCmd(), smokeCmd(), doctorCmd())
-	group("extend", "Extend a service", NewHandlerCmd(), handlers, NewAPICmd(), eventsCmd())
+	group("create", "Get started", tuiCmd(), studioCmd(), NewInitCmd(), profilesCmd(), templatesCmd(), scenariosCmd(), integrationsCmd())
+	group("setup", "Configure a service", setupCmd(), configCmd(), secretsCmd(), NewValidateCmd(), contractsCmd(), bundleCmd(), diffCmd())
+	group("develop", "Develop locally", devCmd(), stackShortcut("up"), stackShortcut("down"), stackCmd(), statusCmd(), inspectCmd(), tryCmd(), requestCmd(), receiptCmd(), traceCmd(), exerciseCmd(), smokeCmd(), doctorCmd())
+	group("extend", "Extend a service", NewHandlerCmd(), handlers, NewAPICmd(), eventsCmd(), githubCmd())
 	return root
 }
 

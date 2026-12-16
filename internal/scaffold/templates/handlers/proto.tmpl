@@ -9,20 +9,20 @@ import (
 )
 
 func Register{{.Name}}(svc *protoflow.Service) error {
-	return protoflow.RegisterProtoHandler(svc, protoflow.ProtoHandlerRegistration[*pb.{{.Message}}]{
-		Name: "{{.Lower}}", ConsumeQueue: "{{.Consume}}",
+	return protoflow.{{if .Routed}}RegisterProtoRoutes(svc, {{.RouteLiteral}},{{else}}RegisterProtoHandler(svc,{{end}} protoflow.ProtoHandlerRegistration[*pb.{{.Message}}]{
+		Name: "{{.Lower}}", {{if not .Routed}}ConsumeQueue: "{{.Consume}}",{{end}}
 		{{if .Publish}}
-		PublishQueue: "{{.Publish}}", ValidateOutgoing: true,
+		{{if not .Routed}}PublishQueue: "{{.Publish}}", {{end}}ValidateOutgoing: true,
 		{{end}}
 		Handler: handle{{.Name}},
 	})
 }
 
-func handle{{.Name}}(_ context.Context, evt protoflow.ProtoMessageContext[*pb.{{.Message}}]) ([]protoflow.ProtoMessageOutput, error) {
+func handle{{.Name}}({{if .Routed}}ctx{{else}}_{{end}} context.Context, evt protoflow.ProtoMessageContext[*pb.{{.Message}}]) ([]protoflow.ProtoMessageOutput, error) {
 	if err := proto.CheckInitialized(evt.Payload); err != nil {
 		return nil, err
 	}
-	evt.Logger.Info("Processed {{.Name}}", protoflow.LogFields{"bytes": proto.Size(evt.Payload)})
+	evt.Logger.Info("Processed {{.Name}}", protoflow.LogFields{ {{if .Routed}}"topic": protoflow.InputTopic(ctx), {{end}}"bytes": proto.Size(evt.Payload)})
 	{{if .Publish}}
 	return []protoflow.ProtoMessageOutput{
 		{Message: evt.Payload, Metadata: evt.Metadata},

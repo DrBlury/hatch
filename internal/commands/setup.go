@@ -301,9 +301,9 @@ func showConfig(cmd *cobra.Command, dir string, p scaffold.Project, machine bool
 		for _, link := range links {
 			urls[link.Name] = link.URL
 		}
-		return printJSON(cmd, map[string]any{"name": p.ProjectName, "auth": auth, "ports": ports, "settings": settings, "urls": urls, "services": p.Dependencies()})
+		return printJSON(cmd, map[string]any{"name": p.ProjectName, "auth": auth, "operations": p.Operations(), "ports": ports, "settings": settings, "urls": urls, "services": p.Dependencies()})
 	}
-	cmd.Printf("\n%s   ·   %s   ·   auth %s\n", p.ProjectName, p.Template, auth)
+	cmd.Printf("\n%s   ·   %s   ·   auth %s   ·   operations %s\n", p.ProjectName, p.Template, auth, p.Operations())
 	cmd.Println(ui.Heading("Local ports"))
 	for _, b := range p.Bindings() {
 		cmd.Printf("  %-18s %-6d   %s\n", b.ID, ports[b.ID], b.Key)

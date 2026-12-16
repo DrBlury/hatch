@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -195,11 +196,17 @@ func TestScenarioEndToEnd(t *testing.T) {
 
 func startScenarioService(t *testing.T, parent context.Context, dir, binary string) (string, func()) {
 	t.Helper()
+	return startGeneratedService(t, parent, dir, binary, nil)
+}
+
+func startGeneratedService(t *testing.T, parent context.Context, dir, binary string, output io.Writer) (string, func()) {
+	t.Helper()
 	selected := ports(t)
 	port := strconv.Itoa(selected[0])
 	ctx, cancel := context.WithCancel(parent)
 	proc := exec.CommandContext(ctx, binary)
 	proc.Dir = dir
+	proc.Stdout = output
 	proc.Env = []string{scenarioRaceOptions, "APP_BIND_HOST=127.0.0.1", "METRICS_BIND_HOST=127.0.0.1", "APP_SERVER_PORT=" + port,
 		fmt.Sprintf("WEBUI_PORT=%d", selected[1]), fmt.Sprintf("METRICS_PORT=%d", selected[2])}
 	if err := proc.Start(); err != nil {

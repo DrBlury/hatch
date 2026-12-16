@@ -15,11 +15,12 @@ import (
 // Runtime contains only reproducible choices. A recipe never stores a resolved
 // port chosen on another machine, an installation ID, or an actual secret.
 type Runtime struct {
-	Auth      string            `yaml:"auth,omitempty" json:"auth,omitempty"`
-	AutoPorts bool              `yaml:"auto_ports,omitempty" json:"auto_ports,omitempty"`
-	Ports     map[string]int    `yaml:"ports,omitempty" json:"ports,omitempty"`
-	Settings  map[string]string `yaml:"settings,omitempty" json:"settings,omitempty"`
-	Secrets   []string          `yaml:"secrets,omitempty" json:"secrets,omitempty"`
+	Operations string            `yaml:"operations,omitempty" json:"operations,omitempty"`
+	Auth       string            `yaml:"auth,omitempty" json:"auth,omitempty"`
+	AutoPorts  bool              `yaml:"auto_ports,omitempty" json:"auto_ports,omitempty"`
+	Ports      map[string]int    `yaml:"ports,omitempty" json:"ports,omitempty"`
+	Settings   map[string]string `yaml:"settings,omitempty" json:"settings,omitempty"`
+	Secrets    []string          `yaml:"secrets,omitempty" json:"secrets,omitempty"`
 }
 
 var Profiles = []Integration{
@@ -45,9 +46,31 @@ func (p *Project) ApplyProfile(id string) error {
 		return fmt.Errorf("unknown profile %q (choose %s)", id, strings.Join(IDs(Profiles), ", "))
 	}
 	p.WithAPIWeaver, p.WithInfraEndpoints, p.MetricsEnabled, p.WebUIEnabled = true, true, true, true
-	p.Runtime.AutoPorts, p.Runtime.Auth = true, "bearer"
+	p.Runtime.AutoPorts, p.Runtime.Auth, p.Runtime.Operations = true, "bearer", "read"
 	p.Resolve()
 	return nil
+}
+
+// Operations separates API access from the dashboard's operator roles.
+// Unversioned recipes remain counter-only until explicitly upgraded.
+func (p Project) Operations() string {
+	if p.Runtime.Operations == "" {
+		return "off"
+	}
+	return p.Runtime.Operations
+}
+
+func (p Project) SQLTransport() bool {
+	return p.Transport == "sqlite" || p.Transport == "postgres"
+}
+
+func (p Project) defaultPoisonQueue() string {
+	// The poison middleware acknowledges the original on a successful forward.
+	// Let the SQL subscriber see the negative acknowledgement for native replay.
+	if p.Operations() == "replay" {
+		return ""
+	}
+	return "messages-poison"
 }
 
 func (p Project) Bearer() bool { return p.Runtime.Auth == "bearer" }
@@ -146,7 +169,7 @@ func (p Project) MinHTTPMessageBytes() int {
 func (p Project) Options() []Setting {
 	s := []Setting{
 		{"log", "LOGGER", "json"}, {"level", "LOGGER_LEVEL", "info"},
-		{"poison-queue", "POISON_QUEUE", "messages-poison"},
+		{"poison-queue", "POISON_QUEUE", p.defaultPoisonQueue()},
 		{"retries", "PROTOFLOW_RETRY_MAX_RETRIES", "5"}, {"retry-initial", "PROTOFLOW_RETRY_INITIAL_INTERVAL", "1s"}, {"retry-max", "PROTOFLOW_RETRY_MAX_INTERVAL", "16s"},
 	}
 	if p.WithAPIWeaver || p.WebUIEnabled {
@@ -285,6 +308,9 @@ func (p Project) validateSettings() error {
 				return fmt.Errorf("use space-separated origins without paths, e.g. cors=http://localhost:5173")
 			}
 		case "poison-queue":
+			if v != "" && p.Operations() == "replay" {
+				return fmt.Errorf("replay needs native SQL dead letters, use --set poison-queue=off")
+			}
 			if v != "" && v == p.ScenarioTopic() {
 				return p.reservedTopicError("poison queue")
 			}
@@ -334,6 +360,12 @@ func (p Project) Secrets() []Secret {
 	if p.Bearer() {
 		secrets = append(secrets, Secret{"HATCH_API_TOKEN", "HTTP bearer token", true})
 	}
+	if p.Operations() != "off" {
+		secrets = append(secrets, Secret{"PROTOFLOW_OPERATIONS_READ_TOKEN", "Live flow and queue inspection", true})
+	}
+	if p.Operations() == "replay" {
+		secrets = append(secrets, Secret{"PROTOFLOW_OPERATIONS_TOKEN", "Live flow and SQL replay", true})
+	}
 	for _, key := range p.Runtime.Secrets {
 		secrets = append(secrets, Secret{key, "Application", true})
 	}
@@ -361,6 +393,20 @@ func (p Project) Secrets() []Secret {
 var secretKey = regexp.MustCompile(`^[A-Z][A-Z0-9_]*_(KEY|SECRET|TOKEN|PASSWORD|SALT)$`)
 
 func (p Project) validateRuntime() error {
+	switch p.Operations() {
+	case "off":
+	case "read", "replay":
+		if !p.WebUIEnabled {
+			return fmt.Errorf("dashboard operations require --with-webui")
+		}
+		if p.Operations() == "replay" {
+			if !p.SQLTransport() {
+				return fmt.Errorf("replay needs the sqlite or postgres message transport, independent of application storage")
+			}
+		}
+	default:
+		return fmt.Errorf("choose off, read or replay for dashboard operations")
+	}
 	if !slices.Contains([]string{"", "none", "bearer"}, p.Runtime.Auth) {
 		return fmt.Errorf("choose none or bearer for API authentication")
 	}

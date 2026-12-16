@@ -77,9 +77,15 @@ func eventsCmd() *cobra.Command {
 				cmd.Println("\n  " + name)
 				if op, ok := doc.Operations["send."+name]; ok {
 					cmd.Printf("    send      %s\n", strings.Join(op.Sources, ", "))
+					if inputs := doc.Upstream(name); len(inputs) > 0 {
+						cmd.Printf("    from      %s\n", strings.Join(inputs, ", "))
+					}
 				}
 				if op, ok := doc.Operations["receive."+name]; ok {
 					cmd.Printf("    receive   handler %s (%s)\n", op.Handler, op.Kind)
+					if outputs := doc.Destinations(name); len(outputs) > 0 {
+						cmd.Printf("    forward   %s\n", strings.Join(outputs, ", "))
+					}
 					if sample == "" && dir != "" {
 						if _, err := doc.TryInput(name); err == nil {
 							sample = name

@@ -18,11 +18,12 @@ import (
 func NewInitCmd() *cobra.Command {
 	var starter, transport, module, from, database, kv string
 	var tools, secrets []string
-	var auth, profile, scenario string
+	var auth, profile, scenario, operations string
 	var opts scaffold.SetupOptions
 	var up, deps, dev bool
 	var interactive, dry, skip bool
 	var features scaffold.Features
+	var github githubOptions
 	cmd := &cobra.Command{
 		Use: "init [name]", Short: "Generate a standalone Go service",
 		Example: "  hatch init\n  hatch init warehouse --scenario inventory --profile backend --up\n  hatch init shop --profile backend --secret SESSION_KEY --up\n  hatch init billing --template pipeline --transport nats\n  hatch init orders --template orders --module example.com/shop/orders\n  hatch init staging --from ../shop/hatch.yaml --dry-run",
@@ -32,6 +33,8 @@ func NewInitCmd() *cobra.Command {
 	f.StringVar(&profile, "profile", "", "Infrastructure preset (local, backend, full). Defaults to the orders starter")
 	f.StringVar(&scenario, "scenario", "", "Generate a complete case with a command journal ("+strings.Join(scaffold.ScenarioNames(), ", ")+")")
 	complete(cmd, "scenario", scaffold.ScenarioNames())
+	f.StringVar(&operations, "operations", "", "Dashboard access (off, read, replay). Replay needs SQLite or PostgreSQL transport")
+	complete(cmd, "operations", []string{"off", "read", "replay"})
 	f.StringVar(&auth, "auth", "", "Application API access (bearer, none)")
 	f.StringArrayVar(&secrets, "secret", nil, "Generate private application keys by name, e.g. SESSION_KEY,WEBHOOK_SECRET")
 	f.BoolVar(&dev, "dev", false, "Start dependencies and run the Go service with live rebuilds")
@@ -50,6 +53,8 @@ func NewInitCmd() *cobra.Command {
 	f.BoolVarP(&interactive, "interactive", "i", false, "Open the wizard, also used when no name is supplied")
 	f.BoolVar(&dry, "dry-run", false, "Render and list files without writing or downloading")
 	f.BoolVar(&skip, "skip-tidy", false, "Leave dependency resolution for later")
+	f.StringVar(&github.repo, "github", "", "Publish a new GitHub repository (owner/repo). Preview with --dry-run")
+	github.visibilityFlag(cmd, "github-visibility")
 	type option struct {
 		flag, desc string
 		field      func(*scaffold.Features) *bool
@@ -81,6 +86,14 @@ func NewInitCmd() *cobra.Command {
 	cmd.MarkFlagsMutuallyExclusive("from", "template", "scenario")
 	cmd.MarkFlagsMutuallyExclusive("database", "with-database")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if f.Changed("github") || f.Changed("github-visibility") {
+			if err := github.validate(); err != nil {
+				return err
+			}
+			if skip && !dry {
+				return errors.New("publishing to GitHub requires go.sum for CI, omit --skip-tidy")
+			}
+		}
 		if err := expandOptions(&tools, &secrets, &opts.Ports, &opts.Settings); err != nil {
 			return err
 		}
@@ -136,6 +149,17 @@ func NewInitCmd() *cobra.Command {
 				*o.field(&p.Features) = *o.field(&features)
 			}
 		}
+		if f.Changed("operations") {
+			if operations == "" {
+				return errors.New("choose --operations off, read or replay")
+			}
+			p.Runtime.Operations = operations
+			if operations != "off" && !f.Changed("with-webui") {
+				p.WebUIEnabled = true
+			}
+		} else if f.Changed("with-webui") && !p.WebUIEnabled {
+			p.Runtime.Operations = ""
+		}
 		if f.Changed("database") {
 			if database == "" {
 				return errors.New("choose --database memory to skip persistence")
@@ -190,12 +214,16 @@ func NewInitCmd() *cobra.Command {
 		if p.Module == "" {
 			p.Module = p.ProjectName
 		}
-		return createProject(cmd, p, dry, skip, launch)
+		return createWithGitHub(cmd, p, dry, skip, launch, github)
 	}
 	return cmd
 }
 
 func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool, launch string) error {
+	return createWithGitHub(cmd, p, dry, skip, launch, githubOptions{})
+}
+
+func createWithGitHub(cmd *cobra.Command, p scaffold.Project, dry, skip bool, launch string, github githubOptions) error {
 	if skip && (launch == "up" || launch == "dev") {
 		return errors.New("starting a full stack requires go mod tidy, omit --skip-tidy")
 	}
@@ -203,6 +231,13 @@ func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool, launc
 	files, err := p.Render()
 	if err != nil {
 		return err
+	}
+	var baseline scaffold.Files
+	if github.repo != "" {
+		baseline, err = githubBaseline(p, files)
+		if err != nil {
+			return err
+		}
 	}
 	if dry || !ui.AutoLaunch() {
 		kind := p.Template
@@ -212,6 +247,9 @@ func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool, launc
 		cmd.Printf("%s   /   %s   ·   %s\n", p.ProjectName, kind, p.Transport)
 	}
 	if dry {
+		if baseline != nil {
+			cmd.Println("Local service   /   " + p.ProjectName)
+		}
 		for _, name := range files.Names() {
 			cmd.Printf("  %s\n", name)
 		}
@@ -225,6 +263,9 @@ func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool, launc
 			cmd.Println("  hatch dev --deps")
 		} else if launch != "" {
 			cmd.Println("  hatch stack " + launch)
+		}
+		if baseline != nil {
+			github.preview(cmd, baseline)
 		}
 		cmd.Println("Dry run complete. No files written.")
 		return nil
@@ -241,6 +282,12 @@ func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool, launc
 		cmd.Printf("  %d random credentials saved in .env   ·   hatch secrets lists names only\n", n)
 	}
 	cmd.Println("  cd " + p.ProjectName)
+	if baseline != nil {
+		if err = github.publish(cmd, baseline, nil); err != nil {
+			cmd.Printf("  Preview again from inside %s with hatch github %s --visibility %s\n", p.ProjectName, github.repo, github.visibility)
+			return fmt.Errorf("created %s locally, but GitHub publishing failed: %w", p.ProjectName, err)
+		}
+	}
 	if skip {
 		cmd.Println("  go mod tidy")
 	}
@@ -291,15 +338,20 @@ func createProject(cmd *cobra.Command, p scaffold.Project, dry, skip bool, launc
 }
 
 func installProject(ctx context.Context, name string, files scaffold.Files, skip, still bool) error {
+	return installProjectAt(ctx, ".", name, files, skip, still)
+}
+
+func installProjectAt(ctx context.Context, parent, name string, files scaffold.Files, skip, still bool) error {
 	if err := scaffold.ValidateName(name); err != nil {
 		return err
 	}
-	if _, err := os.Lstat(name); err == nil {
+	dst := filepath.Join(parent, name)
+	if _, err := os.Lstat(dst); err == nil {
 		return fmt.Errorf("%s already exists, choose another project name", name)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	tmp, err := os.MkdirTemp(".", ".hatch-"+name+"-")
+	tmp, err := os.MkdirTemp(parent, ".hatch-"+name+"-")
 	if err != nil {
 		return err
 	}
@@ -324,5 +376,5 @@ func installProject(ctx context.Context, name string, files scaffold.Files, skip
 	if err = os.Chmod(tmp, 0755); err != nil {
 		return err
 	}
-	return os.Rename(filepath.Clean(tmp), name)
+	return os.Rename(filepath.Clean(tmp), dst)
 }

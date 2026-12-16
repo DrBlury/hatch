@@ -1,6 +1,6 @@
 # From a recipe to a running service
 
-[Quick start](../README.md#quick-start) · [Keyboard controls](CHARM_INTEGRATION.md) · [Integration details](INTEGRATIONS.md) · [Storefront recipe](../examples/storefront.yaml)
+[Quick start](../README.md#quick-start) · [Browser setup](STUDIO.md) · [Keyboard controls](CHARM_INTEGRATION.md) · [Integration details](INTEGRATIONS.md) · [Storefront recipe](../examples/storefront.yaml)
 
 ## Pick a starting point
 
@@ -59,7 +59,7 @@ Use the `location` from the POST response with `hatch receipt /orders/<id>`, rep
 
 ## Change a setting
 
-Use `hatch setup -i` or choose **Configure environment** from the project menu. Search with `/`, press `Enter` to edit a number, use the arrow keys to cycle choices, then press `Ctrl+R` to review. The file preview lists only affected keys. A cancelled edit leaves `.env` untouched.
+Use `hatch studio` for [browser settings](STUDIO.md#configure-an-existing-checkout). In the terminal, use `hatch setup -i` or choose **Configure environment** from the project menu. Search with `/`, press `Enter` to edit a number, use the arrow keys to cycle choices, then press `Ctrl+R` to review. The file preview lists only affected keys. A cancelled edit leaves `.env` untouched.
 
 ```sh
 hatch down
@@ -99,6 +99,29 @@ For a frontend running on another port, set the exact origin including the schem
 
 Hatch sends failures to `messages-poison` after retries. Use `poison-queue=off` to leave failed messages to the transport. The retry delay grows from `retry-initial` up to `retry-max`. Set `retries=0` to disable retries. Allow enough time for processing and retries before a JetStream message is eligible for redelivery. A new consumer group has its own delivery history. Kafka accepts `oldest` or `newest` for a group without committed offsets.
 
+## Follow messages and handle dead letters
+
+Select a dashboard access level when creating the service. Profiles and business scenarios enable read access by default. Custom starters can opt in. `--with-webui=false` disables the dashboard. The application bearer token and dashboard credentials have separate purposes.
+
+| Generation option | What the private key allows |
+| --- | --- |
+| `--operations off` | No operations keys. If the dashboard is enabled it still serves public counters. |
+| `--operations read` | `PROTOFLOW_OPERATIONS_READ_TOKEN` reads recent activity and supported queue summaries. |
+| `--operations replay` | Includes the read key and a separate `PROTOFLOW_OPERATIONS_TOKEN` for inspecting and requeueing an individual native SQL dead letter. |
+
+```sh
+hatch init dispatch --profile local --transport sqlite --operations replay --dev
+```
+
+1. From another terminal, enter `dispatch` and run `hatch config`. Open the dashboard and unlock **Live flow** with the read key from `.env`. The dashboard page and `/api/handlers` are public on this listener. Keep it private.
+2. Run `hatch request POST /orders -i --wait -d '{"sku":"glaze","quantity":2,"unit_price_cents":1299}'`. Follow the submission’s `X-Request-ID` in the browser or use [`hatch trace`](TRACE.md). Each process keeps up to 512 recent observations in memory. Payloads are excluded. Review identifiers before sharing exports.
+3. For an exhausted delivery, open **Dead letters** and select the original subscription. A healthy service can have an empty queue. Check the handler, dependency and logs before retrying. To practise with a deliberate failure, use [Protoflow’s disposable parcel demo](https://github.com/DrBlury/protoflow/blob/main/docs/operations.md).
+4. Lock the console and unlock with the replay key. Review the selected row and confirm replay. Refresh the trace and check the resulting receipt. A successful replay moves one message back to its queue with its identity intact. A handler can still fail again. If a response is lost, check the queue and timeline before retrying.
+
+Replay requires `sqlite` or `postgres` as the **message transport**. PostgreSQL application storage with JetStream delivery does not provide a SQL delivery queue. Hatch keeps `POISON_QUEUE` empty in replay mode so rejected deliveries can reach the native queue. Separate poison topics, CloudEvents dead-letter channels and broker-managed failure queues use their own recovery paths. Keep downstream writes idempotent and allow for partial fan-out when a destination fails.
+
+Use `hatch secrets rotate PROTOFLOW_OPERATIONS_READ_TOKEN` to issue a fresh reader key. Rotate the replay key separately. Restart the service and update clients. If another team needs to investigate a trace, share only the access they need. The [trace guide](TRACE.md#when-a-trace-is-missing) covers a reader-only checkout.
+
 ## Manage private values
 
 - Use `--auth bearer` on a custom HTTP service. `--auth none` turns off application authentication at generation time. The bearer middleware covers application routes, including later additions. Probes, documentation, metrics, the dashboard and developer tools have separate access rules. Keep them private.
@@ -113,11 +136,13 @@ hatch secrets rotate HATCH_API_TOKEN SESSION_KEY
 hatch up
 ```
 
-Rotation replaces only the named application values. A running `hatch dev` reloads on change. For containers, rerun `hatch up`. Update other clients that still use the old credentials. Process environment overrides, including empty values, take precedence in a native run. Remove stale overrides if a change appears ineffective.
+Rotation replaces only the selected keys. Application, reader and replay credentials rotate independently. A running `hatch dev` reloads on change. For containers, rerun `hatch up`. Update other clients that still use the old credentials. Process environment overrides, including empty values, take precedence in a native run. Remove stale overrides if a change appears ineffective.
 
 Database, broker, store, Grafana and object storage passwords must stay synchronized with their servers. Hatch refuses to rotate these through the application-key command. Back up `.env` with persistent data. Restore the matching file to reconnect an existing stack. Running `hatch setup` without that file assigns a fresh project identity and creates a separate installation.
 
 ## Share a service
+
+Use [`hatch bundle`](BUNDLES.md) to hand off a verified contract and client collection. To start a new repository from the generated baseline, [preview GitHub publishing](GITHUB.md) first. These actions have different scopes. A bundle carries contracts and a recipe. A repository also includes the generated source and CI.
 
 To recreate the same choices as a new project, run `hatch init another --from storefront/hatch.yaml` from its parent directory. To work on existing source code, clone the module and run `hatch setup`, then `hatch dev --deps` or `hatch up`. Existing generated modules that predate managed credentials keep their original Compose namespace. Use [hatch diff and a separate service](UPGRADING.md) to compare changes before migrating them.
 

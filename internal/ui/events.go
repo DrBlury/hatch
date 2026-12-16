@@ -31,8 +31,8 @@ func (m *wizard) eventFlow(topic string) string {
 	if received {
 		end = receiver.Handler + " (" + receiver.Kind + ")"
 	}
-	if receiver.Forward != "" {
-		end += " → " + receiver.Forward
+	if next := m.report.Destinations(topic); len(next) > 0 {
+		end += " → " + strings.Join(next, ", ")
 	}
 	return sender + " → " + topic + " → " + end
 }
@@ -67,8 +67,11 @@ func (m *wizard) contractRows() []item {
 		if _, ok := m.report.Operations["receive."+m.topic]; ok {
 			rows = append(rows, item{id: "#try", label: "Try locally", note: "Review the payload before running Go."})
 		}
-		if next := m.report.Operations["receive."+m.topic].Forward; next != "" {
-			rows = append(rows, item{id: "#next", label: "Follow event", note: next, detail: m.eventFlow(next)})
+		for _, next := range m.report.Destinations(m.topic) {
+			rows = append(rows, item{id: "#topic/" + next, label: "Follow event", note: next, detail: m.eventFlow(next)})
+		}
+		for _, source := range m.report.Upstream(m.topic) {
+			rows = append(rows, item{id: "#topic/" + source, label: "View input", note: source, detail: m.eventFlow(source)})
 		}
 		if _, err := m.report.Example(m.topic); err == nil {
 			rows = append(rows, item{id: "#example", label: "Print example", note: "Show the documented JSON payload.", detail: "hatch events --example " + m.topic})
@@ -101,8 +104,8 @@ func (m *wizard) chooseContract(id string) {
 		m.goTo(1)
 		return
 	}
-	if id == "#next" {
-		m.topic = m.report.Operations["receive."+m.topic].Forward
+	if next, ok := strings.CutPrefix(id, "#topic/"); ok {
+		m.topic = next
 		m.open()
 		return
 	}

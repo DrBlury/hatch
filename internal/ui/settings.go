@@ -85,6 +85,11 @@ func (m *wizard) environmentSummary() string {
 	}
 	p := m.project
 	parts := []string{m.startup()}
+	if p.Operations() == "replay" {
+		parts = append(parts, "SQL replay")
+	} else if p.Operations() == "read" {
+		parts = append(parts, "Live flow")
+	}
 	if p.Bearer() {
 		parts = append(parts, "Bearer")
 	}
@@ -149,6 +154,14 @@ func (m *wizard) environmentItems() []item {
 			}
 		}
 	} else {
+		if p.WebUIEnabled {
+			label := map[string]string{"off": "Counts only", "read": "Read only", "replay": "Read + replay"}[p.Operations()]
+			hint := "Generate a read token for live flow. Select SQLite or PostgreSQL transport for replay."
+			if p.SQLTransport() {
+				hint = "Read follows events. Replay adds a second key and keeps failures in the SQL dead-letter queue."
+			}
+			add("operations", "Live flow", label, hint)
+		}
 		add("startup", "After creation", m.startup(), "Create files, run with Go and live reload, or start containers with Docker Compose.")
 		if p.WithAPIWeaver {
 			mode := "Off"
@@ -189,6 +202,9 @@ func (m *wizard) environmentItems() []item {
 		add("port/"+b.ID, label+" port", text, fmt.Sprintf("%s  ·  default %d. Clear the override to restore the default.", b.Key, b.Default))
 	}
 	for _, opt := range p.Options() {
+		if opt.ID == "poison-queue" && p.Operations() == "replay" {
+			continue
+		}
 		title := settingTitles[opt.ID]
 		if title == "" {
 			title = opt.ID
@@ -233,6 +249,12 @@ func (m *wizard) setting(row item, dir int) error {
 		}
 		m.operation = next(modes, m.operation)
 		return nil
+	case "operations":
+		modes := []string{"off", "read"}
+		if p.SQLTransport() {
+			modes = append(modes, "replay")
+		}
+		p.Runtime.Operations = next(modes, p.Operations())
 	case "auth":
 		if p.Bearer() {
 			p.Runtime.Auth = "none"
@@ -353,6 +375,11 @@ func (m *wizard) saveSetting(value string) error {
 func (m *wizard) syncSettings() {
 	p := &m.project
 	p.Resolve()
+	if !p.WebUIEnabled {
+		p.Runtime.Operations = ""
+	} else if !p.SQLTransport() && p.Operations() == "replay" {
+		p.Runtime.Operations = "read"
+	}
 	if !p.WithAPIWeaver {
 		p.Runtime.Auth = ""
 	}

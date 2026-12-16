@@ -2,6 +2,8 @@
 
 [Hatch](../README.md) is a Go CLI. The generated module has its own source, configuration, tests and build files. Developers working on that module need Hatch only when using its generation and diagnostic commands.
 
+Prefer to start with a visual plan? Install the CLI below and open [Hatch Studio](STUDIO.md) with `hatch studio`. For a terminal-only walkthrough, continue here.
+
 ## Install
 
 Use Go 1.26 or newer. A working C compiler is also needed for native SQLite builds and Go's race detector. Docker Compose v2 and [Task](https://taskfile.dev) are optional for local development.
@@ -38,7 +40,7 @@ Start `hatch dev` and open the [API explorer](http://localhost:8080/info/openapi
 
 ![The embedded API explorer after submitting an order](../assets/http.png)
 
-The explorer reads the service's own [OpenAPI document](http://localhost:8080/info/openapi.json). It supports local requests, path parameters, JSON bodies, ETags, response inspection and copying a curl command. No client assets are fetched from a CDN. Changes made from this page affect the running service.
+The explorer reads the service's own [OpenAPI document](http://localhost:8080/info/openapi.json). It supports local requests, path parameters, JSON bodies, ETags, response inspection and copying curl, Python and Node.js requests with placeholders. Include actual request data only after reviewing it. No client assets are fetched from a CDN. Changes made from this page affect the running service.
 
 Press `Tab` in the development console to find the configured local addresses. Save a Go or API file to rebuild. A failed build leaves the previous process running. Use `q` to stop. If you have only Go installed, `go run .` starts the same module.
 
@@ -62,6 +64,8 @@ Run `hatch init` for the [terminal wizard](CHARM_INTEGRATION.md) or use flags fo
 | `--tools` | Include a comma-separated selection from `hatch integrations`. |
 | `--with-otel` | Include OTLP/HTTP exporters for traces, metrics and logs. |
 | `--with-webui`, `--with-metrics` | Enable the dashboard and Prometheus listener by default. |
+| `--operations read`, `--operations replay` | Enable protected [message inspection or SQL replay](SETUP.md#follow-messages-and-handle-dead-letters) with separate keys. |
+| `--github owner/repo` | Create and push a [new repository](GITHUB.md). Use `--dry-run` to preview offline. |
 | `--profile` | Start with `local`, `backend` or `full`. Override individual components with flags. |
 | `--auth`, `--secret` | Select `bearer` or `none` and generate app keys by name. |
 | `--auto-ports`, `--port`, `--set` | Handle conflicts, assign host ports and set runtime defaults. |

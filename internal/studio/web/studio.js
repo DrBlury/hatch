@@ -1,0 +1,1221 @@
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (value) =>
+    String(value ?? "").replace(
+      /[&<>"']/g,
+      (c) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[c],
+    );
+  const icons = {
+    box: "M3 7l9-5 9 5v10l-9 5-9-5V7Zm0 0 9 5 9-5m-9 5v10M7.5 4.5l9 5v4",
+    warehouse: "M2 21V8l10-6 10 6v13h-4V11H6v10H2Zm7-3h6m-6-4h6M10 7h4",
+    receipt:
+      "M5 22V2l3 2 4-2 4 2 3-2v20l-3-2-4 2-4-2-3 2Zm4-14h6m-6 4h6m-6 4h3",
+    rollout:
+      "M4 20v-6m0 0 3 3m-3-3-3 3m9 2V9m0 0 3 3m-3-3-3 3m10 7V4m0 0 4 4m-4-4-4 4",
+    check: "M5 12l4 4L19 6",
+    left: "M20 12H4m7-7-7 7 7 7",
+    right: "M4 12h16m-7-7 7 7-7 7",
+    lock: "M5 10h14v11H5zM8 10V7a4 4 0 018 0v3m-4 5v2",
+    file: "M5 3h10l4 4v14H5zM14 3v5h5m-10 5h6m-6 4h4",
+    copy: "M8 8h12v13H8zM15 5V3H4v13h1",
+    download: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
+    x: "M6 6l12 12M6 18 18 6",
+    plus: "M12 5v14M5 12h14",
+    blocks: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+    folder: "M3 5h7l3 3h8v11H3z",
+    key: "M13 11a5 5 0 1 1 0 3L6 21H3v-4l8-8",
+    settings: "M3 7h3m5 0h10M3 17h10m5 0h3M6 5h5v4H6zm7 10h5v4h-5z",
+    stack: "M2 7l10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5",
+    route: "M3 10h5v5H3zM16 3h5v5h-5zM16 16h5v5h-5zM8 12.5h4M16 5.5h-4v13h4",
+    tab: "M5 5h14v14H5zM5 10h14m-9 0v9",
+    terminal: "M3 4h18v16H3zM7 9l3 3-3 3m6 0h4",
+    sun: "M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0m4-10v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1m0-14-1 1M6 18l-1 1",
+    moon: "M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z",
+    play: "M7 4l12 8-12 8z",
+    pause: "M8 5v14m8-14v14",
+    refresh: "M20 5v6h-6m5-1a8 8 0 1 0 0 6",
+  };
+  const icon = (name) =>
+    `<svg class="i" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[name] || icons.box}"/></svg>`;
+  const doc = document.documentElement;
+  const dark = matchMedia("(prefers-color-scheme: dark)"),
+    reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  function theme(on) {
+    doc.dataset.theme = on ? "dark" : "light";
+    $("theme").innerHTML = icon(on ? "sun" : "moon");
+    $("theme").setAttribute("aria-pressed", String(on));
+  }
+  function still(on) {
+    doc.toggleAttribute("data-still", on);
+    const m = $("motion");
+    m.hidden = reduce.matches;
+    m.innerHTML = icon(on ? "play" : "pause");
+    m.title = on ? "Play animation" : "Pause animation";
+    m.setAttribute("aria-label", m.title);
+  }
+  theme(dark.matches);
+  still(reduce.matches);
+  dark.onchange = (e) => theme(e.matches);
+  reduce.onchange = (e) => still(e.matches);
+  $("theme").onclick = () => theme(doc.dataset.theme !== "dark");
+  $("motion").onclick = () => still(!doc.hasAttribute("data-still"));
+  const key = location.hash.slice(1);
+  history.replaceState(null, "", "/");
+  let catalog,
+    draft,
+    mode = "new",
+    profile = "local",
+    tab = "cases",
+    index = 0,
+    local,
+    plan,
+    pending = false,
+    saving = false,
+    serial = 0,
+    delayID,
+    toastID,
+    saved = false;
+  const commands = new Map();
+  const steps = ["Service", "Stack", "Routes", "Settings", "Review"];
+  const titles = [
+    "Start a service",
+    "Choose your stack",
+    "Connect your routes",
+    "Set runtime options",
+    "Review the project",
+  ];
+  const intros = [
+    "Name your Go module and start from a working example.",
+    "Choose a profile, then tailor the broker, storage and development tools.",
+    "Connect HTTP requests to event handlers. Enter multiple topics separated by commas.",
+    "Set access, secrets and ports. Defaults are stored in the shared recipe.",
+    "Check the generated files and the commands you’ll run next.",
+  ];
+  const labels = {
+    local: "Local files",
+    backend: "Backend",
+    full: "Full stack",
+    starter: "Template only",
+    channel: "In-process channel",
+    sqlite: "SQLite",
+    postgres: "PostgreSQL",
+    io: "Append-only file",
+    kafka: "Kafka",
+    rabbitmq: "RabbitMQ",
+    nats: "NATS",
+    "nats-jetstream": "NATS JetStream",
+    http: "HTTP",
+    aws: "AWS · local Moto",
+    read: "Read only",
+    off: "Counters only",
+    replay: "Read + SQL replay",
+    bearer: "Bearer token",
+    none: "None",
+    json: "JSON",
+    proto: "Protobuf · Struct",
+    raw: "Raw bytes",
+    cloudevents: "CloudEvents",
+    worker: "Queue worker",
+    minimal: "Minimal",
+    pipeline: "Event pipeline",
+    api: "Async API",
+    orders: "Orders",
+    catalog: "Product catalog",
+    cache: "Key-value API",
+  };
+  const pretty = (value) =>
+    labels[value] ||
+    value.replace(/(^|-)(\w)/g, (_, a, b) => (a ? " " : "") + b.toUpperCase());
+  const nItems = (n, name) => n + " " + name + (n === 1 ? "" : "s");
+  const isCase = () => catalog.scenarios.some((x) => x.name === draft.starter);
+  const sql = () => ["sqlite", "postgres"].includes(draft.transport);
+  const session = (live) => {
+    $("session").classList.toggle("offline", !live);
+    $("session").innerHTML =
+      `<span></span>${live ? "Local session" : "Disconnected"}`;
+  };
+  async function call(path, body) {
+    let r;
+    try {
+      r = await fetch("/api/" + path, {
+        method: body ? "POST" : "GET",
+        headers: {
+          "X-Hatch-Session": key,
+          ...(body ? { "Content-Type": "application/json" } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        credentials: "omit",
+        redirect: "error",
+        cache: "no-store",
+      });
+    } catch {
+      session(false);
+      throw Error(
+        "Studio is offline. Restart hatch studio and open the new private link.",
+      );
+    }
+    const v = await r.json();
+    if (v.error) throw Error(v.error);
+    if (!r.ok && !v.issue) throw Error("Could not check the project.");
+    session(true);
+    return v;
+  }
+  function toast(text) {
+    const e = $("notice");
+    clearTimeout(toastID);
+    e.hidden = false;
+    e.textContent = text;
+    toastID = setTimeout(() => {
+      e.hidden = true;
+    }, 3500);
+  }
+  function invalidField(message) {
+    if (plan?.invalid) return $(plan.invalid);
+    if (message.includes("secret")) return $("secrets");
+    const prefix = mode === "edit" ? "local-" : "runtime-";
+    if (message.includes("port from 1 to 65535")) {
+      const inputs = $("form").querySelectorAll('[inputmode="numeric"]');
+      for (const input of inputs)
+        if (
+          input.value &&
+          (!/^\d{1,5}$/.test(input.value) ||
+            +input.value < 1 ||
+            +input.value > 65535)
+        )
+          return input;
+    }
+    const clash = message.match(/([\w-]+) and ([\w-]+) both use port/);
+    if (clash) {
+      const ports = clash.slice(1).map((id) => $(prefix + "ports-" + id));
+      return (
+        ports.find((el) => el && el === document.activeElement) ||
+        ports.find((el) => el?.value)
+      );
+    }
+    const setting = message.match(/invalid ([\w-]+) setting/);
+    if (setting) return $(prefix + "settings-" + setting[1]);
+    if (message.includes("space-separated origins"))
+      return $(prefix + "settings-cors");
+  }
+  function note(text) {
+    if (text?.includes("port from 1 to 65535"))
+      text = "Enter a port from 1 to 65535 or leave the field blank.";
+    const previous = $("form").querySelector('[aria-invalid="true"]');
+    previous?.removeAttribute("aria-invalid");
+    previous?.removeAttribute("aria-describedby");
+    $("field-error")?.remove();
+    $("note").hidden = !text;
+    $("note").textContent = text || "";
+    if (!text) return;
+    const field = invalidField(text);
+    if (!field) return;
+    field.setAttribute("aria-invalid", "true");
+    field.setAttribute("aria-describedby", "note");
+    const details = field.closest("details");
+    if (details) details.open = true;
+    const error = document.createElement("span");
+    error.id = "field-error";
+    error.setAttribute("aria-hidden", "true");
+    error.textContent = text;
+    field.after(error);
+  }
+  function dialog(title, body) {
+    $("modal").innerHTML = `<h2 id="modalHeading">${esc(title)}</h2>` + body;
+    $("dialog").showModal();
+  }
+  $("close").onclick = () => $("dialog").close();
+  function guide() {
+    dialog(
+      "Studio guide",
+      `<p>Build a Go service in a new directory, or run <code>hatch studio</code> from an existing service to adjust its local environment. The browser only talks to this Hatch process.</p>
+ <p><strong>Try an event route</strong></p><p>Choose Routes and add the parcel example. Two HTTP inputs feed one handler, which forwards each parcel to two subscribers. Review the recipe or export it to use <code>hatch init --from hatch.yaml</code> later.</p>
+ <p><strong>Access and storage</strong></p><p>Hatch generates independent credentials in the private <code>.env</code> on disk. Live flow uses its own key. To work through dead letters, choose SQLite or PostgreSQL as the message transport and enable replay.</p>
+ <p><strong>Keyboard</strong></p><p><kbd>Tab</kbd> moves between controls. <kbd>Alt</kbd> + <kbd>1</kbd> … <kbd>5</kbd> switches steps. <kbd>Esc</kbd> closes a dialog.</p>
+ <p>Keep this session link private. Refreshing clears the draft and the browser’s session key. Reopen the link printed by Hatch to reconnect. Press Ctrl+C in the terminal to stop Studio.</p>`,
+    );
+  }
+  $("help").onclick = guide;
+  const btn = (action, body, cls = "ghost", extra = "") =>
+    `<button type="button" class="${cls}" data-action="${esc(action)}" ${extra}>${body}</button>`;
+  function text(path, name, value, placeholder = "", options = {}) {
+    const id = path.replaceAll(".", "-");
+    const attrs = `id="${id}" data-path="${path}" autocomplete="off" spellcheck="false" placeholder="${esc(placeholder)}"${options.port ? ' inputmode="numeric"' : ""}${options.max ? ' maxlength="' + options.max + '"' : ""}${options.disabled ? " disabled" : ""}`;
+    return `<label class="${options.full ? "full" : ""}"><span class="label">${esc(name)}${options.optional ? '<span class="optional">Optional</span>' : ""}</span>${options.area ? `<textarea ${attrs}>${esc(value)}</textarea>` : `<input ${attrs} value="${esc(value)}">`}${options.hint ? `<span class="hint">${esc(options.hint)}</span>` : ""}</label>`;
+  }
+  function select(path, name, value, opts, hint = "", disabled = false) {
+    return `<label><span class="label">${esc(name)}</span><select id="${path.replaceAll(".", "-")}" data-path="${path}" ${disabled ? "disabled" : ""}>${opts
+      .map((v) => {
+        const id = v.id ?? v;
+        return `<option value="${esc(id)}" ${id === value ? "selected" : ""}>${esc(v.name || labels[id] || id)}</option>`;
+      })
+      .join(
+        "",
+      )}</select>${hint ? `<span class="hint">${esc(hint)}</span>` : ""}</label>`;
+  }
+  function toggle(path, name, value, detail, locked = false) {
+    return `<label class="switch"><input type="checkbox" role="switch" id="${path.replaceAll(".", "-")}" data-path="${path}" ${value ? "checked" : ""} ${locked ? "disabled" : ""}><span><b>${esc(name)}</b>${detail ? `<small>${esc(detail)}</small>` : ""}</span></label>`;
+  }
+  const card = (act, id, description, selected, symbol, title) =>
+    btn(
+      act,
+      `<span class="icon-tile">${icon(symbol)}</span><span><b>${esc(title || pretty(id))}</b><small>${esc(description)}</small></span><span class="radio"></span>`,
+      "option",
+      `aria-pressed="${selected}"`,
+    );
+  const heading = (name, token) => `<h2>${icon(token)}${esc(name)}</h2>`;
+  const tags = (a) =>
+    `<div class="taglist">${(a || []).map((x) => `<span class="tag">${esc(x)}</span>`).join("")}</div>`;
+  function setDraft(id, starting, keep = true) {
+    const last = draft;
+    const p = structuredClone(catalog.presets[id][starting]);
+    p.name = keep ? last.name : "parcel-desk";
+    p.module = keep ? last.module : "";
+    p.tools ??= [];
+    for (const a of ["routes", "resources", "inputs"])
+      p[a] = keep ? last[a] : [];
+    p.runtime.secrets = keep ? last.runtime.secrets : [];
+    p.runtime.ports = {};
+    p.runtime.settings = {};
+    p.runtime.auto_ports = !!p.runtime.auto_ports;
+    p.offline = keep && last.offline;
+    profile = starting;
+    draft = p;
+    if (p.inputs.length || p.resources.length) draft.features.api = true;
+  }
+  function service() {
+    return `<div class="panel fields service">
+ ${text("name", "Service name", draft.name, "parcel-desk", { max: 63 })}
+ ${text("module", "Go module", draft.module, draft.name || "Defaults to service name", { optional: true })}
+ </div>
+ <div class="row group-title"><h2>Starting point</h2><div class="segment">${btn("tab:cases", "Business cases", "", "aria-pressed=" + (tab === "cases"))}${btn("tab:templates", "Templates", "", "aria-pressed=" + (tab === "templates"))}</div></div>
+ <div class="collection ${tab === "templates" ? "compact" : ""}">
+ ${(tab === "cases" ? catalog.scenarios : catalog.starters).map((x) => card("starter:" + x.name, x.name, x.description, x.name === draft.starter, { inventory: "warehouse", rollout: "rollout", reconciliation: "receipt" }[x.name] || "box", x.title)).join("")}</div>
+ ${(tab === "cases") !== isCase() ? `<span class="hint">Selected · ${esc(starterName())}. Choose an option above to switch.</span>` : ""}`;
+  }
+  function starterName() {
+    return (
+      catalog.scenarios.find((x) => x.name === draft.starter)?.title ||
+      pretty(draft.starter)
+    );
+  }
+
+  function stack() {
+    const f = draft.features,
+      d = draft;
+    const databases = isCase()
+      ? catalog.databases.filter((x) => ["sqlite", "postgres"].includes(x.id))
+      : catalog.databases;
+    const stores =
+      d.starter === "cache"
+        ? catalog.kv.filter((x) => x.id !== "none")
+        : catalog.kv;
+    const profiles = [...catalog.profiles];
+    if (!isCase())
+      profiles.push({
+        id: "starter",
+        name: "Template only",
+        description: "Use the starter’s own defaults without a profile.",
+      });
+    const required =
+      isCase() ||
+      ["api", "orders", "catalog", "cache"].includes(d.starter) ||
+      !!(d.resources.length + d.inputs.length) ||
+      f.kv_api;
+    const toggles = [
+      ["api", "HTTP API", "APIWeaver routes and contracts.", required],
+      [
+        "probes",
+        "Health & docs",
+        "Probes and offline explorers.",
+        !f.api || isCase(),
+      ],
+      ["dashboard", "Dashboard", "Rates, counts and live flow."],
+      [
+        "metrics",
+        "Metrics",
+        "Prometheus scrape endpoint.",
+        d.tools.includes("prometheus"),
+      ],
+      [
+        "otel",
+        "OpenTelemetry",
+        "Trace and log exporters.",
+        d.tools.includes("jaeger"),
+      ],
+      [
+        "simulator",
+        "Event simulator",
+        "Generate and audit sample events.",
+        d.starter === "pipeline",
+      ],
+      [
+        "kv_api",
+        "Key-value API",
+        "Get, replace and expire keys.",
+        !f.api || d.kv === "none" || d.starter === "cache",
+      ],
+      [
+        "examples",
+        "Sample handlers",
+        "Submit and collect example jobs.",
+        isCase() || d.starter === "api",
+      ],
+    ];
+    return `<div class="collection compact">${profiles.map((x) => card("profile:" + x.id, x.id, x.description, profile === x.id, "stack", x.name)).join("")}</div>
+ <p class="hint">Changing profile resets stack options and port overrides. Added routes and secret names stay.</p>
+ <section class="panel">${heading("Infrastructure", "stack")}
+ <div class="fields">
+ ${select("transport", "Message transport", d.transport, catalog.transports, sql() ? "Can replay native dead letters." : "Choose a SQL transport for replay.")}
+ ${select("database", "Application storage", d.database, databases, isCase() ? "The command journal uses SQLite or PostgreSQL." : databases.find((x) => x.id === d.database)?.description)}
+ ${select("kv", "Key-value store", d.kv, stores, stores.find((x) => x.id === d.kv)?.description)}
+ ${select("runtime.operations", "Dashboard access", d.runtime.operations, sql() ? ["off", "read", "replay"] : ["off", "read"], "Uses separate keys from the application API.", !f.dashboard)}
+ </div></section>
+ <section class="panel"><div class="row">${heading("Service features", "blocks")}</div>
+ <div class="switches">${toggles.map(([id, n, h, lock]) => toggle("features." + id, n, !!f[id], h, lock)).join("")}</div></section>
+ <section class="panel"><div class="row">${heading("Development tools", "terminal")}</div>
+ <div class="switches">${catalog.tools
+   .map((x) => {
+     const invalid =
+       (x.id === "adminer" &&
+         !["mysql", "mariadb", "postgres"].includes(d.database)) ||
+       (x.id === "redis-commander" && !["redis", "valkey"].includes(d.kv));
+     return toggle(
+       "tools." + x.id,
+       x.name,
+       d.tools.includes(x.id),
+       x.description,
+       invalid || (x.id === "prometheus" && d.tools.includes("grafana")),
+     );
+   })
+   .join("")}</div></section>`;
+  }
+  const parts = (raw) =>
+    raw
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+  const topicList = (str, empty) =>
+    `<div class="topic">${(parts(str).length ? parts(str) : [empty]).map((x) => `<span>${esc(x)}</span>`).join("")}</div>`;
+  const diagram = (r) =>
+    `${topicList(r.consume, "Source")}${icon("right")}<span class="node">${esc(r.name || "Handler")}</span>${icon("right")}${topicList(r.publish, "Finish")}`;
+  function routeRow(type, r, i) {
+    const id = type + "." + i + ".",
+      handler = type === "routes",
+      post = type === "inputs";
+    const name = handler ? "Handler" : post ? "POST input" : "Collection";
+    return `<section class="panel"><div class="row">${heading(name + " " + (i + 1), handler ? "route" : post ? "tab" : "box")}${btn("remove:" + type + ":" + i, icon("x") + "Remove", "link", `aria-label="Remove ${name} ${i + 1}"`)}</div>
+ <div class="fields">
+ ${text(id + "name", name + " name", r.name, handler ? "Dispatch" : post ? "SubmitParcel" : "Ticket", { max: 80 })}
+ ${
+   handler
+     ? select(id + "type", "Format", r.type, catalog.formats) +
+       text(
+         id + "consume",
+         "Consume from",
+         r.consume,
+         "orders.web, orders.shop",
+         { full: true },
+       ) +
+       text(
+         id + "publish",
+         "Publish to",
+         r.publish,
+         "stock.reserve, audit.orders",
+         { full: true, optional: true },
+       )
+     : text(
+         id + "path",
+         post ? "POST path" : "Collection path",
+         r.path,
+         post ? "/parcels" : "/tickets",
+       ) +
+       text(
+         id + "properties",
+         "Fields",
+         r.properties,
+         "sku:string:required,quantity:integer",
+         {
+           full: true,
+           hint: "Comma-separated field:type entries. Add :required to reject missing fields.",
+         },
+       ) +
+       text(
+         id + "publish",
+         post ? "Publish to" : "Change topic",
+         r.publish,
+         post ? "orders.web" : "tickets.changed",
+         { full: true, optional: !post },
+       )
+ }
+ </div>
+ ${handler ? `<div class="route-diagram" id="diagram-${i}">${diagram(r)}</div>` : ""}</section>`;
+  }
+  function routes() {
+    const d = draft,
+      active = d.inputs.length + d.routes.length + d.resources.length > 0;
+    const scenario = catalog.scenarios.find((x) => x.name === d.starter);
+    const flow = scenario
+      ? `POST /${scenario.collection}/{scope}/commands → ${d.starter}.commands`
+      : catalog.starters.find((x) => x.name === d.starter).flow;
+    const canDemo = d.features.api && !active;
+    return `<section class="panel">${heading(starterName(), "stack")}<p class="sub">${esc(flow)}</p>
+ ${
+   canDemo
+     ? `<div class="gridblock"><h3>Try a parcel dispatch flow</h3><p class="sub">Receive parcels from a shop or website. Forward each one to a stock handler and an audit handler. Both record processing in the service log.</p>
+ <div class="route-diagram">${diagram({ name: "Dispatch", consume: "orders.web, orders.shop", publish: "stock.reserve, audit.orders" })}</div>
+ ${btn("demo", icon("plus") + "Add parcel example")}</div>`
+     : ""
+ }
+ ${!d.features.api ? '<p class="hint">Enable the HTTP API in Stack to add POST inputs or resource collections.</p>' : ""}
+ </section>
+ ${["inputs", "resources", "routes"].map((type) => d[type].map((r, i) => routeRow(type, r, i)).join("")).join("")}
+ <div class="adds">${btn("add:routes", icon("plus") + "Handler")}${d.features.api ? btn("add:inputs", icon("plus") + "POST input") + btn("add:resources", icon("plus") + "Collection") : ""}</div>`;
+  }
+  const settingNames = {
+    log: "Log format",
+    level: "Log level",
+    "poison-queue": "Poison queue",
+    retries: "Retries",
+    "retry-initial": "Initial delay",
+    "retry-max": "Maximum delay",
+    bind: "Server bind address",
+    "metrics-bind": "Metrics bind address",
+    "message-limit": "Event limit (bytes)",
+    "body-limit": "Body limit (bytes)",
+    interval: "Simulator interval",
+    timeout: "Request timeout",
+    cors: "Browser origins",
+    db: "Database",
+    kv: "Key-value",
+    api: "API",
+    "nats-ack-wait": "NATS ack wait",
+    "kafka-offset": "Kafka initial offset",
+  };
+  const queueHint = (replay) =>
+    replay
+      ? "SQL replay keeps forwarding off so failed messages stay in the database."
+      : "Clear to disable forwarding after retries.";
+  function settingsFields() {
+    const edit = mode === "edit";
+    const all = edit ? catalog.local.fields : plan?.fields || [];
+    if (!all.length) return '<p class="hint">Checking active settings…</p>';
+    const set = (f) => {
+      const label = settingNames[f.id] || pretty(f.id);
+      const target = f.port ? "ports" : "settings";
+      const path = (edit ? "local." : "runtime.") + target + "." + f.id;
+      const override = (edit ? local : draft.runtime)[target]?.[f.id];
+      if (f.choices) return select(path, label, override ?? f.value, f.choices);
+      const replay =
+        (edit ? catalog.local.operations : draft.runtime.operations) ===
+        "replay";
+      const disabled = f.id === "poison-queue" && replay;
+      const hint =
+        f.id === "cors"
+          ? "Space-separated origins. Clear to turn off."
+          : f.id === "poison-queue"
+            ? queueHint(replay)
+            : f.key;
+      return text(
+        path,
+        label,
+        disabled ? "" : override ?? (f.port ? "" : f.value),
+        disabled ? "Off" : f.value || "Off",
+        // Let validation reject a six-digit paste instead of truncating it
+        // to an unintended (and potentially valid) five-digit port.
+        { hint, disabled, port: f.port, max: f.port ? 32 : 2048 },
+      );
+    };
+    const ports = all.filter((f) => f.port);
+    const auto = edit ? local.auto : draft.runtime.auto_ports;
+    return `${
+      ports.length
+        ? `<section class="panel">${heading("Local ports", "settings")}
+ <p class="sub">${edit ? "Blank fields keep the port shown. Stop running services before reallocating ports." : "Leave ports blank to use their defaults. Explicit ports stay fixed."}</p>
+ <div class="fields">${ports.map(set).join("")}
+ <div class="full">${toggle(edit ? "local.auto" : "runtime.auto_ports", "Find available ports", auto, "Check for conflicts when saving. The final ports may differ from this preview.", edit && catalog.local.fresh && local.auto)}</div></div></section>`
+        : ""
+    }
+ <details ${edit ? "open" : ""}><summary>Logging, retries & network</summary>
+ <div class="fields">${all
+   .filter((f) => !f.port)
+   .map(set)
+   .join("")}</div></details>`;
+  }
+  function settings() {
+    const d = draft;
+    return `<section class="panel">
+ ${heading("Access & secrets", "lock")}
+ <div class="fields">
+ ${d.features.api ? select("runtime.auth", "Application routes", d.runtime.auth, ["bearer", "none"], "Health checks and docs remain open.") : ""}
+ ${d.features.dashboard ? select("runtime.operations", "Dashboard access", d.runtime.operations, sql() ? ["off", "read", "replay"] : ["off", "read"], "Replay requires SQLite or PostgreSQL transport.") : ""}
+ ${text("secrets", "Additional secret names", d.runtime.secrets.join(", "), "SESSION_KEY, WEBHOOK_SECRET", { full: true, optional: true, hint: "Names only. Hatch generates a different random value for each key when you create the service.", max: 4224 })}
+ </div></section>
+ <div id="active-settings">${settingsFields()}</div>
+ <section class="panel">${toggle("offline", "Generate offline", d.offline, "Skip Go downloads now. Run go mod tidy before testing or sharing the project.")}</section>`;
+  }
+  function code(label, content, id) {
+    commands.set(id, content);
+    return `<div class="code"><div class="row"><h3>${esc(label)}</h3>${btn("copy:" + id, icon("copy") + "Copy", "link", `aria-label="Copy ${esc(label)}"`)}</div><pre><code>${esc(content)}</code></pre></div>`;
+  }
+  function keyPanel(list) {
+    return list?.length
+      ? `<details><summary>${nItems(list.length, "private key")} in .env</summary><dl>${list.map((k) => `<div><dt><code>${esc(k.Key)}</code></dt><dd>${esc(k.Purpose)}</dd></div>`).join("")}</dl></details>`
+      : "";
+  }
+  function review() {
+    if (pending)
+      return '<section class="panel">Rendering service files…</section>';
+    if (!plan?.review)
+      return '<p class="callout">Fix the issue below before saving. Your files are unchanged.</p>';
+    return `<section class="panel"><div class="row">${heading(plan.name + "/", "folder")}<span class="pill">Ready</span></div>
+ <p class="sub">A new folder in <code>${esc(catalog.folder)}/</code>. ${draft.offline ? "Dependency resolution is deferred." : "Hatch will use go mod tidy to resolve dependencies."} Creation won’t start containers or publish a repository.</p>
+ <dl><div><dt>Starting point</dt><dd>${esc(starterName())}</dd></div><div><dt>Application API</dt><dd>${draft.features.api ? pretty(draft.runtime.auth) : "Disabled"}</dd></div><div><dt>Flow access</dt><dd>${draft.features.dashboard ? pretty(draft.runtime.operations) : "Disabled"}</dd></div></dl>
+ ${plan.cgo ? '<p class="sub">Native SQLite builds require CGO and a C compiler.</p>' : ""}
+ ${plan.dependencies?.length ? tags(plan.dependencies) : ""}
+ </section>
+ ${keyPanel(plan.secrets)}
+ <details><summary>${plan.files.length} planned files</summary><ul class="paths">${plan.files.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>
+ <div class="panel">
+ <div class="row">${heading("Shared recipe", "file")}${btn("download", icon("download") + "hatch.yaml", "ghost")}</div>
+ <p class="sub">This recipe contains the service design and secret names. Share it to create a fresh checkout with new credentials.</p>
+ ${code("hatch.yaml", plan.recipe, "recipe")}</div>`;
+  }
+  function editView() {
+    const c = catalog.local;
+    return `<div class="row group-title"><h2>${esc(c.name)}</h2>${btn("reload", icon("refresh") + "Reload from disk", "link")}</div>
+ ${c.fresh ? '<div class="callout">First setup will create .env from the checked-in example and generate fresh credentials.</div>' : ""}
+ <div id="active-settings">${settingsFields()}</div>
+ <div id="changes">${changes()}</div>
+ ${keyPanel(c.secrets)}`;
+  }
+  function changes() {
+    if (pending || plan?.issue || !plan) return "";
+    return `<section class="panel">${heading("Changes to .env", "file")}
+ <p class="sub">${plan.fresh ? "Create the private file and set these keys." : plan.changes?.length ? "Only these keys will change. Restart the service to apply them." : "No settings have changed."}
+ ${plan.permissions ? "Restore private file permissions." : ""}</p>
+ ${tags(plan.changes)}</section>`;
+  }
+
+  const illustration = `<svg viewBox="0 0 310 198" aria-hidden="true" class="drawing" fill="none" stroke-linecap="round" stroke-linejoin="round">
+ <defs>
+ <linearGradient id="top" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#ffce96"/><stop offset="1" stop-color="#e5703e"/></linearGradient>
+ <linearGradient id="plate"><stop stop-color="#345459"/><stop offset="1" stop-color="#233a3e"/></linearGradient>
+ <pattern id="grid" width="38" height="22" patternUnits="userSpaceOnUse" x="3" y="1"><path d="M0 11 19 0l19 11-19 11Z" stroke="#90c2c6" stroke-width=".58" opacity=".21"/></pattern>
+ <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#142326"/><stop offset=".46" stop-color="#142326" stop-opacity="0"/><stop offset=".67" stop-color="#142326" stop-opacity="0"/><stop offset="1" stop-color="#142326"/></linearGradient>
+ <g id="layer" stroke-width="1.15" stroke="#75a0a5"><path d="M86 89v11l69 40 69-40V89" fill="#16292c"/><path d="M86 89l69-40 69 40-69 40z" fill="url(#plate)"/><path d="M155 129v11M94 97l22 13m68 7 28-16"/><path d="m122 113 6 3.5m4 2.5 3 1.8" stroke="#90f4d0" stroke-width="2"/></g>
+ </defs>
+ <path fill="url(#grid)" d="M0 0h310v198H0z"/><path fill="url(#fade)" d="M0 0h310v198H0z"/>
+ <g stroke="#648c8d"><path d="M19 93l25 15 24-14 40 22M45 145l32-19 19 11 21-12M290 93l-25 15-24-14-40 22m64 29-32-19-19 11-21-12"/>
+ <path stroke="#92efd4" stroke-width="2" class="pulse" d="M19 93l25 15 24-14 40 22L155 142l46-26 40-22 24 14 25-15"/>
+ <path stroke="#ffad75" stroke-width="2" class="pulse reverse" d="M45 145l32-19 19 11 21-12 38-23 38 23 21 12 19-11 32 19"/>
+ <g fill="#132529" stroke="#90e4ca"><circle cx="19" cy="93" r="3"/><circle cx="290" cy="93" r="3"/></g>
+ <g fill="#132529" stroke="#f59d68"><circle cx="45" cy="145" r="3"/><circle cx="265" cy="145" r="3"/></g></g>
+ <use href="#layer" y="31"/><use href="#layer" y="6"/>
+ <g stroke="#ffae79" stroke-width="1.15"><path d="M86 69v11l69 40 69-40V69" fill="#874023"/><path d="M86 69v11l69 40v-11z" fill="#cf5927"/><path d="M86 69l69-40 69 40-69 40Z" fill="url(#top)"/>
+ <path d="M97 69l58-33 58 33-58 34Z" stroke="#723918" stroke-opacity=".4"/></g>
+ <g transform="matrix(1.09 .63 -1.09 .63 157 42)" color="#442515"><path fill="currentColor" d="M3 11h34v3H3zM6 7h28v3H6zM11 3h18v3H11zM3 30h34v3H3zM6 34h28v3H6zM11 38h18v3H11z"/>
+<path fill="currentColor" fill-rule="evenodd" d="M10 16h20v12H10z M13 18v2.7l2.4 1.3-2.4 1.4V26l6.5-4z M19 23.8V26h7v-2.2z"/></g>
+ <g stroke="#faa975" stroke-dasharray="2 4" opacity=".56"><path d="M86 80v38m138-38v38m-69 4v45"/></g></svg>`;
+  function rail() {
+    const edit = mode === "edit",
+      p = edit ? catalog.local : draft;
+    const good = !!plan?.review || saved;
+    if (!$("liveSummary"))
+      $("rail").innerHTML =
+        `<div class="preview"><div class="row"><span class="eyebrow">${icon("stack")} Service plan</span><span id="validity" class="pill" role="status"></span></div>
+ ${illustration}<div id="liveSummary"></div></div><div class="meta" id="meta"></div>`;
+    $("validity").className = "pill" + (good && !pending ? "" : " pending");
+    $("validity").textContent = saved
+      ? "Saved"
+      : saving
+        ? "Saving…"
+        : pending
+          ? "Checking…"
+          : good
+            ? "Ready"
+            : "Check plan";
+    const info = (a, b) => `<div><dt>${a}</dt><dd>${esc(b)}</dd></div>`;
+    const title = edit ? "Local environment" : starterName();
+    $("liveSummary").innerHTML =
+      `<h2 class="preview-name">${esc(p.name || "Your service")}</h2><p class="preview-code">${esc(title)}</p><dl>
+ ${info("Transport", pretty(p.transport))}${
+   edit
+     ? info("Live flow", pretty(p.operations)) +
+       info("Runtime", nItems(p.fields.length, "setting"))
+     : info(
+         "Storage",
+         catalog.databases.find((x) => x.id === p.database)?.name,
+       ) + info("Key-value", catalog.kv.find((x) => x.id === p.kv)?.name)
+ }
+ ${info("Private keys", String((edit ? p.secrets : plan?.secrets)?.length ?? (plan?.files ? 0 : "—")))}</dl>`;
+    let meta = "";
+    if (!edit && plan?.files && !pending) {
+      meta += `<div class="summary"><span class="pinline">${icon("file")}${plan.files.length} files</span>${btn("viewRecipe", "View recipe " + icon("right"), "link")}</div>`;
+    }
+    const deps = (edit ? p : plan)?.dependencies;
+    if (deps?.length)
+      meta += `<span class="eyebrow">Docker Compose</span>${tags(deps)}`;
+    if (!edit && plan?.files && !deps?.length)
+      meta += `<p>Runs with Go${plan.cgo ? " and a C compiler" : ""}. No containers required.</p>`;
+    if (!saved)
+      meta += `<p>${icon("lock")} ${edit ? "Only local settings can change. Secret values stay on disk." : "Nothing is written before review. Credentials are generated locally."}</p>`;
+    $("meta").innerHTML = meta;
+  }
+  function finish() {
+    if (mode === "edit")
+      return `<div class="success">${icon("check")} Saved to .env</div>
+ <p>Restart your service for the changes to take effect. Check your local ports in the terminal.</p>${code("Verify configuration", "hatch validate --verbose\nhatch config", "check")}${tags(plan.changes)}`;
+    const dep = !!plan.dependencies?.length,
+      cd = "cd " + draft.name;
+    let startup =
+      cd +
+      "\n" +
+      (draft.offline ? "go mod tidy\n" : "") +
+      "hatch dev" +
+      (dep ? " --deps" : "");
+    return `<div class="success">${icon("check")} ${plan.files.length} files created</div>
+ <p>The project is ready in <code>${esc(draft.name)}/</code>. These commands run from the folder where you opened Studio.</p>
+ <div class="panel">${code("Start the service", startup, "start")}
+ <p class="hint">${dep ? "Starts local dependencies with Docker Compose. " : ""}Use Ctrl+C to stop the Go process.${dep ? " Run hatch down to stop the stack." : ""}</p>
+ ${code("In a second terminal", cd + "\nhatch config" + (plan.request ? "\n" + plan.request : plan.sample ? "\n" + plan.sample : ""), "sample")}</div>
+ <div class="panel">${heading("Share with your team", "route")}
+ <p class="sub">From inside the service, export the checked contracts or preview a private GitHub repository. Replace OWNER with your GitHub account or organization. Publishing requires an explicit --publish.</p>
+ ${code("Team handoff", "hatch bundle ../" + draft.name + ".zip\nhatch github OWNER/" + draft.name, "handoff")}</div>`;
+  }
+  function nav() {
+    const edit = mode === "edit";
+    const list = steps
+      .map((s, i) =>
+        btn(
+          "step:" + i,
+          `<span class="num">${i < index || saved ? icon("check") : String(i + 1).padStart(2, "0")}</span><span>${s}</span>`,
+          "step" + (i < index || saved ? " done" : ""),
+          saved
+            ? "disabled"
+            : i === index && !edit
+              ? 'aria-current="step"'
+              : "",
+        ),
+      )
+      .join("");
+    const workspace = catalog.local
+      ? `<div class="steps">${btn("new", icon("plus") + "New project", "step", !edit ? 'aria-current="page"' : "")}${btn("local", icon("settings") + "Local settings", "step", edit ? 'aria-current="page"' : "")}</div>`
+      : "";
+    $("nav").innerHTML =
+      `<span class="eyebrow">${catalog.local ? "Workspace" : "New project"}</span>${workspace}
+ ${edit ? "" : `<div class="steps">${list}</div>`}
+ <div class="sidebar-foot"><b>${icon("folder")} ${esc(catalog.folder)}/</b>
+ <p>${edit ? "Manage this machine’s .env." : "New projects are created in this folder."}</p>
+ <p>${icon("terminal")} Ctrl+C closes Studio</p></div>`;
+  }
+  let actionMarkup;
+  function actions() {
+    const edit = mode === "edit";
+    let html = "";
+    if (saved)
+      html = btn(
+        edit ? "reload" : "again",
+        icon("refresh") + (edit ? "Open settings" : "Build another service"),
+      );
+    else if (edit || index === 4) {
+      const blocked =
+        pending ||
+        saving ||
+        !plan?.review ||
+        (edit && !plan.changes?.length && !plan.permissions && !plan.fresh);
+      html =
+        (edit ? "" : btn("prev", icon("left") + "Back")) +
+        btn(
+          "apply",
+          saving
+            ? "Saving…"
+            : edit
+              ? "Apply changes"
+              : "Create service " + icon("right"),
+          "primary",
+          blocked ? "disabled" : "",
+        );
+    } else {
+      html =
+        (index > 0
+          ? btn("prev", icon("left") + "Back")
+          : "<p>Step 1 of 5</p>") +
+        btn("next", "Continue " + icon("right"), "primary");
+    }
+    // A background preview must not replace the button a keyboard user just
+    // tabbed to, even when the response arrives while they are navigating.
+    if (actionMarkup !== html) {
+      actionMarkup = html;
+      $("actions").innerHTML = html;
+    }
+  }
+  function render(move = false, focus = "") {
+    const edit = mode === "edit";
+    const title = saved
+      ? edit
+        ? "Settings saved"
+        : plan.name + " is ready"
+      : edit
+        ? "Local settings"
+        : titles[index];
+    $("heading").textContent = title;
+    document.title = title + " · Hatch Studio";
+    const intro = edit
+      ? "Update this checkout’s .env without changing its shared recipe. Shell overrides still take priority."
+      : intros[index];
+    $("form").innerHTML = saved
+      ? finish()
+      : `<p class="intro">${intro}</p>` +
+        (edit
+          ? editView()
+          : [service, stack, routes, settings, review][index]());
+    nav();
+    rail();
+    note(plan?.issue);
+    actions();
+    if (move) {
+      $("heading").focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+    if (focus) $(focus)?.focus({ preventScroll: true });
+  }
+
+  const body = () =>
+    mode === "edit"
+      ? {
+          setup: {
+            revision: catalog.local.revision,
+            auto: local.auto,
+            ports: Object.entries(local.ports).map(([k, v]) => k + "=" + v),
+            settings: Object.entries(local.settings).map(
+              ([k, v]) => k + "=" + v,
+            ),
+          },
+        }
+      : { create: activeDraft() };
+  function activeDraft() {
+    if (draft.runtime.operations !== "replay") return draft;
+    // Suppress forwarding while native SQL replay owns dead letters, without
+    // losing the developer's queue name when they switch dashboard modes.
+    const settings = { ...draft.runtime.settings };
+    delete settings["poison-queue"];
+    return { ...draft, runtime: { ...draft.runtime, settings } };
+  }
+  function schedule(now = false) {
+    clearTimeout(delayID);
+    const revision = ++serial;
+    pending = true;
+    // A different profile or stack changes the set of fields. Do not mount
+    // stale ports if someone jumps to Settings before preview returns.
+    plan = mode === "new" && index === 3 ? { fields: plan?.fields } : null;
+    actions();
+    rail();
+    note("");
+    if (mode === "edit") $("changes").innerHTML = "";
+    const go = async () => {
+      let result;
+      try {
+        result = await call("preview", body());
+      } catch (ex) {
+        result = { issue: ex.message };
+      }
+      if (revision !== serial) return;
+      plan = result;
+      pending = false;
+      if (mode === "new" && index === 4) {
+        render();
+        return;
+      }
+      if (
+        mode === "new" &&
+        index === 3 &&
+        $("active-settings") &&
+        !$("active-settings").querySelector("input")
+      )
+        $("active-settings").innerHTML = settingsFields();
+      if (mode === "edit") $("changes").innerHTML = changes();
+      actions();
+      rail();
+      note(plan.issue);
+    };
+    if (now) return go();
+    else delayID = setTimeout(go, 190);
+  }
+  async function apply() {
+    if (pending || saving || saved || !plan?.review) return;
+    if (mode === "new" && index !== 4) return;
+    saving = true;
+    note("");
+    actions();
+    rail();
+    $("main").inert = true;
+    try {
+      const result = await call("apply", { ...body(), review: plan.review });
+      if (!result.saved)
+        throw Error(result.issue || "Review your plan before continuing.");
+      saved = true;
+      plan = result;
+    } catch (ex) {
+      plan.issue = ex.message;
+      plan.review = null;
+      note(ex.message);
+    } finally {
+      saving = false;
+      $("main").inert = false;
+      render(saved);
+    }
+  }
+  function edit() {
+    $("notice").hidden = true;
+    mode = "edit";
+    index = 0;
+    plan = null;
+    saved = false;
+    local = { settings: {}, ports: {}, auto: !!catalog.local.auto };
+    render(true);
+    schedule(true);
+  }
+  function start() {
+    $("notice").hidden = true;
+    mode = "new";
+    index = 0;
+    tab = "cases";
+    setDraft("inventory", "local", false);
+    plan = null;
+    saved = false;
+    render(true);
+    schedule(true);
+  }
+  function jump(step) {
+    if (mode !== "new" || saved || saving || step < 0 || step > 4) return;
+    index = step;
+    render(true);
+    if (pending || !plan?.review) schedule(true);
+  }
+  function mutate(path, value) {
+    const keys = path.split("."),
+      last = keys.pop();
+    if (path === "secrets") {
+      draft.runtime.secrets = parts(value);
+      return;
+    }
+    if (keys[0] === "tools") {
+      draft.tools = draft.tools.filter((x) => x !== last);
+      if (value) draft.tools.push(last);
+      return;
+    }
+    let target = draft;
+    if (keys[0] === "local") {
+      keys.shift();
+      target = local;
+    }
+    for (const k of keys) target = target[k];
+    if (keys.at(-1) === "ports") {
+      if (value === "") delete target[last];
+      else
+        target[last] =
+          mode === "edit" ? value : /^\d{1,5}$/.test(value) ? Number(value) : 0;
+    } else target[last] = value;
+  }
+  function reconcile(path) {
+    const d = draft,
+      f = d.features,
+      r = d.runtime;
+    let tools = d.tools;
+    if (!["mysql", "mariadb", "postgres"].includes(d.database))
+      tools = tools.filter((x) => x !== "adminer");
+    if (!["redis", "valkey"].includes(d.kv))
+      tools = tools.filter((x) => x !== "redis-commander");
+    if (tools.includes("grafana") && !tools.includes("prometheus"))
+      tools.push("prometheus");
+    if (tools.includes("prometheus")) f.metrics = true;
+    if (tools.includes("jaeger")) f.otel = true;
+    d.tools = tools;
+    if (!f.api) {
+      f.probes = false;
+      f.kv_api = false;
+      r.auth = "none";
+    }
+    if (d.kv === "none") f.kv_api = false;
+    if (!f.dashboard) r.operations = "off";
+    if (!sql() && r.operations === "replay") r.operations = "read";
+    const queue = $("runtime-settings-poison-queue");
+    if (path === "runtime.operations" && queue) {
+      const replay = r.operations === "replay";
+      queue.disabled = replay;
+      queue.placeholder = replay ? "Off" : "messages-poison";
+      queue.value = replay
+        ? ""
+        : r.settings["poison-queue"] ?? queue.placeholder;
+      queue.closest("label").querySelector(".hint").textContent =
+        queueHint(replay);
+    }
+    if (
+      path === "transport" ||
+      path === "database" ||
+      path === "kv" ||
+      path.startsWith("tools.") ||
+      path.startsWith("features.")
+    ) {
+      // Do not carry overrides for a removed dependency into a later plan.
+      const allowed = new Set([
+        "dashboard",
+        "api",
+        "metrics",
+        "broker",
+        "db",
+        "kv",
+      ]);
+      if (!f.api) allowed.delete("api");
+      if (!f.metrics) allowed.delete("metrics");
+      if (!f.dashboard) allowed.delete("dashboard");
+      if (["io", "channel", "sqlite"].includes(d.transport))
+        allowed.delete("broker");
+      if (["memory", "sqlite"].includes(d.database)) allowed.delete("db");
+      if (["memory", "bbolt", "none"].includes(d.kv)) allowed.delete("kv");
+      for (const id of d.tools) {
+        allowed.add(id);
+        if (id === "s3") allowed.add("s3-api");
+        if (id === "mailpit") allowed.add("smtp");
+        if (id === "jaeger") allowed.add("otlp");
+      }
+      for (const id of Object.keys(r.ports))
+        if (!allowed.has(id)) delete r.ports[id];
+      for (const id of Object.keys(r.settings)) {
+        if (
+          (id.startsWith("nats-") &&
+            (!d.transport.startsWith("nats") ||
+              (id !== "nats-group" && d.transport === "nats"))) ||
+          (id.startsWith("kafka-") && d.transport !== "kafka") ||
+          (id === "message-limit" && d.transport !== "http") ||
+          (!f.api && ["cors", "body-limit", "timeout"].includes(id)) ||
+          (id === "interval" && !f.simulator) ||
+          (id === "bind" && !f.api && !f.dashboard) ||
+          (id === "metrics-bind" && !f.metrics) ||
+          (id === "log" && !f.otel && r.settings.log.startsWith("otel"))
+        )
+          delete r.settings[id];
+      }
+    }
+  }
+  $("form").addEventListener("input", (e) => {
+    const el = e.target,
+      path = el.dataset.path;
+    if (!path || el.type === "checkbox" || el.tagName === "SELECT") return;
+    mutate(path, el.value);
+    if (path === "name")
+      $("module").placeholder = el.value || "Defaults to service name";
+    if (path.startsWith("routes.")) {
+      const i = path.split(".")[1];
+      $("diagram-" + i).innerHTML = diagram(draft.routes[i]);
+    }
+    schedule();
+  });
+  $("form").addEventListener("change", (e) => {
+    const el = e.target,
+      path = el.dataset.path;
+    if (!path || !(el.type === "checkbox" || el.tagName === "SELECT")) return;
+    mutate(path, el.type === "checkbox" ? el.checked : el.value);
+    if (mode === "new") {
+      reconcile(path);
+      if (index === 1) render(false, el.id);
+    }
+    schedule(true);
+  });
+  const demo = () => {
+    draft.inputs = ["web", "shop"].map((source) => ({
+      name: "Submit" + pretty(source),
+      path: "/parcels/" + source,
+      properties: "sku:string:required,quantity:integer:required",
+      publish: "orders." + source,
+    }));
+    draft.routes = [
+      {
+        name: "Dispatch",
+        type: "json",
+        consume: "orders.web, orders.shop",
+        publish: "stock.reserve, audit.orders",
+      },
+      { name: "Stock", type: "json", consume: "stock.reserve", publish: "" },
+      { name: "AuditLog", type: "json", consume: "audit.orders", publish: "" },
+    ];
+  };
+  function recipe() {
+    if (!plan?.recipe) return;
+    dialog(
+      "Service recipe",
+      code("hatch.yaml", plan.recipe, "recipe") +
+        btn("download", icon("download") + "Download recipe"),
+    );
+  }
+  async function reload() {
+    const editing = mode === "edit" && !saved;
+    if (editing) {
+      clearTimeout(delayID);
+      serial++;
+      pending = true;
+      actions();
+      rail();
+    }
+    const revision = serial;
+    try {
+      const current = await call("catalog");
+      if (revision !== serial || saving) return;
+      if (!current.local)
+        throw Error(current.local_error || "No service was found.");
+      catalog = current;
+      edit();
+    } catch (ex) {
+      if (revision !== serial || saving) return;
+      if (editing) {
+        plan = { issue: ex.message };
+        pending = false;
+        $("changes").innerHTML = "";
+        actions();
+        rail();
+      }
+      note(ex.message);
+      toast(ex.message);
+    }
+  }
+  document.addEventListener("click", async (ev) => {
+    const b = ev.target.closest("button[data-action]");
+    if (!b || b.disabled || saving) return;
+    const [act, id, num] = b.dataset.action.split(":");
+    if (act === "next") {
+      // Flush a debounced edit before deciding whether to advance. A later
+      // edit or explicit step change takes precedence over this click.
+      if (pending) {
+        const check = schedule(true);
+        const revision = serial;
+        await check;
+        if (revision !== serial) return;
+      }
+      const invalid = $("form").querySelector('[aria-invalid="true"]');
+      if (invalid) {
+        invalid.focus();
+        invalid.closest("label").scrollIntoView({ block: "center" });
+        return;
+      }
+      return jump(index + 1);
+    }
+    if (act === "prev") return jump(index - 1);
+    if (act === "step") return jump(Number(id));
+    if (act === "new" && mode === "new" && !saved) return jump(0);
+    if (act === "local" && mode === "edit" && !saved) return;
+    if (act === "again" || act === "new") return start();
+    if (act === "local" || act === "reload") return reload();
+    if (act === "apply") return apply();
+    if (act === "download") {
+      if (!plan?.recipe) return;
+      const url = URL.createObjectURL(
+        new Blob([plan.recipe], { type: "application/yaml" }),
+      );
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "hatch.yaml";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      return;
+    }
+    if (act === "copy") {
+      try {
+        await navigator.clipboard.writeText(commands.get(id));
+        b.textContent = "Copied";
+        setTimeout(() => {
+          b.innerHTML = icon("copy") + "Copy";
+        }, 1800);
+      } catch {
+        const found = b.closest(".code")?.querySelector("code");
+        if (found) {
+          const r = new Range();
+          r.selectNodeContents(found);
+          getSelection().removeAllRanges();
+          getSelection().addRange(r);
+          b.textContent = "Select & copy";
+        }
+      }
+      return;
+    }
+    if (act === "viewRecipe") {
+      if (!pending) recipe();
+      return;
+    }
+    if (act === "tab") {
+      tab = id;
+      render();
+      document.querySelector('[data-action="tab:' + id + '"]')?.focus();
+      return;
+    }
+    if (act === "starter" && draft.starter !== id)
+      setDraft(
+        id,
+        profile === "starter" && tab === "cases" ? "local" : profile,
+      );
+    if (act === "profile" && profile !== id) setDraft(draft.starter, id);
+    if (act === "demo") demo();
+    if (act === "add") {
+      draft[id].push(
+        id === "routes"
+          ? { name: "", type: "json", consume: "", publish: "" }
+          : { name: "", path: "", properties: "", publish: "" },
+      );
+    }
+    if (act === "remove") draft[id].splice(Number(num), 1);
+    render();
+    schedule(true);
+    if (act === "add") $(id + "-" + (draft[id].length - 1) + "-name").focus();
+    else if (act === "remove") {
+      const row = Math.min(Number(num), draft[id].length - 1);
+      const target =
+        row >= 0
+          ? $(id + "-" + row + "-name")
+          : document.querySelector('[data-action="add:' + id + '"]');
+      target?.focus();
+    } else if (act === "demo") $("inputs-0-name").focus();
+    else if (act === "starter" || act === "profile")
+      document
+        .querySelector('[data-action="' + act + ":" + id + '"]')
+        ?.focus({ preventScroll: true });
+  });
+  document.addEventListener("keydown", (ev) => {
+    if ($("dialog").open || saving || !catalog) return;
+    if (ev.altKey && !ev.ctrlKey && /^[1-5]$/.test(ev.key)) {
+      ev.preventDefault();
+      jump(Number(ev.key) - 1);
+    }
+    if (ev.key === "?" && !ev.target.matches("input,textarea,select")) guide();
+  });
+  async function open() {
+    try {
+      if (!/^[a-zA-Z0-9_-]{32,100}$/.test(key))
+        throw Error(
+          "Open the full private link printed by hatch studio. Refreshing this page clears the session.",
+        );
+      catalog = await call("catalog");
+      if (catalog.no_motion) still(true);
+      if (catalog.local) {
+        setDraft("inventory", "local", false);
+        edit();
+      } else {
+        start();
+        if (catalog.local_error) toast(catalog.local_error);
+      }
+    } catch (ex) {
+      session(false);
+      $("heading").textContent = "Open your private session";
+      note(ex.message);
+      $("form").innerHTML =
+        '<p class="intro">Run <code>hatch studio</code> in a terminal and use the new link. No files have been changed.</p>';
+    }
+  }
+  open();
+})();
