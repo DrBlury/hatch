@@ -783,6 +783,16 @@ const leadingComments = /^(?:(?:#|\/\/)[^\r\n]*\r?\n\s*)*/;
 function requestStart(text) {
   return text.trimStart().replace(leadingComments, "");
 }
+// Route an intentional paste in the first step to the request editor before
+// a single-line service name field can truncate it or flatten its newlines.
+// "Post office" and "curl helper" are still ordinary names.
+export function isRequestPaste(text) {
+  const start = requestStart(text);
+  return (
+    /^\s*(?:\{|curl[ \t]+(?:-|["']?https?:\/\/))/.test(text) ||
+    /^(?:POST[ \t]+(?:\/|https?:\/\/)|(?:---\r?\n)?openapi:[ \t])/i.test(start)
+  );
+}
 export function canCompareSamples(text) {
   return (
     /^\s*(?:\{|curl[\t ])/.test(text) || /^POST[\t ]/i.test(requestStart(text))

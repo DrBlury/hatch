@@ -2,6 +2,7 @@ import {
   kinds,
   readShape,
   canCompareSamples,
+  isRequestPaste,
   choiceError,
   EmptyLists,
   checkName,
@@ -14,19 +15,11 @@ import {
 const goals = {
   records: [
     "Save and edit records",
-    "Create, list, read, update and delete items in one collection.",
+    "Store and update form submissions.",
     "box",
   ],
-  webhook: [
-    "Receive a webhook",
-    "Accept a POST request, then process it in the background.",
-    "route",
-  ],
-  worker: [
-    "Process messages",
-    "Listen to one or more topics. Try your handler without a broker.",
-    "stack",
-  ],
+  webhook: ["Receive a webhook", "Process a POST in the background.", "route"],
+  worker: ["Process messages", "Read from one or more topics.", "stack"],
 };
 const split = (value) => value.split(",").map((item) => item.trim());
 const field = (name = "", type = "string", required = true) => ({
@@ -300,8 +293,7 @@ export function onboarding({
     busy = false,
     shapeBackup,
     direct = false,
-    selectedShapes,
-    revision = 0;
+    selectedShapes;
   const label = (
     id,
     name,
@@ -318,9 +310,16 @@ export function onboarding({
   </div>`;
   }
   function entry() {
-    return `<p class="q-desc">${portable ? "Pick a job and give it a name. Download the Go source when you’re ready." : "Choose what it should do first. You can change the stack later."}</p>
+    return `<p class="q-desc">Type a name or paste a test request.</p>
   ${catalog.existing_module ? `<div class="q-module">${icon("folder")}<p><b>Go module found in ${esc(catalog.folder)}/</b><br>Build a separate service in a new subfolder. Your current code stays in place. You can reuse the fields from an existing request.</p></div>` : ""}
-  <div class="q-start-from">${btn("start-request", icon("file") + "Use my request", "link")}<span>JSON, HTTP, cURL or OpenAPI</span></div>
+  <div class="q-entry-name">
+    <div class="q-start-from">
+      <label class="label" for="q-name">Service name</label>
+      ${btn("start-request", icon("file") + "Use my request", "link")}
+    </div>
+    <input id="q-name" autocomplete="off" spellcheck="false" value="${esc(state.name)}" placeholder="e.g. Repair desk" maxlength="100" required aria-describedby="q-destination">
+    <span class="hint" id="q-destination"></span>
+  </div>
   <div class="q-goals" role="group" aria-label="What should the service do?">
   ${Object.entries(goals)
     .map(([id, [title, body, symbol]]) =>
@@ -332,7 +331,7 @@ export function onboarding({
       ),
     )
     .join("")}
-  </div>${naming()}`;
+  </div>`;
   }
   function rules(f, i, path) {
     const caption = esc(limits(f) || "Add limits");
@@ -537,7 +536,7 @@ export function onboarding({
         ? portable
           ? "Download · " + name + ".zip"
           : "New folder · " + catalog.folder + "/" + name + "/"
-        : "Use a short name. Spaces become hyphens in the folder name.";
+        : "Spaces become hyphens in the folder name.";
     if ($("q-path")) {
       $("q-path").placeholder = defaultPath(name);
       $("q-module").placeholder = defaultModule(catalog, name);
@@ -924,7 +923,58 @@ export function onboarding({
     return true;
   }
 
-  function pickFields(fromStart = false) {
+  // A file can be dropped on the start screen or on the fields step.
+  // Always show a review before replacing any part of the current draft.
+  function dropTarget(area, receive) {
+    area.ondragover = (event) => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      area.classList.add("q-dropping");
+    };
+    area.ondragleave = (event) => {
+      if (!area.contains(event.relatedTarget))
+        area.classList.remove("q-dropping");
+    };
+    area.ondrop = (event) => {
+      area.classList.remove("q-dropping");
+      const files = event.dataTransfer?.files;
+      if (!files?.length) return;
+      event.preventDefault();
+      receive(files);
+    };
+  }
+  function importRequest(files, text) {
+    if (busy || root.hidden || $("dialog").open) return;
+    if (step > 1 || (step === 1 && state.kind === "worker"))
+      return problem("Go back to the first step to open a request file.");
+    const start = step === 0;
+    clear();
+    read();
+    const action = start ? "start-request" : "import";
+    root
+      .querySelector(`[data-quick="${action}"]`)
+      ?.focus({ preventScroll: true });
+    pickFields(start, files, text);
+  }
+  dropTarget(root, importRequest);
+  root.addEventListener("paste", (event) => {
+    if (
+      step !== 0 ||
+      busy ||
+      root.hidden ||
+      $("dialog").open ||
+      event.defaultPrevented
+    )
+      return;
+    const value = event.clipboardData?.getData("text/plain");
+    if (!value || !isRequestPaste(value)) return;
+    event.preventDefault();
+    importRequest(undefined, value);
+  });
+  function pickFields(fromStart = false, initialFiles, pasted) {
+    // A close event from a previous dialog can arrive after this one opened.
+    let revision = 0;
     dialog(
       "Use my request",
       `<div id="q-import" tabindex="0" role="region" aria-label="Request details">
@@ -1008,10 +1058,14 @@ export function onboarding({
     $("dialog").addEventListener(
       "close",
       () => {
-        removeExample();
+        revision++;
         source.value = "";
+        another.value = "";
         file.value = "";
-        if ($("q-import")?.contains(source)) $("modal").replaceChildren();
+        if ($("q-import")?.contains(source)) {
+          selectedShapes = null;
+          $("modal").replaceChildren();
+        }
       },
       { once: true },
     );
@@ -1178,47 +1232,48 @@ export function onboarding({
     }
     choose.onclick = () => file.click();
     file.onchange = () => openSource(file.files[0]);
-    const area = $("q-import");
-    area.ondragover = (event) => {
-      if (!event.dataTransfer?.types.includes("Files")) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "copy";
-      area.classList.add("q-dropping");
-    };
-    area.ondragleave = (event) => {
-      if (!area.contains(event.relatedTarget))
-        area.classList.remove("q-dropping");
-    };
-    area.ondrop = (event) => {
-      area.classList.remove("q-dropping");
-      const files = event.dataTransfer?.files;
-      if (!files?.length) return;
-      event.preventDefault();
+    function openFiles(files) {
       if (files.length !== 1) {
         reset();
         return failed(
           "Drop one file. Use Add a second example to compare two request bodies.",
         );
       }
-      openSource(files[0]);
-    };
-    async function openSource(chosen) {
+      openSource(files[0], true);
+    }
+    dropTarget($("q-import"), openFiles);
+    async function openSource(chosen, dropped = false) {
       if (!chosen) return;
       file.value = "";
       reset();
+      if (/^hatch\.ya?ml$|\.zip$/i.test(chosen.name))
+        return failed(
+          portable
+            ? "For a Hatch recipe or ZIP, run hatch studio and choose Open recipe or ZIP."
+            : "Close this dialog and choose Open recipe or ZIP on the first screen.",
+        );
+      if (
+        dropped &&
+        !/\.(json|ya?ml|http|rest|curl|txt)$/i.test(chosen.name) &&
+        !/^(application\/json|application\/yaml|text\/yaml)$/.test(chosen.type)
+      )
+        return failed(
+          "Open a JSON, YAML, HTTP, REST, cURL or text file. You can also paste a request.",
+        );
       if (chosen.size > 512 * 1024)
         return failed("Choose a file up to 512 KB.");
       choose.disabled = true;
       const start = revision;
       try {
         const data = await chosen.text();
-        if (revision !== start) return;
+        if (revision !== start || !source.isConnected || !$("dialog").open)
+          return;
         removeExample();
         source.value = data;
         $("q-find-request").open = false;
         inspectSource();
       } catch {
-        if (revision === start) {
+        if (revision === start && source.isConnected && $("dialog").open) {
           reset();
           failed("Could not read the file. Try pasting the request instead.");
         }
@@ -1226,6 +1281,13 @@ export function onboarding({
     }
     inspect.onclick = () => inspectSource();
     source.focus();
+    if (initialFiles) openFiles(initialFiles);
+    if (pasted) {
+      if (new TextEncoder().encode(pasted).length > 512 * 1024)
+        return failed("Paste a single request under 512 KB.");
+      source.value = pasted;
+      reset();
+    }
   }
 
   function report(result) {
@@ -1487,6 +1549,7 @@ export function onboarding({
       }
       show(true);
       draw();
+      if (portable && data.openRequest) importRequest();
     },
     hide() {
       if (!root.hidden) show(false);

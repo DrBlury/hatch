@@ -97,10 +97,15 @@ export async function testStreaming(t, browser, pagePath) {
   p.on("console", (m) => {
     if (m.type() === "error") errors.push(m.text().slice(0, 130));
   });
-  await p.goto("http://127.0.0.1:" + server.address().port, {
+  await p.goto("http://127.0.0.1:" + server.address().port + "/#request", {
     waitUntil: "commit",
   });
   const l = (s) => p.locator(s);
+  await l("#q-source:focus").waitFor();
+  assert.equal(await l("#q-source").inputValue(), "");
+  assert.equal(await l("#runtime").count(), 0);
+  await p.keyboard.press("Escape");
+  await l('[data-quick="start-request"]:focus').waitFor();
   await l("#q-name").fill("Workshop Logs");
   await l("#q-next").click();
   await l("#f-name-0").fill("part");
@@ -171,7 +176,24 @@ export async function testStarter(t, browser, hatch, pagePath) {
     ),
   });
   const drop = (files) => l("#q-source").drop({ files });
-  await drop([postFile("one.rest"), postFile("two.http")]);
+  await l("#close").click();
+  await l("#q-name").fill("My shifts");
+  const homeDrop = (files) => l(".q-goals").drop({ files });
+  await homeDrop(postFile("unrelated.zip"));
+  await l("#q-failed").filter({ hasText: "Open recipe or ZIP" }).waitFor();
+  assert.equal(await l("#q-source").inputValue(), "");
+  await drop(postFile("settings.env"));
+  await l("#q-failed").filter({ hasText: "text file" }).waitFor();
+  assert.equal(await l("#q-source").inputValue(), "");
+  await l("#close").click();
+  await homeDrop(postFile("file.http"));
+  await l("#q-use").click();
+  assert.equal(await l("#q-name").inputValue(), "My shifts");
+  assert.equal(await l("#q-path").inputValue(), "/sites/shifts");
+  await choose("restore");
+  assert.equal(await l("#q-name").inputValue(), "My shifts");
+  await l("#q-name").fill("");
+  await homeDrop([postFile("one.rest"), postFile("two.http")]);
   await l("#q-failed").filter({ hasText: "one file" }).waitFor();
   await drop(
     postFile("blocked.http", "Authorization: Bearer private-test-value\r\n"),

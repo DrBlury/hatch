@@ -184,4 +184,8 @@ onboarding({
     save,
     recipe: (plan) => download("hatch.yaml", plan.recipe, "application/yaml"),
   },
-}).start({ reserved_modules: RESERVED_MODULES });
+}).start({
+  reserved_modules: RESERVED_MODULES,
+  // This is a fixed screen selector. Never read a payload or a URL from it.
+  openRequest: location.hash === "#request",
+});

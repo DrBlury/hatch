@@ -32,6 +32,47 @@ export async function guidedStart(p, click, ready, capture) {
   );
   // A default form can contain an empty list. Ask for its type and allow
   // a second real request to explain the items without editing the first.
+  const initial = {
+    name: "first.json",
+    mimeType: "application/json",
+    buffer: Buffer.from('{"equipment":"private-synthetic","n":1}'),
+  };
+  await l("#q-name").fill("Site Checks");
+  // A full request pasted in the obvious first input must reach the local
+  // review intact. The name input alone would discard newlines and cap it.
+  const pasted =
+    'POST /work HTTP/1.1\nContent-Type: application/json\n\n{"permit":"' +
+    "x".repeat(140) +
+    '"}';
+  const paste = (value) =>
+    l("#q-name").evaluate((name, text) => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", {
+        value: { getData: (type) => (type === "text/plain" ? text : "") },
+      });
+      return name.dispatchEvent(event);
+    }, value);
+  assert.equal(await paste("Post Office"), true);
+  assert.equal(await paste(pasted), false);
+  await l("#q-source:focus").waitFor();
+  assert.equal(await value("q-source"), pasted);
+  assert.equal(await value("q-name"), "Site Checks");
+  await l("#q-inspect").click();
+  await l("#q-proposal").filter({ hasText: "POST /work" }).waitFor();
+  await l("#close").click();
+  await l("#q-name").drop({ files: initial });
+  await l("#q-use").waitFor();
+  assert.equal(await value("q-goal"), "webhook");
+  await p.keyboard.press("Escape");
+  await l('[data-quick="start-request"]:focus').waitFor();
+  assert.equal(await value("q-name"), "Site Checks");
+  await l("#q-name").fill("");
+  await l(".q-goals").drop({
+    files: { ...initial, name: "hatch.yaml", mimeType: "application/yaml" },
+  });
+  await l("#q-failed").filter({ hasText: "Open recipe or ZIP" }).waitFor();
+  assert.equal(await value("q-source"), "");
+  await l("#close").click();
   await choose("start-request");
   const original = '{"extras":[],"service":"private-synthetic"}';
   await fill("q-source", original);

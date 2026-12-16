@@ -85,8 +85,12 @@
   border-radius: 10px;
   color: var(--quiet);
 }
+.q-entry-name {
+  min-width: 0;
+}
 .q-start-from {
   display: flex;
+  justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
   gap: 0 12px;
@@ -94,12 +98,17 @@
   color: var(--quiet);
   font-size: 13px;
 }
+.q-start-from .label {
+  margin-bottom: 0;
+  color: var(--ink);
+  font-size: 14px;
+}
 .q-start-from .link {
   padding-inline: 0;
   min-height: 40px;
 }
-.q-start-from + .q-goals {
-  margin-top: 12px;
+.q-entry-name + .q-goals {
+  margin-top: 18px;
 }
 .q-editor .q-naming {
   margin-top: 0;
@@ -445,6 +454,14 @@ details.q-limits[open] summary {
   padding: 3px 4px;
   margin: 0 -4px;
   scroll-padding: 7px;
+}
+#quick.q-dropping .q-body {
+  outline: 2px dashed var(--accent);
+  outline-offset: 6px;
+  border-radius: 12px;
+}
+#quick.q-dropping .q-start-from {
+  background: var(--active);
 }
 #q-import.q-dropping {
   outline: 2px dashed var(--accent);
@@ -847,6 +864,19 @@ details.q-limits[open] summary {
   }
 }
 @media (max-width: 580px) {
+  .q-start-from {
+    margin-top: 4px;
+  }
+  .q-start-from .link {
+    font-size: 13px;
+    gap: 5px;
+  }
+  .q-entry-name + .q-goals {
+    margin-top: 12px;
+  }
+  .q-entry-name .hint {
+    font-size: 12px;
+  }
   #dialog[open]:has(#q-import) {
     padding: 16px;
     gap: 10px;
@@ -893,6 +923,22 @@ details.q-limits[open] summary {
   }
 }
 
+@media (max-width: 580px) and (max-height: 740px) {
+  #quick .q-body:has(.q-entry-name) .actions {
+    margin-top: 10px;
+    padding-top: 8px;
+    gap: 6px;
+  }
+  .q-entry-name + .q-goals button.option {
+    padding-block: 8px;
+  }
+  .q-entry-name + .q-goals .option small {
+    margin-top: 1px;
+  }
+  .q-entry-name + .q-goals {
+    gap: 6px;
+  }
+}
 /* Structured requests keep the first view short. Each disclosure exposes
    the original field paths, even when a line item contains another object. */
 .q-structure {

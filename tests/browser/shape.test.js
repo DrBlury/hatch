@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   readShape,
+  isRequestPaste,
   EmptyLists,
   boundError,
   inspectBody,
@@ -11,6 +12,30 @@ import {
   checkName,
   choiceError,
 } from "../../internal/studio/web/blueprint.js";
+test("Only a recognizable request paste opens the first-step editor", () => {
+  for (const name of [
+    "Repair desk",
+    "Post office",
+    "curl helper",
+    "OpenAPI tools",
+    "POST demo",
+    "client.json",
+    "https://example.test/",
+  ]) {
+    assert.equal(isRequestPaste(name), false, name);
+  }
+  for (const input of [
+    ' {"shift":1}',
+    "### Label\nPOST /sites HTTP/1.1\n\n{}",
+    "POST https://example.test/path\n\n{}",
+    "curl --json '{}' https://example.test/a",
+    "curl 'https://example.test/a' -d '{}'",
+    "# Header\nopenapi: 3.0.3",
+    "---\r\nopenapi: 3.1.0",
+  ]) {
+    assert.equal(isRequestPaste(input), true, input);
+  }
+});
 const checkBody = (...args) =>
   inspectBody(...args).map((issue) => issue.message);
 test("The editor selects the actual value, preserving whitespace, escapes and other items", () => {
