@@ -44,6 +44,7 @@ Read the [case guide](docs/SCENARIOS.md) and start in [templates/scenarios](inte
 
 - Recheck maximum command sizes and topic reservations. Review the [transport size test](internal/scaffold/scenario_limits_test.go) when adding fields.
 - Generate a native service, run `hatch exercise --scope trial` and check the same scope after a restart. Verify a changed rejected command fails history verification.
+- The Studio parcel walkthrough downloads [parcel-desk.yaml](examples/parcel-desk.yaml) in the browser tests. If the flow changes, review the downloaded recipe and update the walkthrough, screenshot and fixture together.
 - Add a shareable recipe without credentials under [examples](examples) and keep the catalog, CLI, terminal description and tests consistent.
 - For visual changes, see [the renderer](tools/banner/README.md). Check a narrow terminal, a wide terminal, both background palettes, `--no-motion` and `--no-color`.
 
@@ -114,7 +115,8 @@ The default engine is Chromium. CI runs all three engines in the official Playwr
 
 ### Interfaces and integration boundaries
 
-- In Studio, test the reviewed plan, cancellation, invalidation after edits, keyboard focus and the 320 px layout. Keep creation separate from changes to the local environment. The browser must never receive key values. The test in [studio.js](tests/browser/studio.js) creates a service with two HTTP inputs and verifies both downstream topics against a running binary.
+- In Studio, test the reviewed plan, cancellation, invalidation after edits, keyboard focus and the 320 px layout. Keep creation separate from changes to the local environment. The browser must never receive key values. The test in [studio.js](tests/browser/studio.js) exports a ZIP, imports it under a checksum, creates a service with two HTTP inputs and verifies both downstream topics against a running binary.
+- For changes to [contract bundles](docs/BUNDLES.md), run `go test -count=1 ./internal/bundle ./internal/studio ./internal/commands -run 'Bundle|Handoff|Import|RoundTrip'`. Exercise a recipe-only job, a checkout with API edits, an event-only consumer and a mismatched pin. Keep the ZIP reader independent of the working directory. Preserve byte compatibility with existing v1 archives or add an explicit format migration.
 - For routing changes, exercise multiple sources and destinations, interrupted fan-out, contract drift and round trips through `hatch.yaml`. Check the [route guide](docs/EVENTS.md) and [original request ID](docs/TRACE.md) with real generated services.
 - Test publication with the [local Git fixture](internal/commands/github_test.go). Avoid granting tests access to a real account. For [bundles](docs/BUNDLES.md), verify archive contents, tampering and byte-for-byte repeatability from a clean checkout.
 - Include documentation and reproducible commands with new features. Capture screenshots from a disposable project with synthetic records. Keep private links, credentials, file paths and real customer identifiers out of browser recordings. Use the [brand kit](assets/brand/README.md) for graphics.

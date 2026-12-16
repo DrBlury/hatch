@@ -40,14 +40,43 @@ An empty or mismatched pin fails. Verification runs without a checkout and extra
 
 Services without HTTP omit the last two files. The archive excludes source files, application state, logs and `.env`. Generated credentials stay local, including the operator read and replay tokens. Review what you wrote into public contract fields, schema examples and recipe settings before sharing. They travel with the contract.
 
-The recipe can generate another service with fresh credentials. For the example above, after verifying the ZIP in the parent directory, use
+## Use a bundle without extracting it
+
+In the same directory as `warehouse.zip`, inspect the published interfaces and compare them with a fresh render. These commands do not execute the service, start containers or write a checkout.
 
 ```sh
-unzip -p warehouse.zip hatch.yaml > recipe.yaml
-hatch init consumer --from recipe.yaml --skip-tidy
+hatch api routes --from warehouse.zip
+hatch api export --from warehouse.zip > warehouse-openapi.json
+hatch events --from warehouse.zip
+hatch contracts --from warehouse.zip --json
+hatch init consumer --from warehouse.zip --dry-run
 ```
 
-Use a fresh filename for the redirected output. Replay generates starter code from the recipe. Preserve hand-written source and manual contract edits in version control.
+| Check | What a passing result means |
+| --- | --- |
+| `hatch bundle verify` | The archive passes the layout, payload and inventory checks. An optional digest also matches the entire file. |
+| `hatch contracts --from warehouse.zip` | The bundled recipe regenerates the same OpenAPI and AsyncAPI bytes with this Hatch version. |
+| `hatch api routes`, `hatch api export` and `hatch events` with `--from warehouse.zip` | These readers use the published contracts, including checked API edits made after generation. |
+| `hatch init consumer --from warehouse.zip --dry-run` | The recipe renders with the requested new name and overrides. The command warns if a pristine render differs from a published contract. |
+
+All five readers accept `--sha256 "$EXPECTED_SHA256"` for ZIP inputs. Use it on **each** command that reads from a location others can change. Hatch checks the same bytes it uses. An earlier check of a filename cannot protect a later read of a replacement file.
+
+To create the copy, run `hatch init consumer --from warehouse.zip --sha256 "$EXPECTED_SHA256"` with the digest you received. Use `--skip-tidy` if the dependencies should be resolved later. You can also use [Open recipe or ZIP in Studio](STUDIO.md#open-a-shared-service) to rename the service, change the stack and inspect every handler before creating it.
+
+Replay uses the recipe and this version of the templates. It generates independent local credentials. It does not import a teammate’s source edits, database, private keys or manual contract changes. Use Git to preserve those changes to code and contracts. A successful comparison does not establish that the business logic or a running deployment is identical.
+
+## Build in CI from a recipe
+
+A producer with only a reviewed YAML file can render the contracts in memory. From the Hatch checkout, try
+
+```sh
+hatch bundle fulfillment.zip --from examples/fulfillment.yaml --json
+hatch contracts --from fulfillment.zip
+hatch api routes shipments.in --from fulfillment.zip
+hatch events --from fulfillment.zip --json > fulfillment-asyncapi.json
+```
+
+This creates a fresh design. Give `--from` a regular YAML file up to 256 KiB. Hatch reads it once. Use `hatch bundle` inside the actual service when you need to include its edited API descriptions or check its Go registrations. Keep the Hatch version fixed across jobs and publish the archive hash through a trusted channel. Review the first-party examples and settings in a recipe before distributing the resulting file.
 
 ## Use the client collection
 

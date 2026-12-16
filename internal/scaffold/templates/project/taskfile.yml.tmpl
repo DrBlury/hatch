@@ -43,7 +43,7 @@ tasks:
     cmds:
       - hatch contracts --live
   {{- end}}
-  {{- if or .Submissions (eq .Template "catalog") .WithKVAPI}}
+  {{- if or .Submissions .CatalogProducts .WithKVAPI}}
   smoke:
     desc: Exercise the running service with a sample write
     cmds:

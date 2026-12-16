@@ -48,6 +48,40 @@ func readBundleFile(t *testing.T, path string) []byte {
 	return data
 }
 
+func TestBundlePreservesRemovedCatalogDefaults(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, tc := range []struct {
+		name, override      string
+		resources, handlers int
+	}{
+		{"default", "", 1, 1},
+		{"no-consumer", "handlers: []\n", 1, 0},
+		{"no-collection", "resources: []\n", 0, 1},
+		{"empty", "handlers: []\nresources: []\n", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := "name: desk\ntemplate: catalog\n" + tc.override
+			if err := os.WriteFile("input.yaml", []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			path := tc.name + ".zip"
+			runCLI(t, "bundle", path, "--from", "input.yaml")
+			runCLI(t, "bundle", "verify", path)
+			runCLI(t, "contracts", "--from", path)
+			runCLI(t, "init", tc.name, "--from", path, "--skip-tidy")
+			p, err := scaffold.LoadProject(filepath.Join(tc.name, scaffold.Manifest))
+			if err != nil || len(p.Resources) != tc.resources || len(p.Handlers) != tc.handlers {
+				t.Fatalf("unexpected catalog after import: %d resources, %d handlers: %v", len(p.Resources), len(p.Handlers), err)
+			}
+			readme := readBundleFile(t, filepath.Join(tc.name, "README.md"))
+			if bytes.Contains(readme, []byte("hatch smoke --json")) != (tc.resources > 0) {
+				t.Fatal("documented a write to a missing collection or lost the supported smoke check")
+			}
+		})
+	}
+}
+
 func TestBundleGeneratedService(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -88,6 +122,14 @@ func TestBundleGeneratedService(t *testing.T) {
 		t.Fatal("included a local file, comment or environment value")
 	}
 	assertBundleContents(t, bundleFiles(t, data), got)
+	planned := filepath.Join(dir, "planned.zip")
+	runCLI(t, "bundle", planned, "--from", filepath.Join(dir, "warehouse", scaffold.Manifest))
+	if !bytes.Equal(data, readBundleFile(t, planned)) {
+		t.Fatal("the YAML-only producer changed the archive")
+	}
+	if _, err := execute(t, "bundle", filepath.Join(dir, "empty.zip"), "--from", ""); err == nil {
+		t.Fatal("empty --from silently exported a checkout")
+	}
 	if err := os.Remove("../.env"); err != nil {
 		t.Fatal(err)
 	}

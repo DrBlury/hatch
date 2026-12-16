@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/drblury/hatch/internal/bundle"
 	"github.com/drblury/hatch/internal/scaffold"
 )
 
@@ -36,6 +37,8 @@ type draft struct {
 	Runtime   scaffold.Runtime    `json:"runtime"`
 	Routes    []scaffold.Handler  `json:"routes"`
 	Resources []scaffold.Resource `json:"resources"`
+	Schemas   []scaffold.Schema   `json:"schemas,omitempty"`
+	Endpoints []scaffold.Endpoint `json:"endpoints,omitempty"`
 	Inputs    []input             `json:"inputs"`
 	Offline   bool                `json:"offline"`
 }
@@ -53,22 +56,24 @@ type field struct {
 	Port    bool     `json:"port,omitempty"`
 }
 type preview struct {
-	Name         string            `json:"name"`
-	Fields       []field           `json:"fields"`
-	Files        []string          `json:"files,omitempty"`
-	Recipe       string            `json:"recipe,omitempty"`
-	Secrets      []scaffold.Secret `json:"secrets,omitempty"`
-	Dependencies []string          `json:"dependencies,omitempty"`
-	Changes      []string          `json:"changes,omitempty"`
-	Fresh        bool              `json:"fresh,omitempty"`
-	Permissions  bool              `json:"permissions,omitempty"`
-	Sample       string            `json:"sample,omitempty"`
-	Request      string            `json:"request,omitempty"`
-	Issue        string            `json:"issue,omitempty"`
-	Invalid      string            `json:"invalid,omitempty"`
-	Review       string            `json:"review,omitempty"`
-	Saved        bool              `json:"saved,omitempty"`
-	CGO          bool              `json:"cgo,omitempty"`
+	Routes       []scaffold.HTTPRoute `json:"routes,omitempty"`
+	Topics       []bundle.Topic       `json:"topics,omitempty"`
+	Name         string               `json:"name"`
+	Fields       []field              `json:"fields"`
+	Files        []string             `json:"files,omitempty"`
+	Recipe       string               `json:"recipe,omitempty"`
+	Secrets      []scaffold.Secret    `json:"secrets,omitempty"`
+	Dependencies []string             `json:"dependencies,omitempty"`
+	Changes      []string             `json:"changes,omitempty"`
+	Fresh        bool                 `json:"fresh,omitempty"`
+	Permissions  bool                 `json:"permissions,omitempty"`
+	Sample       string               `json:"sample,omitempty"`
+	Request      string               `json:"request,omitempty"`
+	Issue        string               `json:"issue,omitempty"`
+	Invalid      string               `json:"invalid,omitempty"`
+	Review       string               `json:"review,omitempty"`
+	Saved        bool                 `json:"saved,omitempty"`
+	CGO          bool                 `json:"cgo,omitempty"`
 }
 
 func fields(p scaffold.Project) []field {
@@ -109,7 +114,7 @@ func presets() map[string]map[string]draft {
 				p.Runtime.Auth = "none"
 			}
 			result[name][profile] = draft{Starter: name, Transport: p.Transport, Database: p.DB(), KV: p.KVName(),
-				Tools: p.Tools, Features: p.Features, Runtime: p.Runtime}
+				Tools: p.Tools, Features: p.Features, Runtime: p.Runtime, Routes: p.Handlers, Resources: p.Resources}
 		}
 	}
 	return result
@@ -130,6 +135,12 @@ func (d draft) project() (scaffold.Project, error) {
 	if len(d.Routes) > 32 || len(d.Resources) > 16 || len(d.Inputs) > 16 {
 		return p, errors.New("use up to 32 handlers, 16 collections and 16 HTTP inputs per Studio plan")
 	}
+	if len(d.Schemas) > 32 || len(d.Endpoints) > 32 {
+		return p, errors.New("use up to 32 shared schemas and 32 custom endpoints per Studio plan")
+	}
+	// The editor includes all template routes, even a deliberately emptied
+	// catalog. The preset supplies initial values, never hidden extra rows.
+	p.Handlers, p.Resources = slices.Clone(d.Routes), slices.Clone(d.Resources)
 	for _, h := range d.Routes {
 		if h.ProtoType != "" {
 			return p, errors.New("use hatch add --proto-type in the terminal for an external message type")
@@ -137,21 +148,33 @@ func (d draft) project() (scaffold.Project, error) {
 		if len(h.Inputs()) > 64 || len(h.Outputs()) > 64 {
 			return p, errors.New("use up to 64 sources and 64 destinations per Studio handler")
 		}
-		p.Handlers = append(p.Handlers, h)
 	}
-	p.Resources = append(p.Resources, d.Resources...)
+	p.Schemas = append(p.Schemas, d.Schemas...)
+	p.Endpoints = append(p.Endpoints, d.Endpoints...)
 	for _, v := range d.Inputs {
 		if strings.TrimSpace(v.Properties) == "" || v.Publish == "" || v.Path == "" {
 			return p, errors.New("each POST input needs a path, fields and a destination topic")
 		}
-		schema := v.Name + "Request"
-		p.Schemas = append(p.Schemas, scaffold.Schema{Name: schema, Type: "requests", Properties: v.Properties})
-		p.Endpoints = append(p.Endpoints, scaffold.Endpoint{Name: v.Name, Method: "post", Path: v.Path, RequestBody: true, Request: schema, Publish: v.Publish})
+		schema, endpoint := v.definitions()
+		p.Schemas = append(p.Schemas, schema)
+		p.Endpoints = append(p.Endpoints, endpoint)
 	}
 	return p, nil
 }
 
-func (s *Server) build(ctx context.Context, d draft, out *preview) (func() error, error) {
+func (v input) definitions() (scaffold.Schema, scaffold.Endpoint) {
+	s := scaffold.Schema{Name: v.Name + "Request", Type: "requests", Properties: v.Properties}
+	return s, scaffold.Endpoint{Name: v.Name, Method: "post", Path: v.Path, RequestBody: true, Request: s.Name, Publish: v.Publish}
+}
+
+// A render is private to one request. Only the preview fields may reach JSON.
+type render struct {
+	project scaffold.Project
+	files   scaffold.Files
+	api     []byte
+}
+
+func (d draft) render(ctx context.Context, out *preview) (*render, error) {
 	p, err := d.project()
 	out.Name = p.ProjectName
 	// The draft holds overrides. Keep the underlying defaults available when
@@ -175,9 +198,24 @@ func (s *Server) build(ctx context.Context, d draft, out *preview) (func() error
 	if err != nil {
 		return nil, err
 	}
-	if _, err = os.Lstat(filepath.Join(s.space.Root, p.ProjectName)); !errors.Is(err, os.ErrNotExist) {
-		out.Invalid = "name"
-		return nil, errors.New("that directory already exists or is inaccessible. Choose another service name")
+	out.Topics, err = bundle.Topics(p, files[scaffold.AsyncAPIFile])
+	if err != nil {
+		return nil, err
+	}
+	rendered := &render{project: p, files: files}
+	if p.WithAPIWeaver {
+		spec, err := files.OpenAPI(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out.Routes = scaffold.HTTPRoutes(spec)
+		if err := scaffold.CheckLinks(out.Routes, files[scaffold.AsyncAPIFile]); err != nil {
+			return nil, err
+		}
+		rendered.api, err = spec.MarshalJSON()
+		if err != nil {
+			return nil, err
+		}
 	}
 	out.CGO = p.CGO()
 	out.Sample, out.Request = p.SampleMessage(), p.SampleRequest()
@@ -188,6 +226,19 @@ func (s *Server) build(ctx context.Context, d draft, out *preview) (func() error
 	if !d.Offline {
 		out.Files = append(out.Files, "go.sum")
 		slices.Sort(out.Files)
+	}
+	return rendered, nil
+}
+
+func (s *Server) build(ctx context.Context, d draft, out *preview) (func() error, error) {
+	rendered, err := d.render(ctx, out)
+	if err != nil {
+		return nil, err
+	}
+	p, files := rendered.project, rendered.files
+	if _, err = os.Lstat(filepath.Join(s.space.Root, p.ProjectName)); !errors.Is(err, os.ErrNotExist) {
+		out.Invalid = "name"
+		return nil, errors.New("that directory already exists or is inaccessible. Choose another service name")
 	}
 	return func() error {
 		if err := s.space.Install(ctx, s.space.Root, p.ProjectName, files, d.Offline); err != nil {

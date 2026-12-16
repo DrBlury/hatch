@@ -11,7 +11,8 @@ import (
 )
 
 func eventsCmd() *cobra.Command {
-	var from, example string
+	var from planSource
+	var example string
 	var machine, check, write, dry bool
 	cmd := &cobra.Command{
 		Use: "events", Short: "Explore event topics and export or check AsyncAPI", Args: cobra.NoArgs,
@@ -27,21 +28,34 @@ func eventsCmd() *cobra.Command {
 				return editProject(cmd, nil, dry, scaffold.WriteEvents)
 			}
 			var dir string
-			if from == "" {
+			if from.path == "" {
 				var err error
 				dir, err = findProjectRoot()
 				if err != nil {
 					return err
 				}
-				from = filepath.Join(dir, scaffold.Manifest)
+				from.path = filepath.Join(dir, scaffold.Manifest)
 			}
-			p, err := scaffold.LoadProject(from)
-			if err != nil {
-				return err
-			}
-			plan, err := p.Render()
-			if err != nil {
-				return err
+			var p scaffold.Project
+			var plan scaffold.Files
+			var raw []byte
+			if from.archive() {
+				d, err := from.open(cmd.Context())
+				if err != nil {
+					return err
+				}
+				p, raw = d.Project, d.AsyncAPI
+			} else {
+				var err error
+				p, err = scaffold.LoadProject(from.path)
+				if err != nil {
+					return err
+				}
+				plan, err = p.Render()
+				if err != nil {
+					return err
+				}
+				raw = plan[scaffold.AsyncAPIFile]
 			}
 			if check {
 				if err := scaffold.CheckEvents(dir, plan); err != nil {
@@ -52,9 +66,8 @@ func eventsCmd() *cobra.Command {
 					return nil
 				}
 			}
-			raw := plan[scaffold.AsyncAPIFile]
 			if machine {
-				_, err = cmd.OutOrStdout().Write(raw)
+				_, err := cmd.OutOrStdout().Write(raw)
 				return err
 			}
 			var doc scaffold.EventReport
@@ -74,17 +87,17 @@ func eventsCmd() *cobra.Command {
 			}
 			var sample string
 			for _, name := range doc.Topics() {
-				cmd.Println("\n  " + name)
+				cmd.Println("\n  " + terminalField(name))
 				if op, ok := doc.Operations["send."+name]; ok {
-					cmd.Printf("    send      %s\n", strings.Join(op.Sources, ", "))
+					cmd.Printf("    send      %s\n", terminalField(strings.Join(op.Sources, ", ")))
 					if inputs := doc.Upstream(name); len(inputs) > 0 {
-						cmd.Printf("    from      %s\n", strings.Join(inputs, ", "))
+						cmd.Printf("    from      %s\n", terminalField(strings.Join(inputs, ", ")))
 					}
 				}
 				if op, ok := doc.Operations["receive."+name]; ok {
-					cmd.Printf("    receive   handler %s (%s)\n", op.Handler, op.Kind)
+					cmd.Printf("    receive   handler %s (%s)\n", terminalField(op.Handler), terminalField(op.Kind))
 					if outputs := doc.Destinations(name); len(outputs) > 0 {
-						cmd.Printf("    forward   %s\n", strings.Join(outputs, ", "))
+						cmd.Printf("    forward   %s\n", terminalField(strings.Join(outputs, ", ")))
 					}
 					if sample == "" && dir != "" {
 						if _, err := doc.TryInput(name); err == nil {
@@ -99,7 +112,7 @@ func eventsCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&from, "from", "", "Read a recipe without creating a service")
+	from.flags(cmd, "Preview a recipe or read the checked events from a .zip bundle")
 	cmd.Flags().StringVar(&example, "example", "", "Print a sample JSON payload for one topic")
 	cmd.Flags().BoolVar(&machine, "json", false, "Print the complete AsyncAPI 3 document")
 	cmd.Flags().BoolVar(&check, "check", false, "Fail if the embedded document, publishers or registrations have drifted")

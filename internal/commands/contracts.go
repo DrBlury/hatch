@@ -26,10 +26,17 @@ func indexedAPI(ctx context.Context, dir string) (*openapi3.T, error) {
 	return scaffold.ReadOpenAPI(ctx, dir)
 }
 
-// --from is intentionally independent of the current service. Even if the
-// argument is "hatch.yaml", the output is a preview of a pristine replay.
-func apiDocument(ctx context.Context, from string) (*openapi3.T, error) {
-	if from == "" {
+// A YAML source previews a fresh service. A bundle preserves the producer's
+// checked OpenAPI document, including edits made after generation.
+func apiDocument(ctx context.Context, from planSource) (*openapi3.T, error) {
+	if from.archive() {
+		d, err := from.open(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return d.API(ctx)
+	}
+	if from.path == "" {
 		dir, p, err := currentProject()
 		if err != nil {
 			return nil, err
@@ -39,7 +46,7 @@ func apiDocument(ctx context.Context, from string) (*openapi3.T, error) {
 		}
 		return indexedAPI(ctx, dir)
 	}
-	p, err := scaffold.LoadProject(from)
+	p, err := scaffold.LoadProject(from.path)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +61,7 @@ func apiDocument(ctx context.Context, from string) (*openapi3.T, error) {
 }
 
 func apiExportCmd() *cobra.Command {
-	var from string
+	var from planSource
 	cmd := &cobra.Command{
 		Use: "export", Short: "Validate and bundle local OpenAPI files as JSON", Args: cobra.NoArgs,
 		Example: "  hatch api export > openapi.json\n  hatch api export --from examples/storefront.yaml",
@@ -66,7 +73,7 @@ func apiExportCmd() *cobra.Command {
 			return printJSON(cmd, doc)
 		},
 	}
-	cmd.Flags().StringVar(&from, "from", "", "Preview a recipe instead of reading this service's API files")
+	from.flags(cmd, "Preview a recipe or read the checked API from a .zip bundle")
 	return cmd
 }
 
@@ -80,7 +87,7 @@ func terminalField(s string) string {
 }
 
 func apiRoutesCmd() *cobra.Command {
-	var from string
+	var from planSource
 	var machine bool
 	cmd := &cobra.Command{
 		Use: "routes [filter]", Short: "Find HTTP operations, authentication and outgoing events", Args: cobra.MaximumNArgs(1),
@@ -124,7 +131,7 @@ func apiRoutesCmd() *cobra.Command {
 			return table.Flush()
 		},
 	}
-	cmd.Flags().StringVar(&from, "from", "", "Preview a recipe instead of reading this service's API files")
+	from.flags(cmd, "Preview a recipe or read the checked API from a .zip bundle")
 	cmd.Flags().BoolVar(&machine, "json", false, "Print a JSON array")
 	return cmd
 }
@@ -142,23 +149,23 @@ type contractSet struct {
 
 func contractsCmd() *cobra.Command {
 	var live, machine bool
-	var from string
+	var from planSource
 	cmd := &cobra.Command{
 		Use: "contracts", Short: "Check HTTP routes, event topics and handler registrations together", Args: cobra.NoArgs,
 		Example: "  hatch contracts\n  hatch contracts --live --json\n  hatch contracts --from examples/fulfillment.yaml",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var dir string
 			var p scaffold.Project
+			var set contractSet
 			var err error
-			if from == "" {
+			if from.path == "" {
 				dir, p, err = currentProject()
+				if err == nil {
+					set, err = checkContracts(cmd.Context(), dir, p)
+				}
 			} else {
-				p, err = scaffold.LoadProject(from)
+				set, err = from.contracts(cmd.Context())
 			}
-			if err != nil {
-				return err
-			}
-			set, err := checkContracts(cmd.Context(), dir, p)
 			if err != nil {
 				return err
 			}
@@ -177,7 +184,7 @@ func contractsCmd() *cobra.Command {
 			if machine {
 				return printJSON(cmd, set)
 			}
-			cmd.Printf("%s   /   CONTRACTS\n", p.ProjectName)
+			cmd.Printf("%s   /   CONTRACTS\n", set.Project)
 			cmd.Printf("  ✓  AsyncAPI   %d topics   ·   %d operations\n", set.Topics, set.Operations)
 			if set.HTTP {
 				cmd.Printf("  ✓  OpenAPI    %d routes   ·   %d linked publishers\n", set.Routes, set.Links)
@@ -190,7 +197,7 @@ func contractsCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&live, "live", false, "Compare both contracts with the running service without writing data")
 	cmd.Flags().BoolVar(&machine, "json", false, "Print a JSON summary")
-	cmd.Flags().StringVar(&from, "from", "", "Check a recipe without writing files")
+	from.flags(cmd, "Check a recipe or compare a .zip bundle with a fresh render")
 	cmd.MarkFlagsMutuallyExclusive("live", "from")
 	return cmd
 }

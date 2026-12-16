@@ -27,7 +27,7 @@ Inside the running module, use `hatch exercise`. Keep the scope from the summary
 
 ![Review of a storefront project showing its directory tree, local dependencies and nine editable options](../assets/review.png)
 
-Changing a starter resets its sample handlers, routes and feature defaults. Use `hatch init -i --from existing/hatch.yaml` to start with a saved recipe. Supply another directory name before confirming. Custom Go edits stay in the original directory.
+Changing a starter resets its sample handlers, routes and feature defaults. Use `hatch init -i --from existing/hatch.yaml` to start with a saved recipe. A verified [contract bundle](BUNDLES.md) also works with `hatch init -i --from service.zip --sha256 "$EXPECTED_SHA256"`. Supply another directory name before confirming. Custom Go edits stay in the original directory.
 
 ### Keyboard
 

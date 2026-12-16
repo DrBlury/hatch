@@ -48,6 +48,10 @@ Start with [CASE.md](CASE.md) and a failing test in [internal/domain](internal/d
 - For stored collections, send the quoted `ETag` from a read as `If-Match` on updates or deletes. A `412` means the revision changed. Read the record again before deciding how to merge.
 {{if .Submissions}}- On a delayed receipt, use `hatch receipt` with the returned `Location` and `--request-id` with the original POST's `X-Request-ID`. This checks the receipt's `correlation_id` after the event passes through the handlers. Repeating the original POST can create another record.
 {{end}}{{end}}
+## Share a contract change
+
+Use `hatch bundle ../{{.ProjectName}}.zip --json` to check this checkout and export its interfaces. A teammate can run `hatch events --from ../{{.ProjectName}}.zip`{{if .WithAPIWeaver}} and `hatch api routes --from ../{{.ProjectName}}.zip`{{end}} without building the module. Pass `--sha256` with the digest from the producing job. Run `hatch contracts --from ../{{.ProjectName}}.zip` to catch differences between the exported contracts and a fresh render. Keep manual edits in this repository.
+
 ## Before review
 
 ```sh

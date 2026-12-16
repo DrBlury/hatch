@@ -16,7 +16,8 @@ import (
 )
 
 func NewInitCmd() *cobra.Command {
-	var starter, transport, module, from, database, kv string
+	var starter, transport, module, database, kv string
+	var from planSource
 	var tools, secrets []string
 	var auth, profile, scenario, operations string
 	var opts scaffold.SetupOptions
@@ -26,7 +27,7 @@ func NewInitCmd() *cobra.Command {
 	var github githubOptions
 	cmd := &cobra.Command{
 		Use: "init [name]", Short: "Generate a standalone Go service",
-		Example: "  hatch init\n  hatch init warehouse --scenario inventory --profile backend --up\n  hatch init shop --profile backend --secret SESSION_KEY --up\n  hatch init billing --template pipeline --transport nats\n  hatch init orders --template orders --module example.com/shop/orders\n  hatch init staging --from ../shop/hatch.yaml --dry-run",
+		Example: "  hatch init\n  hatch init warehouse --scenario inventory --profile backend --up\n  hatch init shop --profile backend --secret SESSION_KEY --up\n  hatch init billing --template pipeline --transport nats\n  hatch init orders --template orders --module example.com/shop/orders\n  hatch init staging --from ../shop/hatch.yaml --dry-run\n  hatch init staging --from shop.zip --sha256 \"$EXPECTED_SHA256\" --dry-run",
 		Args:    cobra.MaximumNArgs(1),
 	}
 	f := cmd.Flags()
@@ -44,7 +45,7 @@ func NewInitCmd() *cobra.Command {
 	complete(cmd, "profile", scaffold.IDs(scaffold.Profiles))
 	complete(cmd, "auth", []string{"none", "bearer"})
 	f.StringVar(&starter, "template", "worker", "Starter ("+strings.Join(scaffold.StarterNames(), ", ")+")")
-	f.StringVar(&from, "from", "", "Replay a saved hatch.yaml")
+	from.flags(cmd, "Replay a saved hatch.yaml or the recipe in a verified .zip bundle")
 	f.StringVarP(&transport, "transport", "t", "", "Event transport ("+strings.Join(serviceconfig.Transports, ", ")+")")
 	f.StringVar(&database, "database", "", "Application storage ("+strings.Join(scaffold.IDs(scaffold.Databases), ", ")+")")
 	f.StringVar(&kv, "kv", "", "Key-value store ("+strings.Join(scaffold.IDs(scaffold.KeyValues), ", ")+")")
@@ -103,8 +104,8 @@ func NewInitCmd() *cobra.Command {
 		p, err := scaffold.Preset(starter)
 		if f.Changed("scenario") {
 			p, err = scaffold.ScenarioProject(scenario, profile)
-		} else if from != "" {
-			p, err = scaffold.LoadProject(from)
+		} else if from.path != "" {
+			p, err = from.initProject(cmd)
 		}
 		if err != nil {
 			return err

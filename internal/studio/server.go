@@ -67,10 +67,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/", "/studio.css", "/studio.js", "/hatch.svg":
+	case "/", "/studio.css", "/studio.js", "/handoff.js", "/hatch.svg":
 		s.asset(w, r)
 		return
-	case "/api/catalog", "/api/preview", "/api/apply":
+	case "/api/catalog", "/api/preview", "/api/apply", "/api/import", "/api/bundle":
 	default:
 		reject(w, 404, "Unknown Studio route.")
 		return
@@ -95,11 +95,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reject(w, 405, "Expected POST.")
 		return
 	}
+	if r.URL.Path == "/api/import" {
+		s.importPlan(w, r)
+		return
+	}
 	if typ, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || typ != "application/json" {
 		reject(w, 415, "Use a JSON request.")
 		return
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 96<<10))
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPlan))
 	if err != nil {
 		reject(w, 413, "This plan is too large. Keep the request under 96 KiB.")
 		return
@@ -114,6 +118,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r.Context().Err() != nil {
+		return
+	}
+	if r.URL.Path == "/api/bundle" {
+		s.download(w, r, input)
 		return
 	}
 	s.run(w, r, input, r.URL.Path == "/api/apply")
@@ -205,6 +213,7 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request, in request, apply b
 
 func (s *Server) catalog() map[string]any {
 	data := map[string]any{
+		"methods": scaffold.HTTPMethods, "schema_types": scaffold.SchemaTypes,
 		"starters": scaffold.Starters, "scenarios": scaffold.Scenarios,
 		"profiles": scaffold.Profiles, "transports": serviceconfig.Transports,
 		"databases": scaffold.Databases, "kv": scaffold.KeyValues, "tools": scaffold.DeveloperTools,

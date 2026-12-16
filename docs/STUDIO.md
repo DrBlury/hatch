@@ -13,6 +13,8 @@ Run this from the directory where you want the new folder. Use **Hatch Studio** 
 
 ## Follow a parcel from two storefronts
 
+To run the example immediately, open [parcel-desk.yaml](../examples/parcel-desk.yaml) with **Open recipe or ZIP** and skip to **Review**. To build it yourself, follow the five steps below.
+
 An online shop and a physical store send different requests. Both should trigger a stock check and an audit log. Add the example to the warehouse service to see the routing alongside a stateful order workflow.
 
 1. In **Service**, name the project `parcel-desk`. Select **Warehouse reservations**. Set a Go module path if you already know where the code will live.
@@ -57,6 +59,39 @@ Open the dashboard address from `hatch config`. Select **Live flow** and unlock 
 ![A real parcel submission with six observations across the incoming message and two outputs](../assets/studio-fanout.png)
 
 From the terminal you can [query the same timeline](TRACE.md) with `hatch trace <request-id>`. Use [the operations guide](SETUP.md#follow-messages-and-handle-dead-letters) to inspect a failed delivery. For a deliberate stock failure, follow [the recovery lab](RECOVERY.md) in a separate project. An accepted POST from these parcel endpoints reports that the publisher accepted the message. Check both consumers before counting the work as complete.
+
+## Open a shared service
+
+In **Service**, choose **Open recipe or ZIP**. Drop a `.yaml`, `.yml` or Hatch `.zip` file onto the panel, select it from disk, or paste a recipe. A [contract bundle](BUNDLES.md) works directly. Keep `.env` files and credentials out of the form.
+
+1. For a ZIP, paste the expected SHA-256 if the sender gave you one separately. **Check service** sends the selected bytes to the local Hatch process. No checkout or Go module download is needed.
+2. Check the service name and stack. Expand the routes and topics, then search for a path, handler, access level or destination. In the example below, `audit` matches the audit consumer and both inputs to Dispatch.
+3. **Use recipe** replaces your draft. **Undo import** on the Service step restores the preceding draft. A directory with the original name can stay in place. Choose a new name before creating the copy.
+4. In **Review**, check the changes. Choose **Contract ZIP** to hand the design to someone else without creating it. The download includes the recipe, events and a manifest. HTTP services also include OpenAPI and a Postman collection. Studio displays the SHA-256 after checking the download. Send it through a separate trusted channel.
+
+![A verified parcel service with 15 HTTP routes and five topics, filtered to show the three connections to audit](../assets/studio-handoff.png)
+
+The service starts from the recipe. A ZIP can contain edits to the API documentation that a new render would lose. Studio identifies changed contract files during review. Keep the original checkout for edited source or contracts. A local plan contains the names of keys, while a new installation generates its own values. The **Generate offline** switch applies only to that creation.
+
+Studio accepts a single recipe up to 256 KiB or a Hatch archive up to 16 MiB. The editable JSON plan fits in 96 KiB. Allow up to 32 handlers, 64 inputs and 64 outputs per handler, 16 collections, 16 simple POST inputs, 32 shared schemas and 32 custom endpoints. Use `hatch init --from` for larger plans and external Go message types.
+
+## Find and edit routes
+
+In **Routes**, choose **Find a route** or press `/` when focus is outside a field. Search by a path, topic, schema, field name or operation ID. The results include your unsaved changes. Use the arrow keys to select a result and press Enter to edit it. The finder opens collapsed panels for you.
+
+![Searching for audit finds the Dispatch and AuditLog handlers in the parcel service](../assets/studio-route-finder.png)
+
+The **Product catalog** template starts with a Product collection and an Inventory handler. Edit or remove either entry directly. When writing YAML, put `handlers: []` or `resources: []` in the recipe to remove the corresponding sample. Omitting either key restores its default.
+
+## Reuse a schema across routes
+
+Open [the fulfillment recipe](../examples/fulfillment.yaml) in Studio. In **Routes**, open **Shared schemas and HTTP endpoints**. The `Shipment` request is used by `POST /shipments`. The handler forwards `shipments.in` to `shipments.dispatched`.
+
+1. Add a schema named `ShipmentStatus` in **Responses**. Set **Fields** to `status:string:required`.
+2. Add an HTTP endpoint named `LookUp`. Set its method to `GET`, path to `/shipments/{id}`, operation ID to `trackShipment` and response schema to `ShipmentStatus`. Leave its request and topic blank.
+3. In **Review**, search the routes for `trackShipment GET`. Download the bundle to try the request in your client or create the service to run it.
+
+The custom endpoint validates the contract and serves an example response until you implement a shipment lookup. Use **Collection** when you need generated record storage and revision checks. Use **POST input** for a new event that needs its own request schema.
 
 ## Configure an existing checkout
 

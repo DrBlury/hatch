@@ -74,6 +74,20 @@ func StarterNames() []string {
 	return names
 }
 
+func catalogInventory() Handler {
+	return Handler{Name: "Inventory", Type: "json", Consume: "products.changed"}
+}
+
+func catalogProduct() Resource {
+	return Resource{Name: "Product", Path: "/products", Properties: "sku:string:required,title:string:required,price_cents:integer:required,available:boolean", Publish: "products.changed"}
+}
+
+// CatalogProducts reports whether the built-in product write example applies.
+// A catalog recipe may remove the collection or replace it with a different schema.
+func (p Project) CatalogProducts() bool {
+	return p.WithAPIWeaver && p.Template == "catalog" && slices.Contains(p.Resources, catalogProduct())
+}
+
 func Preset(name string) (Project, error) {
 	for _, s := range Starters {
 		if name == s.Name {
@@ -82,8 +96,8 @@ func Preset(name string) (Project, error) {
 				p.KV = "memory"
 			}
 			if name == "catalog" {
-				p.Resources = []Resource{{Name: "Product", Path: "/products", Properties: "sku:string:required,title:string:required,price_cents:integer:required,available:boolean", Publish: "products.changed"}}
-				p.Handlers = []Handler{{Name: "Inventory", Type: "json", Consume: "products.changed"}}
+				p.Resources = []Resource{catalogProduct()}
+				p.Handlers = []Handler{catalogInventory()}
 			}
 			return p, nil
 		}
@@ -99,6 +113,14 @@ func (p Project) Broker() bool {
 	return slices.Contains([]string{"nats", "nats-jetstream", "kafka", "rabbitmq", "postgres", "aws"}, p.Transport)
 }
 func (p Project) Description() string {
+	if p.Template == "catalog" {
+		if !p.CatalogProducts() {
+			return "A custom catalog service"
+		}
+		if !slices.Contains(p.Handlers, catalogInventory()) {
+			return "Manage products and publish change events"
+		}
+	}
 	if p.Scenario != "" {
 		return p.ScenarioInfo().Description
 	}
@@ -199,7 +221,26 @@ func (p Project) Encode() ([]byte, error) {
 	var b bytes.Buffer
 	enc := yaml.NewEncoder(&b)
 	enc.SetIndent(2)
-	if err := enc.Encode(p); err != nil {
+	// Omission restores the preset on decode. A catalog with no product or
+	// inventory consumer must keep the explicit empty lists across handoffs.
+	var value any = p
+	if p.Template == "catalog" && (len(p.Handlers) == 0 || len(p.Resources) == 0) {
+		var node yaml.Node
+		if err := node.Encode(p); err != nil {
+			return nil, err
+		}
+		empty := func(key string) {
+			node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, &yaml.Node{Kind: yaml.SequenceNode})
+		}
+		if len(p.Handlers) == 0 {
+			empty("handlers")
+		}
+		if len(p.Resources) == 0 {
+			empty("resources")
+		}
+		value = &node
+	}
+	if err := enc.Encode(value); err != nil {
 		return nil, err
 	}
 	return b.Bytes(), enc.Close()

@@ -1328,3 +1328,432 @@ dialog #close {
   animation-play-state: paused !important;
   transition: none !important;
 }
+
+#finder {
+  margin-top: 16px;
+}
+#matches {
+  font-weight: 500;
+  color: var(--quiet);
+}
+#results {
+  display: grid;
+  gap: 5px;
+  margin: 12px -5px;
+  padding: 5px;
+  max-height: min(350px, 38dvh);
+  overflow: auto;
+  scroll-padding: 5px;
+}
+#results button {
+  min-width: 0;
+  display: block;
+  background: var(--wash);
+  border-radius: 9px;
+  padding: 10px 12px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#results button:is(:hover, :focus-visible) {
+  background: var(--active);
+}
+#results button span {
+  color: var(--accent);
+  font-size: 12px;
+  margin-right: 10px;
+}
+#results small {
+  display: block;
+  margin-top: 3px;
+  font: 12px/1.5 var(--mono);
+  color: var(--quiet);
+}
+#findRoute kbd {
+  color: var(--quiet);
+}
+
+/* Share and review a service without creating a checkout. */
+.heading-row,
+.handoff .row,
+.loaded {
+  flex-wrap: wrap;
+}
+.heading-row #openRecipe .i {
+  color: var(--accent);
+}
+.loaded {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--goodbg);
+  color: var(--good);
+  font-size: 13px;
+  font-weight: 600;
+  gap: 0.2rem 0.75rem;
+}
+.loaded .link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.loaded span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.handoff-buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.handoff-buttons .ghost {
+  font-size: 13px;
+  padding: 8px 10px;
+}
+.handoff-buttons .ghost .i {
+  width: 16px;
+  color: var(--accent);
+}
+.digest:not(:empty) {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.digest pre {
+  font-size: 12px;
+  padding: 10px 12px;
+  word-break: break-all;
+}
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+.handoff-dialog {
+  width: min(565px, 94vw);
+  padding: 26px;
+}
+#handoffDialog .segment {
+  display: flex;
+}
+#handoffDialog .segment button {
+  flex: 1;
+}
+#handoffDialog .hint,
+.hash-line span {
+  font-size: 13px;
+  color: var(--quiet);
+}
+.dropbox {
+  cursor: pointer;
+  position: relative;
+  border: 1.5px dashed var(--soft);
+  border-radius: 13px;
+  background: var(--bg);
+  margin: 14px 0;
+  padding: 26px 15px;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+}
+.dropbox:focus-within {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+.dropbox:hover,
+.dropbox.drag,
+.dropbox.chosen {
+  border-color: var(--accent);
+  background: var(--active);
+}
+.dropbox .i {
+  width: 33px;
+  height: 33px;
+  stroke-width: 1.35;
+  color: var(--accent);
+  margin-bottom: 10px;
+}
+.dropbox input {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.dropbox input::file-selector-button {
+  cursor: pointer;
+}
+#pasteLine {
+  margin-top: 14px;
+}
+#pasteRecipe {
+  min-height: 145px;
+}
+#checkSource {
+  display: flex;
+  width: 100%;
+}
+#importIssue {
+  margin-bottom: 14px;
+}
+.import-head {
+  margin: 18px 0 0;
+  background: var(--goodbg);
+  padding: 18px 18px 20px;
+  border-radius: 14px 14px 0 0;
+}
+.import-head h3 {
+  margin: 8px 0 1px;
+  font-size: 23px;
+  letter-spacing: -0.03em;
+}
+.import-head h3:focus {
+  outline: none;
+}
+.import-head .pill {
+  gap: 6px;
+  padding: 0;
+  display: inline-flex;
+  letter-spacing: 0.015em;
+}
+.import-head code {
+  color: var(--good);
+}
+.import-meta {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-radius: 0 0 14px 14px;
+  background: var(--wash);
+  padding: 14px 18px;
+  margin: 0 0 18px;
+}
+.import-meta div {
+  display: block;
+  margin: 0;
+}
+.import-meta dt,
+.import-meta dd {
+  font-size: 13px;
+  text-align: left;
+}
+.import-meta dd {
+  margin: 3px 0 0;
+  font: 600 13px var(--mono);
+  max-width: 100%;
+}
+.hash-line {
+  margin-top: 18px;
+}
+.hash-line code {
+  display: block;
+  margin-top: 3px;
+  word-break: break-all;
+  font-size: 12px;
+}
+.inventory {
+  padding-bottom: 11px;
+}
+.inventory .label span {
+  font-weight: 500;
+  color: var(--quiet);
+}
+.inventory-list {
+  margin: 10px 0 0;
+  list-style: none;
+  padding: 0;
+  overflow: auto;
+  max-height: min(350px, 38vh);
+  scrollbar-gutter: stable;
+}
+.inventory-list li {
+  padding: 10px 0;
+  display: flex;
+  align-items: baseline;
+  gap: 11px;
+}
+.inventory-list li + li {
+  border-top: 1px solid var(--line);
+}
+.inventory-list li > div {
+  min-width: 0;
+}
+.inventory-list .badge {
+  font: 600 11px/1.5 var(--mono);
+  border-radius: 5px;
+  line-height: 1.9;
+  min-width: 58px;
+  text-align: center;
+  padding: 1px 5px;
+}
+.inventory-list .http {
+  color: var(--good);
+  background: var(--goodbg);
+}
+.inventory-list .event {
+  color: var(--accent);
+  background: var(--active);
+}
+.inventory-list small {
+  display: block;
+  color: var(--quiet);
+  font-size: 12px;
+  margin: 2px 0 0;
+}
+.inventory-list code {
+  font-size: 12px;
+  font-weight: 600;
+}
+@media (max-width: 640px) {
+  .heading-row {
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .heading-row #openRecipe {
+    font-size: 13px;
+  }
+  .handoff-dialog {
+    padding: 18px;
+  }
+  .handoff-buttons {
+    width: 100%;
+  }
+  .handoff-buttons button {
+    flex: 1;
+    white-space: nowrap;
+  }
+  .import-meta {
+    grid-template-columns: 1fr;
+    padding: 12px;
+  }
+  .import-meta div {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  .import-meta dd {
+    margin: 0;
+  }
+  .inventory-list li {
+    gap: 7px;
+  }
+  .inventory-list .badge {
+    min-width: 42px;
+  }
+  .inventory {
+    padding-inline: 10px;
+  }
+  .handoff-dialog .row button {
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+  .handoff-dialog .row {
+    gap: 6px;
+  }
+}
+@media (max-width: 365px) {
+  .handoff-dialog .row button {
+    flex: auto;
+  }
+  .handoff-dialog .row {
+    flex-wrap: wrap;
+  }
+}
+
+.handoff-dialog[open],
+.handoff-dialog #modal,
+#handoffDialog,
+#importReview,
+#importSource {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.handoff-dialog[open] {
+  max-height: 92dvh;
+  overflow: hidden;
+}
+.handoff-dialog h2 {
+  flex: none;
+  padding-right: 36px;
+  margin-bottom: 8px;
+}
+.handoff-dialog #close {
+  position: absolute;
+  top: 17px;
+  right: 17px;
+  margin: 0;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  color: var(--quiet);
+  border-radius: 50%;
+}
+.import-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 6px;
+  margin: 0 -6px;
+}
+.import-scroll > p:first-child {
+  margin-top: 5px;
+}
+.import-head {
+  margin-top: 8px;
+}
+.import-head h3 {
+  margin-top: 4px;
+}
+#checkSource,
+.import-actions {
+  flex: none;
+  margin-top: 12px;
+}
+#handoffDialog .inventory summary {
+  line-height: 1.55;
+}
+@media (max-width: 640px) {
+  .handoff-dialog h2 {
+    font-size: 19px;
+  }
+  .handoff-dialog #close {
+    top: 11px;
+    right: 10px;
+  }
+  .import-scroll p {
+    font-size: 13px;
+    margin: 10px 0;
+  }
+  .import-scroll > p:last-child {
+    margin-bottom: 0;
+  }
+  #handoffDialog .hint,
+  .hash-line span {
+    font-size: 12px;
+  }
+  #handoffDialog .inventory summary {
+    font-size: 13px;
+  }
+  .dropbox {
+    padding: 14px 12px;
+  }
+  .dropbox .i {
+    width: 27px;
+    height: 27px;
+    margin-bottom: 5px;
+  }
+  .import-head {
+    padding: 10px 12px;
+  }
+  .import-head h3 {
+    font-size: 20px;
+  }
+  .import-meta {
+    gap: 4px;
+    margin-bottom: 10px;
+  }
+  .import-meta dd {
+    font-size: 12px;
+  }
+}

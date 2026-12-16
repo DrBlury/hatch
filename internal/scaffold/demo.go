@@ -45,7 +45,7 @@ func (p Project) SampleRequest() string {
 	case p.WithKVAPI:
 		return `hatch request PUT /kv/greeting --include --data '{"value":"hello","ttl_seconds":60}'`
 	case len(p.Resources) > 0:
-		if p.Template == "catalog" && p.Resources[0].Name == "Product" {
+		if p.CatalogProducts() {
 			return `hatch request POST /products --data '{"sku":"clay","title":"Sculpting clay","price_cents":1299}'`
 		}
 		return "hatch request " + p.Resources[0].Route()

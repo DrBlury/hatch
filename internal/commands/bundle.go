@@ -4,12 +4,13 @@ import (
 	"errors"
 
 	"github.com/drblury/hatch/internal/bundle"
+	"github.com/drblury/hatch/internal/scaffold"
 	"github.com/spf13/cobra"
 )
 
 func bundleCmd() *cobra.Command {
 	var machine bool
-	var expected string
+	var expected, from string
 	report := func(cmd *cobra.Command, action string, summary bundle.Summary) error {
 		if machine {
 			return printJSON(cmd, summary)
@@ -21,14 +22,23 @@ func bundleCmd() *cobra.Command {
 	}
 	cmd := &cobra.Command{
 		Use: "bundle <path.zip>", Short: "Export checked contracts and client examples for a teammate or CI",
-		Example: "  hatch bundle ../service.zip\n  hatch bundle ../service.zip --json",
+		Example: "  hatch bundle ../service.zip\n  hatch bundle ../service.zip --json\n  hatch bundle service.zip --from examples/fulfillment.yaml",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			dir, err := findProjectRoot()
-			if err != nil {
-				return err
+			var dir string
+			var p scaffold.Project
+			var err error
+			if cmd.Flags().Changed("from") {
+				if from == "" {
+					return errors.New("pass a YAML recipe path to --from")
+				}
+				p, err = bundle.ReadRecipe(from)
+			} else {
+				dir, err = findProjectRoot()
+				if err == nil {
+					p, err = bundle.ReadProject(dir)
+				}
 			}
-			p, err := bundle.ReadProject(dir)
 			if err != nil {
 				return err
 			}
@@ -58,6 +68,7 @@ func bundleCmd() *cobra.Command {
 			return report(cmd, "BUNDLE VERIFIED", result)
 		},
 	}
+	cmd.Flags().StringVar(&from, "from", "", "Build from a YAML recipe without creating a checkout")
 	cmd.PersistentFlags().BoolVar(&machine, "json", false, "Print the archive digest and counts as JSON")
 	verify.Flags().StringVar(&expected, "sha256", "", "Check the complete ZIP against a trusted SHA-256 digest")
 	cmd.AddCommand(verify)

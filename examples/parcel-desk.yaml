@@ -1,0 +1,56 @@
+version: 1
+name: parcel-desk
+module: parcel-desk
+template: minimal
+scenario: inventory
+transport: sqlite
+database: sqlite
+kv: bbolt
+runtime:
+  operations: replay
+  auth: bearer
+  auto_ports: true
+  secrets:
+    - SESSION_KEY
+features:
+  examples: false
+  simulator: false
+  api: true
+  probes: true
+  database: true
+  otel: false
+  metrics: true
+  dashboard: true
+handlers:
+  - name: Dispatch
+    type: json
+    consume: orders.web, orders.shop
+    publish: stock.reserve, audit.orders
+  - name: Stock
+    type: json
+    consume: stock.reserve
+  - name: AuditLog
+    type: json
+    consume: audit.orders
+schemas:
+  - name: SubmitWebRequest
+    type: requests
+    properties: sku:string:required,quantity:integer:required
+  - name: SubmitShopRequest
+    type: requests
+    properties: sku:string:required,quantity:integer:required
+endpoints:
+  - name: SubmitWeb
+    method: post
+    path: /parcels/web
+    operation_id: ""
+    request_body: true
+    request: SubmitWebRequest
+    publish: orders.web
+  - name: SubmitShop
+    method: post
+    path: /parcels/shop
+    operation_id: ""
+    request_body: true
+    request: SubmitShopRequest
+    publish: orders.shop

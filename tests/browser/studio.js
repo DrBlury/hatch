@@ -13,6 +13,7 @@ import {
   rm,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 const env = { ...process.env, GOWORK: "off" };
@@ -75,7 +76,7 @@ async function capture(p, tag, when) {
   await p.screenshot({
     path: join(captures, tag + "-" + when + ".png"),
     caret: "initial",
-    fullPage: true,
+    fullPage: !(await p.locator("dialog[open]").count()),
   });
 }
 const bearer = (token) => ({ Authorization: "Bearer " + token });
@@ -187,6 +188,26 @@ async function startDispatch(t, hatch, dir, webPage, allow, keys, tag) {
 
 async function checkStudioChoices(p, click, ready) {
   await click("tab:templates");
+  // Catalog rows are actual editable entries. Changing the stack must
+  // preserve a deliberate removal, including an empty catalog.
+  await click("starter:catalog");
+  await click("step:2");
+  await ready();
+  assert.equal(await p.locator("#resources-0-name").inputValue(), "Product");
+  assert.equal(await p.locator("#routes-0-name").inputValue(), "Inventory");
+  await click("remove:routes:0");
+  await click("remove:resources:0");
+  await ready();
+  await click("step:1");
+  await click("profile:full");
+  await ready();
+  await click("step:4");
+  const empty = await p.locator("#form .code pre").textContent();
+  assert.match(empty, /handlers: \[\]/);
+  assert.match(empty, /resources: \[\]/);
+  await click("step:1");
+  await click("profile:local");
+  await click("step:0");
   await click("starter:cache");
   await click("step:1");
   await ready();
@@ -257,6 +278,134 @@ async function checkStudioChoices(p, click, ready) {
   await click("step:0");
 }
 
+// Check a shared design in both directions. The original applies only after
+// loading the downloaded ZIP, so this also exercises a real imported service.
+async function transfer(p, click, ready, hatch, root, temp, tag, yaml, live) {
+  const l = (selector) => p.locator(selector);
+  const download = p.waitForEvent("download");
+  await click("bundle");
+  const zip = await download;
+  assert.equal(zip.suggestedFilename(), "parcel-desk.zip");
+  const archive = join(temp, "shared.zip");
+  await zip.saveAs(archive);
+  const pin = await l(".digest code").textContent();
+  const report = JSON.parse(
+    execFileSync(
+      hatch,
+      ["bundle", "verify", archive, "--sha256", pin, "--json"],
+      { cwd: temp, env, encoding: "utf8" },
+    ),
+  );
+  assert.equal(report.sha256, pin);
+  assert.equal(report.topics, 5);
+  assert.equal(report.files, 5);
+  await click("step:0");
+  const name = l("#name");
+  await name.fill("local-draft");
+  await ready();
+  await l("#openRecipe").click();
+  await l("#pasteChoice").click();
+  await l("#pasteRecipe").fill("TOKEN=SHOULD_NEVER_BE_ECHOED");
+  await l("#checkSource").click();
+  await l("#importIssue").waitFor();
+  assert.doesNotMatch(
+    await l("#importIssue").textContent(),
+    /SHOULD_NEVER_BE_ECHOED/,
+  );
+  await l("#pasteRecipe").fill(yaml);
+  await l("#checkSource").click();
+  await l("#useRecipe").click();
+  await ready();
+  assert.equal(await name.inputValue(), "parcel-desk");
+  await click("undo");
+  await ready();
+  assert.equal(await name.inputValue(), "local-draft");
+  await l("#openRecipe").click();
+  await l("#sourceFile").setInputFiles(archive);
+  await l("#zipPin").fill("0".repeat(64));
+  await l("#checkSource").click();
+  await l("#importIssue").filter({ hasText: "does not match" }).waitFor();
+  assert.equal(await name.inputValue(), "local-draft");
+  await l("#zipPin").fill(pin);
+  await l("#checkSource").click();
+  await l("#importReview .pill")
+    .filter({ hasText: "SHA-256 matched" })
+    .waitFor();
+  await l("#importReview summary").click();
+  const find = l("#importReview input");
+  await find.fill("audit");
+  assert.equal(await l("#importReview li:visible").count(), 3);
+  await capture(p, tag, "handoff");
+  await find.fill("missing-term");
+  assert.equal(await l("#importReview li:visible").count(), 0);
+  await l("#importBack").click();
+  assert.equal(await l("#zipPin").inputValue(), pin);
+  await l("#checkSource").click();
+  await l("#useRecipe").click();
+  await ready();
+  await click("step:2");
+  assert.equal(
+    await l("#routes-0-consume").inputValue(),
+    "orders.web, orders.shop",
+  );
+  assert.equal(await l("#inputs-1-path").inputValue(), "/parcels/shop");
+  await click("step:3");
+  // The offline switch is local to this generation, not part of the recipe.
+  if (!live) await l("#offline").check();
+  await ready();
+  await click("next");
+  await ready();
+  assert.equal(await l("#form .code pre").textContent(), yaml);
+  assert.deepEqual(await readdir(root), []);
+  return archive;
+}
+
+async function editContract(p, click, ready, tag) {
+  const l = (selector) => p.locator(selector);
+  await l("#openRecipe").click();
+  await l("#sourceFile").setInputFiles(
+    fileURLToPath(new URL("../../examples/fulfillment.yaml", import.meta.url)),
+  );
+  await l("#checkSource").click();
+  await l("#useRecipe").click();
+  await ready();
+  await click("step:2");
+  await l("#customHTTP > summary").click();
+  await p.keyboard.press("/");
+  await l("#find").fill("endpoint shipments.in");
+  assert.equal(await l("#results button").count(), 1);
+  await l("#find").press("Enter");
+  await l("#endpoints-0-name:focus").waitFor();
+  assert.equal(await l("#schemas-0-name").inputValue(), "Shipment");
+  assert.equal(
+    await l("#endpoints-0-summary").inputValue(),
+    "Send a shipment notification",
+  );
+  assert.equal(await l("#endpoints-0-request").inputValue(), "Shipment");
+  assert.ok(await l("#endpoints-0-request_body").isChecked());
+  assert.ok(await l("#endpoints-0-request_body").isDisabled());
+  await click("add:schemas");
+  await l("#schemas-1-name").fill("ShipmentStatus");
+  await l("#schemas-1-type").selectOption("responses");
+  await l("#schemas-1-properties").fill("status:string:required");
+  await click("add:endpoints");
+  await l("#endpoints-1-name").fill("LookUp");
+  await l("#endpoints-1-path").fill("/shipments/{id}");
+  await l("#endpoints-1-response").fill("ShipmentStatus");
+  await l("#endpoints-1-operation_id").fill("trackShipment");
+  await ready();
+  await capture(p, tag, "http-editor");
+  await click("step:4");
+  await l("#form .inventory summary").click();
+  await l("#form .inventory input").fill("trackShipment GET");
+  await l("#form .inventory li:visible")
+    .filter({ hasText: "/shipments/{id}" })
+    .waitFor();
+  await click("step:0");
+  await click("undo");
+  await ready();
+}
+
 function generatedKeys(raw) {
   return Object.fromEntries(
     [...raw.matchAll(/^([A-Z_]+)=([0-9a-f]{64})$/gm)].map(([, k, v]) => [k, v]),
@@ -325,6 +474,7 @@ export async function testStudio(t, browser, hatch, name, width) {
   await p.locator("#dialog").waitFor();
   await p.keyboard.press("Escape");
   await checkStudioChoices(p, click, ready);
+  await editContract(p, click, ready, tag);
   await p.locator("#name").fill("../oops");
   await click("next");
   await p.locator("#note").filter({ hasText: "project name" }).waitFor();
@@ -348,6 +498,14 @@ export async function testStudio(t, browser, hatch, name, width) {
   await p.locator('[data-action="add:routes"]:focus').waitFor();
   await click("demo");
   await ready();
+  await p.locator("#findRoute").click();
+  await p.locator("#find").fill("audit");
+  assert.equal(await p.locator("#results button").count(), 2);
+  await capture(p, tag, "route-finder");
+  await p.keyboard.press("ArrowDown");
+  await p.keyboard.press("ArrowDown");
+  await p.keyboard.press("Enter");
+  await p.locator("#routes-2-name:focus").waitFor();
   await p.locator("#routes-0-publish").fill("stock.reserve, orders.shop");
   await p.locator("#note").filter({ hasText: "loop" }).waitFor();
   await p.locator("#routes-0-publish").fill("stock.reserve, audit.orders");
@@ -390,6 +548,26 @@ export async function testStudio(t, browser, hatch, name, width) {
   assert.doesNotMatch(yaml, /orders\.failed/);
   assert.match(yaml, /stock.reserve, audit.orders/);
   assert.match(yaml, /SESSION_KEY/);
+  const shipped = await readFile(
+    new URL("../../examples/parcel-desk.yaml", import.meta.url),
+    "utf8",
+  );
+  assert.equal(
+    yaml,
+    shipped.replaceAll("\r\n", "\n"),
+    "parcel walkthrough drifted",
+  );
+  const archive = await transfer(
+    p,
+    click,
+    ready,
+    hatch,
+    root,
+    temp,
+    tag,
+    yaml,
+    live,
+  );
   await click("apply");
   await p
     .locator("#heading")
@@ -404,6 +582,12 @@ export async function testStudio(t, browser, hatch, name, width) {
   const dir = join(root, "parcel-desk"),
     read = (path) => readFile(join(dir, path), "utf8");
   assert.equal(await read("hatch.yaml"), yaml);
+  const output = join(temp, "checkout.zip");
+  execFileSync(hatch, ["bundle", output], { cwd: dir, env });
+  assert.ok(
+    (await readFile(archive)).equals(await readFile(output)),
+    "CLI export changed the reviewed contract ZIP",
+  );
   const original = await read(".env");
   const keys = generatedKeys(original);
   assert.equal(new Set(Object.values(keys)).size, 4);

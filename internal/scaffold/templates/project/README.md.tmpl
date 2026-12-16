@@ -168,12 +168,12 @@ Use these credentials only for local development. Restrict network access to the
 `hatch contracts` checks local registrations{{if .WithAPIWeaver}}, HTTP operations, schemas and published topics{{end}} against [hatch.yaml](hatch.yaml) and [AsyncAPI](internal/eventcontract/asyncapi.json). It runs offline. Run `hatch events` for the topic map.{{if .WithAPIWeaver}} Use `hatch api routes` to find an operation, or `hatch api export > openapi.json` to share the bundled OpenAPI document.{{end}}
 {{if .WithInfraEndpoints}}
 With the service running, `hatch contracts --live` reads the public documents and compares both with the files on disk.
-{{end}}{{if and .WithAPIWeaver (or .Submissions (eq .Template "catalog") .WithKVAPI)}}
-`hatch smoke --json` exercises the running API. {{if .Submissions}}It creates a sample {{if .Orders}}order{{else}}job{{end}} and leaves the receipt for inspection.{{else if eq .Template "catalog"}}It writes and removes a temporary product, checking its revision before deletion.{{else}}It writes, reads and deletes a temporary key with a 60-second expiry.{{end}}
+{{end}}{{if and .WithAPIWeaver (or .Submissions .CatalogProducts .WithKVAPI)}}
+`hatch smoke --json` exercises the running API. {{if .Submissions}}It creates a sample {{if .Orders}}order{{else}}job{{end}} and leaves the receipt for inspection.{{else if .CatalogProducts}}It writes and removes a temporary product, checking its revision before deletion.{{else}}It writes, reads and deletes a temporary key with a 60-second expiry.{{end}}
 {{end}}
 ### Hand off the contracts
 
-Run `hatch bundle ../{{.ProjectName}}-contracts.zip` to package the checked recipe and AsyncAPI{{if .WithAPIWeaver}}, OpenAPI and Postman collection{{end}}. Review contract examples and settings before sharing. The bundle excludes `.env`, source files and runtime data. Consumers can verify it without this checkout using `hatch bundle verify ../{{.ProjectName}}-contracts.zip --sha256 <trusted-digest>`. See the [bundle guide](https://github.com/DrBlury/hatch/blob/main/docs/BUNDLES.md).
+Run `hatch bundle ../{{.ProjectName}}-contracts.zip` to package the checked recipe and AsyncAPI{{if .WithAPIWeaver}}, OpenAPI and Postman collection{{end}}. Review contract examples and settings before sharing. The bundle excludes `.env`, source files and runtime data. Consumers can verify it without this checkout using `hatch bundle verify ../{{.ProjectName}}-contracts.zip --sha256 <trusted-digest>`. In Hatch Studio, select **Open recipe or ZIP** under **Service** to review the design. To preview a fresh module, use `hatch init another-service --from ../{{.ProjectName}}-contracts.zip --dry-run`. This regenerates the recipe. Use Git to share manual edits. See the [bundle guide](https://github.com/DrBlury/hatch/blob/main/docs/BUNDLES.md).
 
 ## Run the whole stack
 

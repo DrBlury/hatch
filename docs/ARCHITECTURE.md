@@ -25,7 +25,9 @@ Hatch writes a standalone Go module. The generator embeds the same configuration
 
 [Studio](../internal/studio) binds to a loopback listener. A private session authorizes requests. A reviewed plan ties creation to the checked inputs. New services use the scaffolder and installation path from `init`. The separate checkout editor limits writes to the local environment. [The browser tests](../tests/browser/studio.js) exercise both paths with a real generated module.
 
-[Contract bundles](BUNDLES.md) reuse offline validation and rebuild the file inventory on verification. [GitHub publishing](GITHUB.md) compares a clean render against the service before creating a disposable Git repository. This distinction keeps a client export independent of the source tree and makes first-push scope explicit.
+[Contract bundles](BUNDLES.md) reuse offline validation and rebuild the file inventory on verification. [Studio imports](../internal/studio/handoff.go) accept bounded YAML or ZIP bytes, with no server file selectors. The conversion compares the normalized recipe with the draft’s render before returning it. Downloads require a current review and use the same in-memory encoder as the CLI. A bundle contains the published contracts, which can differ from a fresh render. `hatch contracts --from service.zip` compares both documents before any generation overrides.
+
+[GitHub publishing](GITHUB.md) compares a clean render against the service before creating a disposable Git repository. This distinction keeps a client export independent of the source tree and makes first-push scope explicit.
 
 ## Terminal and development runner
 

@@ -91,7 +91,7 @@ func (r *smokeReport) run(ctx context.Context) error {
 		r.Flow = p.ScenarioPath() + "/{scope}/commands"
 	case p.Submissions():
 		r.Flow = p.SubmissionPath()
-	case p.Template == "catalog" && p.WithAPIWeaver:
+	case p.CatalogProducts():
 		r.Flow = "/products"
 	case p.WithKVAPI:
 		r.Flow = "/kv/{key}"

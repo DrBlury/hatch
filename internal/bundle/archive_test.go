@@ -13,6 +13,29 @@ import (
 	"testing"
 )
 
+func TestReadRecipeChecksOriginalLength(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bare.yaml")
+	if _, err := ReadRecipe(dir); err == nil {
+		t.Fatal("read a directory")
+	}
+	data := []byte("name: bare\ntemplate: minimal\n#")
+	data = append(data, bytes.Repeat([]byte{'x'}, MaxRecipe-len(data))...)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := ReadRecipe(path); err != nil || p.ProjectName != "bare" {
+		t.Fatal("rejected the exact size limit", err)
+	}
+	// Comments disappear from the bundled recipe but still count on input.
+	if err := os.WriteFile(path, append(data, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadRecipe(path); err == nil {
+		t.Fatal("accepted oversized YAML")
+	}
+}
+
 func TestRejectUnexpectedZIPMembers(t *testing.T) {
 	for _, tt := range []struct {
 		name, path string
@@ -87,7 +110,7 @@ func TestVerifyDetectsTampering(t *testing.T) {
 	i := bytes.Index(raw, content[eventsName])
 	raw[i] ^= 1
 	reject(raw)
-	if err := os.Truncate(dst, maxArchive+1); err != nil {
+	if err := os.Truncate(dst, MaxArchive+1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Verify(t.Context(), dst, ""); err == nil {

@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	maxArchive = 16 << 20
+	MaxArchive = 16 << 20
 	maxFile    = 4 << 20
-	maxRecipe  = 256 << 10
+	MaxRecipe  = 256 << 10
 )
 
 type files map[string][]byte
@@ -24,7 +24,7 @@ type files map[string][]byte
 func limit(name string) int {
 	switch name {
 	case recipeName:
-		return maxRecipe
+		return MaxRecipe
 	case manifestName, httpName, eventsName, collectionName:
 		return maxFile
 	default:
@@ -42,10 +42,12 @@ func pack(content files) ([]byte, error) {
 		if len(data) == 0 || len(data) > limit(name) {
 			return nil, fmt.Errorf("%s must contain 1–%d bytes", name, limit(name))
 		}
-		if buf.Len()+len(data) > maxArchive {
+		if buf.Len()+len(data) > MaxArchive {
 			return nil, errors.New("bundle exceeds 16 MiB")
 		}
-		h := zip.FileHeader{Name: name, Method: zip.Store, ModifiedDate: 33} // 1980-01-01
+		// The v1 format uses only the DOS date 1980-01-01. Setting Modified
+		// writes an extra timestamp field and breaks existing archive hashes.
+		h := zip.FileHeader{Name: name, Method: zip.Store, ModifiedDate: 33} //nolint:staticcheck // Keep the published v1 layout.
 		h.SetMode(0600)
 		dst, err := w.CreateHeader(&h)
 		if err != nil {
@@ -58,7 +60,7 @@ func pack(content files) ([]byte, error) {
 	if err := w.Close(); err != nil {
 		return nil, err
 	}
-	if buf.Len() > maxArchive {
+	if buf.Len() > MaxArchive {
 		return nil, errors.New("bundle exceeds 16 MiB")
 	}
 	return buf.Bytes(), nil

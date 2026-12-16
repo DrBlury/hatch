@@ -7,7 +7,7 @@
     <title>Hatch Studio · Service builder</title>
     <link rel="icon" href="/hatch.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/studio.css" />
-    <script src="/studio.js" defer></script>
+    <script type="module" src="/studio.js"></script>
   </head>
   <body>
     <a href="#main" class="skip">Skip to project</a>
@@ -63,7 +63,21 @@
     <main id="main" class="wrap workspace" tabindex="-1">
       <nav id="nav" aria-label="Builder steps"></nav>
       <div id="center">
-        <h1 id="heading" tabindex="-1">Opening Studio…</h1>
+        <div class="heading-row row">
+          <h1 id="heading" tabindex="-1">Opening Studio…</h1>
+          <button type="button" class="ghost" id="openRecipe" hidden>
+            Open recipe or ZIP
+          </button>
+          <button
+            type="button"
+            class="ghost"
+            id="findRoute"
+            hidden
+            aria-keyshortcuts="/"
+          >
+            Find a route <kbd>/</kbd>
+          </button>
+        </div>
         <noscript
           >Enable JavaScript for Studio, or use hatch init in the
           terminal.</noscript

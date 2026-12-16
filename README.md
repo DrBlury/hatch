@@ -34,11 +34,11 @@ Prefer the keyboard? Run `hatch` and choose **Quick start**. To script the whole
 | `backend` | NATS JetStream, PostgreSQL and Redis | `hatch init shop --profile backend --up` |
 | `full` | Backend, mail, S3-compatible storage, data browsers, traces and dashboards | `hatch init shop --profile full --up` |
 
-The profiles include an orders API with bearer authentication, health probes, metrics and a dashboard with read access to recent events. Hatch generates independent credentials and checks local ports when preparing the installation. Native SQLite needs a C compiler. The container stacks need Docker Compose v2.
+With the default starter, the profiles include an orders API with bearer authentication, health probes, metrics and a dashboard with read access to recent events. Hatch generates independent credentials and checks local ports when preparing the installation. Native SQLite needs a C compiler. The container stacks need Docker Compose v2.
 
 ## Connect two inputs and two outputs
 
-A parcel can arrive from the website or the shop. Both should notify stock and audit. In [Studio](docs/STUDIO.md), choose **Add parcel example** under **Routes** to generate both HTTP endpoints, a dispatch handler and the two consumers.
+A parcel can arrive from the website or the shop. Both should notify stock and audit. In [Studio](docs/STUDIO.md), choose **Add parcel example** under **Routes** to generate both HTTP endpoints, a dispatch handler and the two consumers. To run the complete walkthrough directly, open [parcel-desk.yaml](examples/parcel-desk.yaml) in Studio or run `hatch init --from examples/parcel-desk.yaml --dev` from the repository root.
 
 [![POST to the web or shop path, dispatch an order and forward to stock and audit](assets/brand/workflow.svg)](docs/STUDIO.md)
 
@@ -136,14 +136,21 @@ Stop containers with `hatch down`. Your volumes stay intact. To work on Go code,
 
 ## Share with a team
 
-Create a checked contract bundle inside the service. Verify it from any directory, including CI.
+In [Hatch Studio](docs/STUDIO.md#open-a-shared-service), download a **Contract ZIP** in Review. A teammate can open it in **Service**, check the SHA-256 and search the routes and topics before creating a copy.
+
+[![Checking the route from the web and shop inputs to the audit handler in a shared parcel service](assets/studio-handoff.png)](docs/STUDIO.md#open-a-shared-service)
+
+For a checked-out service, run these commands inside the module. The first packages its actual contracts. The remaining commands work independently of the checkout.
 
 ```sh
 hatch bundle ../storefront.zip --json
 hatch bundle verify ../storefront.zip
+hatch api routes --from ../storefront.zip
+hatch events --from ../storefront.zip
+hatch init wholesale --from ../storefront.zip --dry-run
 ```
 
-The [bundle](docs/BUNDLES.md) contains the recipe, AsyncAPI, a manifest and, for HTTP services, OpenAPI and a Postman collection. It excludes `.env` and source code. Review schema examples and use `--sha256` with a digest from a trusted source when exchanging files.
+The [bundle](docs/BUNDLES.md#use-a-bundle-without-extracting-it) contains the recipe, AsyncAPI, a manifest and, for HTTP services, OpenAPI and a Postman collection. It excludes `.env` and source code. Review schema examples and use `--sha256` with a digest from a trusted source when exchanging files.
 
 To start a new GitHub repository, preview the initial commit in a fresh generated project with `hatch github owner/repo`. Publishing requires `--publish`. To create and push in one command, pass `--github owner/repo` to `hatch init`. The repository defaults to private. Hatch checks the generated baseline and refuses existing repositories. [Review permissions, scope and recovery](docs/GITHUB.md).
 
@@ -224,6 +231,7 @@ From the Hatch repository root, run `hatch init --from examples/storefront.yaml 
 | Recipe | Flow |
 | --- | --- |
 | [Storefront](examples/storefront.yaml) | Set a JetStream group, API port, request timeout and two application secrets. |
+| [Parcel desk](examples/parcel-desk.yaml) | Route two storefronts to stock and audit, trace each message and enable SQLite dead-letter replay. |
 | [Support tickets](examples/support.yaml) | Store a ticket, publish changes and log each notification. |
 | [Fulfillment](examples/fulfillment.yaml) | Price an order and expose a validated shipment endpoint. |
 | [Protobuf relay](examples/relay.yaml) | Forward Protobuf messages between two NATS JetStream subjects. |

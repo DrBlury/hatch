@@ -22,7 +22,8 @@ const resources = "api/resources/"
 const schemas = "api/schemas/"
 
 var APIFolders = []string{"api", apiHandlers}
-var methods = []string{"get", "post", "put", "delete", "patch"}
+var HTTPMethods = []string{"get", "post", "put", "delete", "patch"}
+var SchemaTypes = []string{"types", "requests", "errors", "responses"}
 
 type object = map[string]any
 
@@ -68,7 +69,7 @@ func (s Schema) generate(f Files) (object, error) {
 	if s.Type == "" {
 		s.Type = "types"
 	}
-	if !slices.Contains([]string{"types", "requests", "errors", "responses"}, s.Type) {
+	if !slices.Contains(SchemaTypes, s.Type) {
 		return nil, fmt.Errorf("invalid schema type %q", s.Type)
 	}
 	properties := object{}
@@ -176,7 +177,7 @@ func (e Endpoint) Add(project Files) error {
 		return err
 	}
 	e = e.defaults()
-	if !slices.Contains(methods, e.Method) {
+	if !slices.Contains(HTTPMethods, e.Method) {
 		return fmt.Errorf("unsupported HTTP method %q", e.Method)
 	}
 	params, err := pathParams(e.Path)
@@ -491,7 +492,7 @@ func Reindex(f Files) error {
 			return err
 		}
 		paths[route] = map[string]string{"$ref": "./" + strings.TrimPrefix(file, resources)}
-		for _, verb := range methods {
+		for _, verb := range HTTPMethods {
 			op, exists := doc[verb]
 			if !exists {
 				continue

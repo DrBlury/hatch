@@ -1,3 +1,5 @@
+import { handoffs } from "./handoff.js";
+
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -82,7 +84,8 @@
     serial = 0,
     delayID,
     toastID,
-    saved = false;
+    saved = false,
+    previous;
   const commands = new Map();
   const steps = ["Service", "Stack", "Routes", "Settings", "Review"];
   const titles = [
@@ -142,25 +145,32 @@
     $("session").innerHTML =
       `<span></span>${live ? "Local session" : "Disconnected"}`;
   };
-  async function call(path, body) {
+  async function call(path, body, { type, digest, signal, binary } = {}) {
     let r;
     try {
       r = await fetch("/api/" + path, {
         method: body ? "POST" : "GET",
         headers: {
           "X-Hatch-Session": key,
-          ...(body ? { "Content-Type": "application/json" } : {}),
+          ...(body ? { "Content-Type": type || "application/json" } : {}),
+          ...(digest ? { "X-Hatch-SHA256": digest } : {}),
         },
-        body: body ? JSON.stringify(body) : undefined,
+        body: body && !type ? JSON.stringify(body) : body,
+        signal,
         credentials: "omit",
         redirect: "error",
         cache: "no-store",
       });
-    } catch {
+    } catch (err) {
+      if (signal?.aborted) throw err;
       session(false);
       throw Error(
         "Studio is offline. Restart hatch studio and open the new private link.",
       );
+    }
+    if (binary && r.ok && r.headers.get("Content-Type") === "application/zip") {
+      session(true);
+      return r;
     }
     const v = await r.json();
     if (v.error) throw Error(v.error);
@@ -236,9 +246,10 @@
     dialog(
       "Studio guide",
       `<p>Build a Go service in a new directory, or run <code>hatch studio</code> from an existing service to adjust its local environment. The browser only talks to this Hatch process.</p>
+ <p><strong>Work with a teammate</strong></p><p>Open a recipe or a Hatch ZIP in Service. Review the routes and check a ZIP’s SHA-256 against a value from your teammate. Download a new checked ZIP in Review. Changes to source files belong in Git.</p>
  <p><strong>Try an event route</strong></p><p>Choose Routes and add the parcel example. Two HTTP inputs feed one handler, which forwards each parcel to two subscribers. Review the recipe or export it to use <code>hatch init --from hatch.yaml</code> later.</p>
  <p><strong>Access and storage</strong></p><p>Hatch generates independent credentials in the private <code>.env</code> on disk. Live flow uses its own key. To work through dead letters, choose SQLite or PostgreSQL as the message transport and enable replay.</p>
- <p><strong>Keyboard</strong></p><p><kbd>Tab</kbd> moves between controls. <kbd>Alt</kbd> + <kbd>1</kbd> … <kbd>5</kbd> switches steps. <kbd>Esc</kbd> closes a dialog.</p>
+ <p><strong>Keyboard</strong></p><p><kbd>Tab</kbd> moves between controls. <kbd>Alt</kbd> + <kbd>1</kbd> … <kbd>5</kbd> switches steps. Press <kbd>/</kbd> in Routes to find a handler, path or schema. <kbd>Esc</kbd> closes a dialog.</p>
  <p>Keep this session link private. Refreshing clears the draft and the browser’s session key. Reopen the link printed by Hatch to reconnect. Press Ctrl+C in the terminal to stop Studio.</p>`,
     );
   }
@@ -247,7 +258,7 @@
     `<button type="button" class="${cls}" data-action="${esc(action)}" ${extra}>${body}</button>`;
   function text(path, name, value, placeholder = "", options = {}) {
     const id = path.replaceAll(".", "-");
-    const attrs = `id="${id}" data-path="${path}" autocomplete="off" spellcheck="false" placeholder="${esc(placeholder)}"${options.port ? ' inputmode="numeric"' : ""}${options.max ? ' maxlength="' + options.max + '"' : ""}${options.disabled ? " disabled" : ""}`;
+    const attrs = `id="${id}" data-path="${path}" autocomplete="off" spellcheck="false" placeholder="${esc(placeholder)}"${options.port ? ' inputmode="numeric"' : ""}${options.max ? ' maxlength="' + options.max + '"' : ""}${options.disabled ? " disabled" : ""}${options.schemas ? ' list="schemaChoices"' : ""}`;
     return `<label class="${options.full ? "full" : ""}"><span class="label">${esc(name)}${options.optional ? '<span class="optional">Optional</span>' : ""}</span>${options.area ? `<textarea ${attrs}>${esc(value)}</textarea>` : `<input ${attrs} value="${esc(value)}">`}${options.hint ? `<span class="hint">${esc(options.hint)}</span>` : ""}</label>`;
   }
   function select(path, name, value, opts, hint = "", disabled = false) {
@@ -279,8 +290,26 @@
     p.name = keep ? last.name : "parcel-desk";
     p.module = keep ? last.module : "";
     p.tools ??= [];
-    for (const a of ["routes", "resources", "inputs"])
-      p[a] = keep ? last[a] : [];
+    // Keep edits across stack changes. When switching starters, leave the
+    // unedited catalog samples behind as a pair, or carry both if customized.
+    const switching = keep && id !== last.starter;
+    const samples = catalog.presets.catalog.starter;
+    const catalogRows = ["routes", "resources"];
+    const dropSamples =
+      switching &&
+      last.starter === "catalog" &&
+      catalogRows.every(
+        (k) => JSON.stringify(last[k][0]) === JSON.stringify(samples[k][0]),
+      );
+    for (const k of [...catalogRows, "inputs", "schemas", "endpoints"]) {
+      const rows = keep ? last[k] : [];
+      if (switching && catalogRows.includes(k)) {
+        const added = (p[k] ?? []).filter(
+          (sample) => !rows.some((r) => r.name === sample.name),
+        );
+        p[k] = [...added, ...rows.slice(dropSamples ? 1 : 0)];
+      } else p[k] = keep ? rows : p[k] ?? [];
+    }
     p.runtime.secrets = keep ? last.runtime.secrets : [];
     p.runtime.ports = {};
     p.runtime.settings = {};
@@ -288,10 +317,54 @@
     p.offline = keep && last.offline;
     profile = starting;
     draft = p;
-    if (p.inputs.length || p.resources.length) draft.features.api = true;
+    if (
+      p.inputs.length ||
+      p.resources.length ||
+      p.schemas.length ||
+      p.endpoints.length
+    )
+      draft.features.api = true;
+  }
+  const sharing = handoffs({
+    icon,
+    esc,
+    btn,
+    dialog,
+    call,
+    load: loadRecipe,
+    code,
+  });
+  $("openRecipe").onclick = sharing.open;
+  $("openRecipe").innerHTML = icon("folder") + "Open recipe or ZIP";
+  function loadRecipe(incoming) {
+    previous = { draft, tab, profile };
+    draft = incoming;
+    for (const field of [
+      "routes",
+      "resources",
+      "inputs",
+      "schemas",
+      "endpoints",
+      "tools",
+    ])
+      draft[field] ??= [];
+    draft.runtime.secrets ??= [];
+    draft.runtime.ports ??= {};
+    draft.runtime.settings ??= {};
+    profile = "custom";
+    tab = isCase() ? "cases" : "templates";
+    resetImported();
+  }
+  function resetImported() {
+    commands.clear();
+    plan = null;
+    index = 0;
+    render(true);
+    schedule(true);
+    $("name").focus({ preventScroll: true });
   }
   function service() {
-    return `<div class="panel fields service">
+    return `${previous ? `<div class="loaded row"><span>${icon("check")}Recipe loaded. Edit the new project below.</span>${btn("undo", "Undo import", "link")}</div>` : ""}<div class="panel fields service">
  ${text("name", "Service name", draft.name, "parcel-desk", { max: 63 })}
  ${text("module", "Go module", draft.module, draft.name || "Defaults to service name", { optional: true })}
  </div>
@@ -327,7 +400,12 @@
     const required =
       isCase() ||
       ["api", "orders", "catalog", "cache"].includes(d.starter) ||
-      !!(d.resources.length + d.inputs.length) ||
+      !!(
+        d.resources.length +
+        d.inputs.length +
+        d.endpoints.length +
+        d.schemas.length
+      ) ||
       f.kv_api;
     const toggles = [
       ["api", "HTTP API", "APIWeaver routes and contracts.", required],
@@ -360,7 +438,7 @@
         "kv_api",
         "Key-value API",
         "Get, replace and expire keys.",
-        !f.api || d.kv === "none" || d.starter === "cache",
+        !f.api || !d.kv || d.kv === "none" || d.starter === "cache",
       ],
       [
         "examples",
@@ -370,13 +448,13 @@
       ],
     ];
     return `<div class="collection compact">${profiles.map((x) => card("profile:" + x.id, x.id, x.description, profile === x.id, "stack", x.name)).join("")}</div>
- <p class="hint">Changing profile resets stack options and port overrides. Added routes and secret names stay.</p>
+ <p class="hint">${profile === "custom" ? "Using the stack from the shared recipe. " : ""}Changing profile resets stack options and port overrides. Added routes and secret names stay.</p>
  <section class="panel">${heading("Infrastructure", "stack")}
  <div class="fields">
  ${select("transport", "Message transport", d.transport, catalog.transports, sql() ? "Can replay native dead letters." : "Choose a SQL transport for replay.")}
- ${select("database", "Application storage", d.database, databases, isCase() ? "The command journal uses SQLite or PostgreSQL." : databases.find((x) => x.id === d.database)?.description)}
- ${select("kv", "Key-value store", d.kv, stores, stores.find((x) => x.id === d.kv)?.description)}
- ${select("runtime.operations", "Dashboard access", d.runtime.operations, sql() ? ["off", "read", "replay"] : ["off", "read"], "Uses separate keys from the application API.", !f.dashboard)}
+ ${select("database", "Application storage", d.database || "memory", databases, isCase() ? "The command journal uses SQLite or PostgreSQL." : databases.find((x) => x.id === d.database)?.description)}
+ ${select("kv", "Key-value store", d.kv || "none", stores, stores.find((x) => x.id === d.kv)?.description)}
+ ${select("runtime.operations", "Dashboard access", d.runtime.operations || "off", sql() ? ["off", "read", "replay"] : ["off", "read"], "Uses separate keys from the application API.", !f.dashboard)}
  </div></section>
  <section class="panel"><div class="row">${heading("Service features", "blocks")}</div>
  <div class="switches">${toggles.map(([id, n, h, lock]) => toggle("features." + id, n, !!f[id], h, lock)).join("")}</div></section>
@@ -397,7 +475,7 @@
    })
    .join("")}</div></section>`;
   }
-  const parts = (raw) =>
+  const parts = (raw = "") =>
     raw
       .split(",")
       .map((x) => x.trim())
@@ -458,13 +536,195 @@
  </div>
  ${handler ? `<div class="route-diagram" id="diagram-${i}">${diagram(r)}</div>` : ""}</section>`;
   }
+  // Keep the guided POST + handler path compact. A full HTTP operation can
+  // also refer to schemas shared by several endpoints and carry OpenAPI text.
+  function schemaChoices() {
+    const names = [
+      ...draft.schemas.map((s) => s.name),
+      ...draft.resources.flatMap((r) =>
+        r.name ? [r.name, r.name + "Input"] : [],
+      ),
+      ...draft.inputs.map((r) => r.name && r.name + "Request"),
+    ].filter(Boolean);
+    return Array.from(
+      new Set(names),
+      (name) => `<option value="${esc(name)}"></option>`,
+    ).join("");
+  }
+  function schemaRow(s, i) {
+    const id = "schemas." + i + ".";
+    return `<section class="panel">
+     <div class="row">${heading("Shared schema " + (i + 1), "blocks")}${btn("remove:schemas:" + i, icon("x") + "Remove", "link", `aria-label="Remove schema ${i + 1}"`)}</div>
+     <div class="fields">
+     ${text(id + "name", "Schema name", s.name, "Shipment", { max: 100 })}
+     ${select(
+       id + "type",
+       "Schema group",
+       s.type || "types",
+       catalog.schema_types.map((v) => ({ id: v, name: pretty(v) })),
+     )}
+     ${text(id + "properties", "Fields", s.properties, "sku:string:required,quantity:integer", { full: true, optional: true, area: true, hint: "Use name:type entries separated by commas. Choose string, integer, number, boolean, array of strings (array) or object. Add :required for required fields." })}
+     </div></section>`;
+  }
+  function endpointRow(e, i) {
+    const id = "endpoints." + i + ".";
+    const ref = { optional: true, schemas: true, max: 100 };
+    const method = (e.method || "get").toLowerCase();
+    const needs = !!(e.request || e.publish);
+    const meta = e.tag || e.summary || e.description;
+    return `<section class="panel">
+       <div class="row">${heading("HTTP endpoint " + (i + 1), "tab")}${btn("remove:endpoints:" + i, icon("x") + "Remove", "link", `aria-label="Remove HTTP endpoint ${i + 1}"`)}</div>
+       <div class="fields">
+       ${text(id + "name", "Endpoint name", e.name, "TrackShipment", { max: 100 })}
+       ${select(
+         id + "method",
+         "Method",
+         method,
+         catalog.methods.map((v) => ({ id: v, name: v.toUpperCase() })),
+       )}
+       ${text(id + "path", "Route path", e.path, "/shipments/{id}", { optional: true })}
+       ${text(id + "operation_id", "Operation ID", e.operation_id, "Derived from method and name", { optional: true, max: 100 })}
+       ${text(id + "request", "Request schema", e.request, "Shipment", ref)}
+       ${text(id + "response", "Response schema", e.response, "ShipmentStatus", ref)}
+       ${text(id + "publish", "Publish to", e.publish, "shipments.in", { full: true, optional: true, hint: "Publish the JSON request to one topic. Add a handler above to forward it to multiple destinations." })}
+       <div class="full">${toggle(id + "request_body", "Require a JSON body", needs || e.request_body, "Required for a request schema or event. GET cannot accept a body.", needs || (method === "get" && !e.request_body))}</div>
+       </div>
+       <details ${meta ? "open" : ""}><summary>OpenAPI descriptions</summary>
+       <div class="fields">
+         ${text(id + "tag", "Tag", e.tag, "Application", { optional: true })}
+         ${text(id + "summary", "Summary", e.summary, "Track a shipment", { optional: true })}
+         ${text(id + "description", "Description", e.description, "Explain the operation and its side effects.", { optional: true, area: true, full: true })}
+       </div></details>
+     </section>`;
+  }
+  function customHTTP(d) {
+    if (!d.features.api) return "";
+    const count = d.schemas.length + d.endpoints.length;
+    return `<details id="customHTTP" ${count || $("customHTTP")?.open ? "open" : ""}>
+     <summary>Shared schemas and HTTP endpoints${count ? " · " + count : ""}</summary>
+     <p class="sub">Define a schema once and reuse it across routes. Endpoints validate JSON and can publish messages. They echo matching inputs or return an example until you add business logic.</p>
+     <datalist id="schemaChoices">${schemaChoices()}</datalist>
+     ${d.schemas.map(schemaRow).join("")}
+     ${d.endpoints.map(endpointRow).join("")}
+     <div class="adds">${btn("add:schemas", icon("plus") + "Schema")}${btn("add:endpoints", icon("plus") + "HTTP endpoint")}</div>
+    </details>`;
+  }
+  function updateEndpoint(path) {
+    if (path.endsWith(".name") && $("schemaChoices"))
+      $("schemaChoices").innerHTML = schemaChoices();
+    const [group, num] = path.split(".");
+    if (group !== "endpoints") return;
+    const e = draft.endpoints[num],
+      needs = !!(e.request || e.publish);
+    const input = $("endpoints-" + num + "-request_body");
+    input.disabled =
+      needs || ((e.method || "get").toLowerCase() === "get" && !e.request_body);
+    input.checked = needs || !!e.request_body;
+  }
+  const routeGroups = {
+    inputs: "POST input",
+    resources: "Collection",
+    routes: "Handler",
+    schemas: "Schema",
+    endpoints: "HTTP endpoint",
+  };
+  function findRoute() {
+    const rows = Object.entries(routeGroups).flatMap(([group, label]) =>
+      draft[group].map((item, index) => {
+        const path = [item.method?.toUpperCase(), item.path]
+          .filter(Boolean)
+          .join(" ");
+        const route = [path || item.consume, item.publish]
+          .filter(Boolean)
+          .join(" → ");
+        const meta = [route, item.operation_id || item.type]
+          .filter(Boolean)
+          .join(" · ");
+        return {
+          target: group + "-" + index + "-name",
+          search: [label, ...Object.values(item)].join(" ").toLowerCase(),
+          label,
+          title: item.name || "Untitled " + (index + 1),
+          meta,
+        };
+      }),
+    );
+    dialog(
+      "Find a route",
+      `<div id="finder">
+        <label><span class="label">Search this draft <span id="matches" role="status"></span></span>
+        <input id="find" type="search" autocomplete="off" spellcheck="false" placeholder="Topic, path, schema or handler"></label>
+        <div id="results"></div>
+        <p id="noRows" class="hint" hidden>No matches. Try a topic or a field name.</p>
+        <span class="hint">Use the arrow keys to navigate, then press Enter to edit.</span></div>`,
+    );
+    const modal = $("dialog"),
+      input = $("find"),
+      results = $("results");
+    function showResults() {
+      const words = input.value.toLowerCase().trim().split(/\s+/);
+      const shown = rows.filter((row) =>
+        words.every((w) => row.search.includes(w)),
+      );
+      $("matches").textContent = shown.length + " of " + rows.length;
+      $("noRows").hidden = !!shown.length;
+      results.innerHTML = shown
+        .map(
+          (row) =>
+            `<button type="button" data-jump="${row.target}"><span>${esc(row.label)}</span><b>${esc(row.title)}</b>
+        ${row.meta ? `<small>${esc(row.meta)}</small>` : ""}</button>`,
+        )
+        .join("");
+      results.scrollTop = 0;
+    }
+    input.oninput = showResults;
+    results.onclick = (e) => {
+      const button = e.target.closest("[data-jump]");
+      if (!button) return;
+      const field = $(button.dataset.jump);
+      modal.close();
+      const details = field.closest("details");
+      if (details) details.open = true;
+      field.focus({ preventScroll: true });
+      field.scrollIntoView({ block: "center" });
+    };
+    $("finder").onkeydown = (e) => {
+      if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+      const list = [input, ...results.children];
+      const current = list.indexOf(e.target);
+      if (e.key === "Enter" && !current) {
+        e.preventDefault();
+        list[1]?.click();
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        list[
+          (current + (e.key === "ArrowDown" ? 1 : -1) + list.length) %
+            list.length
+        ].focus();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        modal.close();
+      }
+    };
+    showResults();
+    input.focus();
+  }
+  $("findRoute").onclick = findRoute;
   function routes() {
     const d = draft,
-      active = d.inputs.length + d.routes.length + d.resources.length > 0;
+      active =
+        d.inputs.length +
+          d.routes.length +
+          d.resources.length +
+          d.schemas.length +
+          d.endpoints.length >
+        0;
     const scenario = catalog.scenarios.find((x) => x.name === d.starter);
     const flow = scenario
       ? `POST /${scenario.collection}/{scope}/commands → ${d.starter}.commands`
-      : catalog.starters.find((x) => x.name === d.starter).flow;
+      : d.starter === "catalog"
+        ? "Edit the product collection and inventory handler below. Removed rows stay out of the generated service."
+        : catalog.starters.find((x) => x.name === d.starter).flow;
     const canDemo = d.features.api && !active;
     return `<section class="panel">${heading(starterName(), "stack")}<p class="sub">${esc(flow)}</p>
  ${
@@ -477,7 +737,7 @@
  ${!d.features.api ? '<p class="hint">Enable the HTTP API in Stack to add POST inputs or resource collections.</p>' : ""}
  </section>
  ${["inputs", "resources", "routes"].map((type) => d[type].map((r, i) => routeRow(type, r, i)).join("")).join("")}
- <div class="adds">${btn("add:routes", icon("plus") + "Handler")}${d.features.api ? btn("add:inputs", icon("plus") + "POST input") + btn("add:resources", icon("plus") + "Collection") : ""}</div>`;
+ <div class="adds">${btn("add:routes", icon("plus") + "Handler")}${d.features.api ? btn("add:inputs", icon("plus") + "POST input") + btn("add:resources", icon("plus") + "Collection") : ""}</div>${customHTTP(d)}`;
   }
   const settingNames = {
     log: "Log format",
@@ -554,8 +814,8 @@
     return `<section class="panel">
  ${heading("Access & secrets", "lock")}
  <div class="fields">
- ${d.features.api ? select("runtime.auth", "Application routes", d.runtime.auth, ["bearer", "none"], "Health checks and docs remain open.") : ""}
- ${d.features.dashboard ? select("runtime.operations", "Dashboard access", d.runtime.operations, sql() ? ["off", "read", "replay"] : ["off", "read"], "Replay requires SQLite or PostgreSQL transport.") : ""}
+ ${d.features.api ? select("runtime.auth", "Application routes", d.runtime.auth || "none", ["bearer", "none"], "Health checks and docs remain open.") : ""}
+ ${d.features.dashboard ? select("runtime.operations", "Dashboard access", d.runtime.operations || "off", sql() ? ["off", "read", "replay"] : ["off", "read"], "Replay requires SQLite or PostgreSQL transport.") : ""}
  ${text("secrets", "Additional secret names", d.runtime.secrets.join(", "), "SESSION_KEY, WEBHOOK_SECRET", { full: true, optional: true, hint: "Names only. Hatch generates a different random value for each key when you create the service.", max: 4224 })}
  </div></section>
  <div id="active-settings">${settingsFields()}</div>
@@ -563,7 +823,7 @@
   }
   function code(label, content, id) {
     commands.set(id, content);
-    return `<div class="code"><div class="row"><h3>${esc(label)}</h3>${btn("copy:" + id, icon("copy") + "Copy", "link", `aria-label="Copy ${esc(label)}"`)}</div><pre><code>${esc(content)}</code></pre></div>`;
+    return `<div class="code"><div class="row"><h3>${esc(label)}</h3>${btn("copy:" + id, icon("copy") + "Copy", "link", `aria-label="Copy ${esc(label)}"`)}</div><pre tabindex="0"><code>${esc(content)}</code></pre></div>`;
   }
   function keyPanel(list) {
     return list?.length
@@ -577,15 +837,15 @@
       return '<p class="callout">Fix the issue below before saving. Your files are unchanged.</p>';
     return `<section class="panel"><div class="row">${heading(plan.name + "/", "folder")}<span class="pill">Ready</span></div>
  <p class="sub">A new folder in <code>${esc(catalog.folder)}/</code>. ${draft.offline ? "Dependency resolution is deferred." : "Hatch will use go mod tidy to resolve dependencies."} Creation won’t start containers or publish a repository.</p>
- <dl><div><dt>Starting point</dt><dd>${esc(starterName())}</dd></div><div><dt>Application API</dt><dd>${draft.features.api ? pretty(draft.runtime.auth) : "Disabled"}</dd></div><div><dt>Flow access</dt><dd>${draft.features.dashboard ? pretty(draft.runtime.operations) : "Disabled"}</dd></div></dl>
+ <dl><div><dt>Starting point</dt><dd>${esc(starterName())}</dd></div><div><dt>Application API</dt><dd>${draft.features.api ? pretty(draft.runtime.auth || "none") : "Disabled"}</dd></div><div><dt>Flow access</dt><dd>${draft.features.dashboard ? pretty(draft.runtime.operations || "off") : "Disabled"}</dd></div></dl>
  ${plan.cgo ? '<p class="sub">Native SQLite builds require CGO and a C compiler.</p>' : ""}
  ${plan.dependencies?.length ? tags(plan.dependencies) : ""}
  </section>
+ ${sharing.inventory(plan)}
  ${keyPanel(plan.secrets)}
- <details><summary>${plan.files.length} planned files</summary><ul class="paths">${plan.files.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>
+ <details><summary>${plan.files.length} planned files</summary><ul class="paths" tabindex="0" aria-label="Planned files">${plan.files.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>
  <div class="panel">
- <div class="row">${heading("Shared recipe", "file")}${btn("download", icon("download") + "hatch.yaml", "ghost")}</div>
- <p class="sub">This recipe contains the service design and secret names. Share it to create a fresh checkout with new credentials.</p>
+ ${sharing.controls()}
  ${code("hatch.yaml", plan.recipe, "recipe")}</div>`;
   }
   function editView() {
@@ -652,8 +912,12 @@
        info("Runtime", nItems(p.fields.length, "setting"))
      : info(
          "Storage",
-         catalog.databases.find((x) => x.id === p.database)?.name,
-       ) + info("Key-value", catalog.kv.find((x) => x.id === p.kv)?.name)
+         catalog.databases.find((x) => x.id === (p.database || "memory"))?.name,
+       ) +
+       info(
+         "Key-value",
+         catalog.kv.find((x) => x.id === (p.kv || "none"))?.name,
+       )
  }
  ${info("Private keys", String((edit ? p.secrets : plan?.secrets)?.length ?? (plan?.files ? 0 : "—")))}</dl>`;
     let meta = "";
@@ -767,6 +1031,12 @@
         ? "Local settings"
         : titles[index];
     $("heading").textContent = title;
+    $("openRecipe").hidden = edit || saved || index !== 0;
+    $("findRoute").hidden =
+      edit ||
+      saved ||
+      index !== 2 ||
+      !Object.keys(routeGroups).some((k) => draft[k].length);
     document.title = title + " · Hatch Studio";
     const intro = edit
       ? "Update this checkout’s .env without changing its shared recipe. Shell overrides still take priority."
@@ -806,7 +1076,7 @@
     // Suppress forwarding while native SQL replay owns dead letters, without
     // losing the developer's queue name when they switch dashboard modes.
     const settings = { ...draft.runtime.settings };
-    delete settings["poison-queue"];
+    if (settings["poison-queue"]) delete settings["poison-queue"];
     return { ...draft, runtime: { ...draft.runtime, settings } };
   }
   function schedule(now = false) {
@@ -862,6 +1132,7 @@
       if (!result.saved)
         throw Error(result.issue || "Review your plan before continuing.");
       saved = true;
+      previous = undefined;
       plan = result;
     } catch (ex) {
       plan.issue = ex.message;
@@ -876,6 +1147,7 @@
   function edit() {
     $("notice").hidden = true;
     mode = "edit";
+    previous = undefined;
     index = 0;
     plan = null;
     saved = false;
@@ -886,6 +1158,7 @@
   function start() {
     $("notice").hidden = true;
     mode = "new";
+    previous = undefined;
     index = 0;
     tab = "cases";
     setDraft("inventory", "local", false);
@@ -942,10 +1215,10 @@
     if (!f.api) {
       f.probes = false;
       f.kv_api = false;
-      r.auth = "none";
+      if (r.auth) r.auth = "none";
     }
-    if (d.kv === "none") f.kv_api = false;
-    if (!f.dashboard) r.operations = "off";
+    if (!d.kv || d.kv === "none") f.kv_api = false;
+    if (!f.dashboard && r.operations) r.operations = "off";
     if (!sql() && r.operations === "replay") r.operations = "read";
     const queue = $("runtime-settings-poison-queue");
     if (path === "runtime.operations" && queue) {
@@ -979,8 +1252,10 @@
       if (!f.dashboard) allowed.delete("dashboard");
       if (["io", "channel", "sqlite"].includes(d.transport))
         allowed.delete("broker");
-      if (["memory", "sqlite"].includes(d.database)) allowed.delete("db");
-      if (["memory", "bbolt", "none"].includes(d.kv)) allowed.delete("kv");
+      if (!d.database || ["memory", "sqlite"].includes(d.database))
+        allowed.delete("db");
+      if (!d.kv || ["memory", "bbolt", "none"].includes(d.kv))
+        allowed.delete("kv");
       for (const id of d.tools) {
         allowed.add(id);
         if (id === "s3") allowed.add("s3-api");
@@ -1011,6 +1286,7 @@
       path = el.dataset.path;
     if (!path || el.type === "checkbox" || el.tagName === "SELECT") return;
     mutate(path, el.value);
+    if (index === 2) updateEndpoint(path);
     if (path === "name")
       $("module").placeholder = el.value || "Defaults to service name";
     if (path.startsWith("routes.")) {
@@ -1025,7 +1301,8 @@
     if (!path || !(el.type === "checkbox" || el.tagName === "SELECT")) return;
     mutate(path, el.type === "checkbox" ? el.checked : el.value);
     if (mode === "new") {
-      reconcile(path);
+      if (index === 1 || path === "runtime.operations") reconcile(path);
+      if (index === 2) updateEndpoint(path);
       if (index === 1) render(false, el.id);
     }
     schedule(true);
@@ -1052,8 +1329,8 @@
     if (!plan?.recipe) return;
     dialog(
       "Service recipe",
-      code("hatch.yaml", plan.recipe, "recipe") +
-        btn("download", icon("download") + "Download recipe"),
+      (saved || !plan.review ? "" : sharing.controls()) +
+        code("hatch.yaml", plan.recipe, "recipe"),
     );
   }
   async function reload() {
@@ -1114,18 +1391,15 @@
     if (act === "again" || act === "new") return start();
     if (act === "local" || act === "reload") return reload();
     if (act === "apply") return apply();
-    if (act === "download") {
-      if (!plan?.recipe) return;
-      const url = URL.createObjectURL(
-        new Blob([plan.recipe], { type: "application/yaml" }),
-      );
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "hatch.yaml";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    if (act === "undo" && previous) {
+      ({ draft, profile, tab } = previous);
+      previous = undefined;
+      resetImported();
       return;
     }
+    if (act === "download" && plan?.recipe) return sharing.yaml(plan.recipe);
+    if (act === "bundle" && plan?.review && !pending)
+      return sharing.zip(b, { ...body(), review: plan.review });
     if (act === "copy") {
       try {
         await navigator.clipboard.writeText(commands.get(id));
@@ -1158,15 +1432,20 @@
     if (act === "starter" && draft.starter !== id)
       setDraft(
         id,
-        profile === "starter" && tab === "cases" ? "local" : profile,
+        profile === "custom" || (profile === "starter" && tab === "cases")
+          ? "local"
+          : profile,
       );
     if (act === "profile" && profile !== id) setDraft(draft.starter, id);
     if (act === "demo") demo();
     if (act === "add") {
+      const defaults = {
+        routes: { name: "", type: "json", consume: "", publish: "" },
+        schemas: { name: "", type: "types", properties: "" },
+        endpoints: { name: "", method: "get", path: "", operation_id: "" },
+      };
       draft[id].push(
-        id === "routes"
-          ? { name: "", type: "json", consume: "", publish: "" }
-          : { name: "", path: "", properties: "", publish: "" },
+        defaults[id] ?? { name: "", path: "", properties: "", publish: "" },
       );
     }
     if (act === "remove") draft[id].splice(Number(num), 1);
@@ -1192,7 +1471,18 @@
       ev.preventDefault();
       jump(Number(ev.key) - 1);
     }
-    if (ev.key === "?" && !ev.target.matches("input,textarea,select")) guide();
+    if (
+      ev.target.matches("input,textarea,select") ||
+      ev.ctrlKey ||
+      ev.metaKey ||
+      ev.altKey
+    )
+      return;
+    if (ev.key === "?") guide();
+    if (ev.key === "/" && !$("findRoute").hidden) {
+      ev.preventDefault();
+      findRoute();
+    }
   });
   async function open() {
     try {
