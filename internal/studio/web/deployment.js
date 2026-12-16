@@ -11,7 +11,7 @@ const traffic = {
   idle: ["Long quiet periods · KEDA", "KEDA can stop all workers. The next message waits for polling and a pod to start. Install the operator and supply a read-only database login."],
 };
 const external = (d) => d.routes?.some((h) => h.deliver_http);
-const apiOnly = (d) =>
+export const apiOnly = (d) =>
   ["minimal", "catalog"].includes(d.starter) && !d.routes?.length && !d.features?.examples;
 
 export const distributed = (d) => d.target === "shared" || d.target === "kubernetes";
@@ -69,7 +69,7 @@ export function explain(d, prefix, quick = false) {
       : "Choose the stack below. In-memory queues lose pending work when the process stops.";
   if (external(d)) get("target-hint").textContent += " Turn off HTTPS delivery on your handler to switch to a local queue.";
   if (apiOnly(d) && d.target === "kubernetes")
-    get("target-hint").textContent += d.features.api ? " Only the API will run. Add a handler before choosing worker scaling." : " Add a handler or an API before installing the chart.";
+    get("target-hint").textContent += d.features.api ? " Only the API will run. A published message stays queued until a consumer handles it. Add a handler to enable worker scaling." : " Add a handler or an API before installing the chart.";
   get("traffic").hidden = d.target !== "kubernetes" || (apiOnly(d) && (!d.scaling || d.scaling === "fixed"));
   get("scale-hint").textContent = capacity(d);
   const [size, note] = poolEstimate(d);
@@ -91,7 +91,7 @@ export function deploymentReview(d) {
   return `<section class="panel q-deploy q-decision">
     <h2>${deploymentName(d)} · PostgreSQL</h2>
     <p>${apiOnly(d)
-      ? d.features.api ? "API only. Add a consumer when this service should also process messages." : "Start with an empty registry. Add a handler or API before deploying."
+      ? d.features.api ? "API only. Published messages wait for a consumer on this PostgreSQL queue. Add a handler for work that belongs to this service." : "Start with an empty registry. Add a handler or API before deploying."
       : kube ? capacity(d) : d.features.api ? "Run the API and workers as separate processes. Start them together for local testing." : "Worker only. Use a producer on the same PostgreSQL queue. No HTTP API is exposed."}</p>
     ${kube && size ? `<p class="q-capacity">${size}</p>` : ""}
     ${kube && d.scaling && d.scaling !== "fixed" ? "<p>Use <code>worker.scaling.mode=fixed</code> for the first install while you prepare KEDA and grant the scaler read access.</p>" : ""}

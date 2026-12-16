@@ -243,7 +243,27 @@ async function checkStudioChoices(p, click, ready) {
   await ready();
   assert.equal(await p.locator("#resources-0-name").inputValue(), "Product");
   assert.equal(await p.locator("#routes-0-name").inputValue(), "Inventory");
+  // Dropping the final handler must not leave the user with a hidden,
+  // invalid KEDA choice. The API remains deployable on its own.
+  await click("step:1");
+  await p.locator("#d-target-kubernetes").check();
+  await p.locator("#d-scaling").selectOption("idle");
+  await ready();
+  await click("step:2");
   await click("remove:routes:0");
+  await ready();
+  await click("step:1");
+  assert.ok(await p.locator("#d-traffic").isHidden());
+  assert.match(await p.locator("#d-pool-size").textContent(), /0 workers · up to 16/);
+  assert.match(await p.locator("#d-target-hint").innerText(), /stays queued/);
+  await click("step:4");
+  await ready();
+  assert.doesNotMatch(await p.locator("#form .code pre").textContent(), /scaling: (idle|queue)/);
+  await p.locator(".q-decision").filter({ hasText: "API only" }).waitFor();
+  await click("step:1");
+  await p.locator("#d-target-local").check();
+  await ready();
+  await click("step:2");
   await click("remove:resources:0");
   await ready();
   await click("step:1");

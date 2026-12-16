@@ -7,7 +7,7 @@ import {
   walkthrough,
 } from "./visuals.js";
 import { onboarding, defaultModule, fieldSummary } from "./onboarding.js";
-import { deployControls, deploymentName, deploymentReview, distributed, explain } from "./deployment.js";
+import { apiOnly, deployControls, deploymentName, deploymentReview, distributed, explain } from "./deployment.js";
 import { handoffs } from "./handoff.js";
 import { compareBundles } from "./compare.js";
 
@@ -1497,6 +1497,7 @@ import { compareBundles } from "./compare.js";
     if (tools.includes("jaeger")) f.otel = true;
     d.tools = tools;
     if (distributed(d)) {
+      if (d.target === "kubernetes" && apiOnly(d)) d.scaling = "fixed";
       f.metrics = true;
       f.probes = !!f.api;
       r.auth = f.api ? "bearer" : "none";
@@ -1758,7 +1759,7 @@ import { compareBundles } from "./compare.js";
       );
       if (target && target !== "local" && id !== "pipeline") {
         changeTarget(target);
-        if (target === "kubernetes") draft.scaling = scaling || "fixed";
+        if (target === "kubernetes" && !apiOnly(draft)) draft.scaling = scaling || "fixed";
       }
     }
     if (act === "profile" && profile !== id) setDraft(draft.starter, id);
@@ -1773,7 +1774,10 @@ import { compareBundles } from "./compare.js";
         defaults[id] ?? { name: "", path: "", properties: "", publish: "" },
       );
     }
-    if (act === "remove") draft[id].splice(Number(num), 1);
+    if (act === "remove") {
+      draft[id].splice(Number(num), 1);
+      if (id === "routes" && draft.target === "kubernetes" && apiOnly(draft)) draft.scaling = "fixed";
+    }
     render();
     schedule(true);
     if (act === "add") $(id + "-" + (draft[id].length - 1) + "-name").focus();
