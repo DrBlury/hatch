@@ -1,5 +1,9 @@
 -- Installed only in the throwaway database. The service image is unmodified.
 -- Sequences are outside rollback, so the test can count failed attempts too.
+-- The harness releases the remaining sample orders once every requested
+-- load kill is confirmed. Sequences are visible across transaction snapshots.
+CREATE SEQUENCE test_load_released;
+GRANT SELECT ON SEQUENCE test_load_released TO app;
 CREATE SEQUENCE test_submit;
 CREATE SEQUENCE test_before;
 CREATE SEQUENCE test_after;
@@ -14,8 +18,10 @@ BEGIN
         PERFORM pg_sleep(70);
     ELSIF sku = 'stop-after' THEN
         PERFORM nextval('test_after');
-    ELSIF starts_with(sku,'sample-kill-') THEN
-        PERFORM pg_sleep(3);
+    ELSIF starts_with(sku,'sample-kill-') AND NOT (SELECT is_called FROM test_load_released) THEN
+        -- Allow enough time to check the session, pod and container twice,
+        -- but stay below the generated 15-second statement timeout.
+        PERFORM pg_sleep(8);
     END IF;
     RETURN NEW;
 END $$;

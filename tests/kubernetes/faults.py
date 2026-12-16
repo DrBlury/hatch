@@ -21,11 +21,26 @@ def blocked(lab, release="shop"):
     """).splitlines()
 
 
-def stop_worker(lab, ip, phase, release="shop", role="worker"):
+def load_barriers(lab):
+    # A worker may have finished one order and started another between kubectl
+    # calls. Sample only the first half of the 8s barrier, and match the exact
+    # statement on the same connection again immediately before the signal.
+    rows = lab.sql("""
+        SELECT host(client_addr), pid, extract(epoch FROM query_start)
+        FROM pg_stat_activity
+        WHERE usename='app' AND wait_event='PgSleep' AND state='active'
+          AND query LIKE 'INSERT INTO hatch_receipts%'
+          AND query_start > statement_timestamp() - interval '4 seconds'
+        ORDER BY client_addr, pid
+    """)
+    return [tuple(line.split("|")) for line in rows.splitlines()]
+
+
+def stop_worker(lab, ip, phase, release="shop", role="worker", *, barrier=None):
     lab.guard()
     if role not in ("api", "worker") or (role == "api" and release != "inventorylab"):
         raise ValueError("expected an application container in the test release")
-    pod, = [x for x in pods(lab, role, release) if x["status"]["podIP"] == ip]
+    pod, = [x for x in pods(lab, role, release) if x["status"].get("podIP") == ip]
     name = pod["metadata"]["name"]
     assert pod["spec"]["nodeName"] == lab.node and name.startswith(release + "-" + role + "-")
     assert all("configMap" in v for v in pod["spec"].get("volumes", []))
@@ -37,10 +52,20 @@ def stop_worker(lab, ip, phase, release="shop", role="worker"):
     labels = info["labels"]
     if (info["id"] != container or labels["io.kubernetes.pod.uid"] != uid
             or labels["io.kubernetes.pod.namespace"] != NS or labels["io.kubernetes.pod.name"] != name
-            or labels["io.kubernetes.container.name"] != "service" or ip not in blocked(lab, release)):
-        raise RuntimeError("no matching suspended test container")
+            or labels["io.kubernetes.container.name"] != "service"):
+        raise RuntimeError("no matching test container")
+    checked = time.monotonic()
+    if barrier is not None:
+        assert phase == "load" and release == "shop" and role == "worker" and barrier[0] == ip
+        if barrier not in load_barriers(lab) or time.monotonic() - checked >= 3:
+            return None  # The statement aged out before a signal. Select a fresh barrier.
+    elif ip not in blocked(lab, release):
+        raise RuntimeError("no matching suspended test session")
     print(f"SIGKILL {phase} {name} while processing", flush=True)
     lab.run("docker", "exec", lab.node, "ctr", "-n", "k8s.io", "tasks", "kill", "--signal", "SIGKILL", container)
+
+    if barrier is not None and time.monotonic() - checked >= 4:
+        raise RuntimeError("could not confirm SIGKILL within the active receipt barrier")
 
     def dead():
         status = json.loads(lab.run("docker", "exec", lab.node, "crictl", "inspect", "-o", "json", container))["status"]
@@ -80,9 +105,15 @@ def replacements(lab, killed):
 def concurrent_kills(lab, count, seed):
     rng = random.Random(seed)
     removed = set()
-    for _ in range(count):
+    deadline = time.monotonic() + 150
+    while len(removed) < count:
         time.sleep(rng.uniform(0.1, 0.5))
-        ip = rng.choice(until("an active test handler", lambda: blocked(lab), 100, 0.15))
-        removed.add(stop_worker(lab, ip, "load"))
+        barrier = rng.choice(until("an active test handler", lambda: load_barriers(lab),
+                                   max(0, deadline - time.monotonic()), 0.15))
+        uid = stop_worker(lab, barrier[0], "load", barrier=barrier)
+        if uid is not None:
+            assert uid not in removed
+            removed.add(uid)
+    lab.sql("SELECT nextval('test_load_released')")
     replacements(lab, removed)
     return removed
