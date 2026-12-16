@@ -17,10 +17,10 @@
 
 **[Build a service in your browser](https://csr.sh/hatch)** · Start with a name or the request your app already sends. Hatch Starter runs the Go generator in this tab. Download the source ZIP and [run it with Go](docs/STUDIO.md#download-a-source-project). You can inspect the code before installing Hatch.
 
-For the full local Studio, install with Go 1.26 or newer. Put your Go binary directory on `PATH`.
+For the full local Studio, use Go 1.26 or newer and put your Go binary directory on `PATH`. This command installs the version tested with the browser downloads.
 
 ```sh
-go install github.com/drblury/hatch/cmd/hatch@main
+go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216104951-aee1e3d58737
 hatch studio
 ```
 

@@ -3,7 +3,7 @@
 [Hatch Starter](https://csr.sh/hatch) builds a downloadable project in your browser. [Try it without installing Hatch](#download-a-source-project). Use local Studio to design a Go service, inspect its files and share the recipe. In an existing project, Studio can also configure that checkout’s private environment.
 
 ```sh
-go install github.com/drblury/hatch/cmd/hatch@main
+go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216104951-aee1e3d58737
 hatch studio
 ```
 

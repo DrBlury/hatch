@@ -169,11 +169,23 @@ export async function testStarter(t, browser, hatch, pagePath) {
     starterModule,
     /^github\.com\/drblury\/hatch\/cmd\/hatch@v\d+\.\d+\.\d+(?:-\d{14}-[a-f0-9]{12})?$/,
   );
-  const guide = await readFile(
-    new URL("../../docs/STUDIO.md", import.meta.url),
-    "utf8",
-  );
-  assert.ok(guide.includes(go + " dev"), "Studio docs use a different CLI");
+  for (const name of [
+    "README.md",
+    "docs/STUDIO.md",
+    "docs/GETTING_STARTED.md",
+    "docs/WORKFLOW.md",
+  ]) {
+    const guide = await readFile(
+      new URL("../../" + name, import.meta.url),
+      "utf8",
+    );
+    assert.ok(
+      guide.includes("go install " + starterModule),
+      name + " install differs from Starter",
+    );
+    if (name === "docs/STUDIO.md")
+      assert.ok(guide.includes(go + " dev"), "Studio docs use a different CLI");
+  }
   assert.equal(await l("#launch-studio").textContent(), go + " studio");
   assert.ok(
     (await readFile(pagePath, "utf8")).includes("<pre>" + go + " studio</pre>"),

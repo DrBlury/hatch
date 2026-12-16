@@ -9,13 +9,15 @@ To download a project first, try [Hatch Starter in your browser](STUDIO.md#downl
 Use Go 1.26 or newer. A working C compiler is also needed for native SQLite builds and Go's race detector. Docker Compose v2 and [Task](https://taskfile.dev) are optional for local development.
 
 ```sh
-go install github.com/drblury/hatch/cmd/hatch@main
+go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216104951-aee1e3d58737
 hatch --version
 hatch profiles
 hatch examples
 hatch templates
 hatch integrations
 ```
+
+This guide uses the same Hatch version as the browser downloads. Check `hatch --version` if a teammate can open a project but your CLI reports an unknown field. Keep `hatch.yaml` intact and install the version above. A Go proxy may still have an older copy of `@main`.
 
 If the shell cannot find Hatch, check `go env GOBIN`. If empty, add the `bin` directory under `go env GOPATH` to your `PATH`. From a source checkout, use `go install ./cmd/hatch`.
 
