@@ -31,6 +31,7 @@ const hash = (s) =>
 async function notices(goroot) {
   const modules = run(
     "list",
+    "-buildvcs=false",
     "-mod=readonly",
     "-deps",
     "-f",
@@ -86,7 +87,7 @@ export async function buildStarter(destination) {
     // service name or module path out of all network operations.
     const modules = execFileSync(
       "go",
-      ["run", "-mod=readonly", "./tools/starter"],
+      ["run", "-buildvcs=false", "-mod=readonly", "./tools/starter"],
       {
         cwd: root,
         encoding: "utf8",
