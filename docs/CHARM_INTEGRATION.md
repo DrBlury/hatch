@@ -2,6 +2,8 @@
 
 **Choosing replicas.** In Quick start, Business scenarios or New service, choose a shared server or Kubernetes for work that needs to survive a restart. The terminal explains traffic patterns and shows the database connection budget. Fixed workers need no autoscaler. Automatic scaling needs KEDA. Inside a generated shared service choose **Add a handler**, JSON, one input and no output topics. The final choice offers an idempotent HTTPS recipient. Keep **Finish here** unless the recipient persists a deduplication key. Run `hatch cluster` in a Kubernetes service to review the next steps. [Check requirements and limits](KUBERNETES.md).
 
+**Try a different target from Review.** Open **Where will this run?** from an example, a quick start or a scenario. Switch to Kubernetes to preview the chart. Return to local development with the same starter to recover your transport, database, KV, ports and local settings. The service name, module and secret names stay with the service. In a project with an HTTPS delivery handler keep a shared target until the handler is removed. Projects with the simulator enabled must stay local.
+
 Run `hatch` in an empty directory to create a Go service. Inside a generated module, the same command opens project actions. Start development, inspect the recipe, send a sample event, add a handler or collection, check the project or manage its Compose stack.
 
 ![Hatch launcher with an animated capsule and a choice of creating a service or exploring templates and integrations](../assets/terminal.png)

@@ -12,7 +12,7 @@ const (
 	scenarioProfile step = "Choose infrastructure"
 )
 
-var scenarioSteps = []step{name, scenario, scenarioProfile, module, transport, database, keys, tools, features, environment, review}
+var scenarioSteps = []step{name, scenario, scenarioProfile, module, destination, transport, database, keys, tools, features, environment, review}
 
 func projectWizard(p scaffold.Project, options Options) *wizard {
 	m := &wizard{options: options, action: "init", project: p, operation: options.Operation, quick: options.Quick, steps: projectSteps}

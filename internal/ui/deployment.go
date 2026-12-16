@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"maps"
 	"slices"
 
 	"github.com/drblury/hatch/internal/scaffold"
@@ -16,6 +17,9 @@ const (
 func deploymentSteps(p scaffold.Project) []step {
 	kind := starter
 	if p.Scenario != "" {
+		if !p.Distributed() {
+			return scenarioSteps
+		}
 		kind = scenario
 	}
 	route := []step{name, kind, module, destination}
@@ -28,27 +32,66 @@ func deploymentSteps(p scaffold.Project) []step {
 	return append(route, keys, tools, features, environment, review)
 }
 
+// A target changes the transport, persistence and available settings. Keep
+// a local draft through any number of shared/Kubernetes switches. The name,
+// module, domain features and secret names belong to the service throughout.
+func (m *wizard) rememberLocalStack() {
+	p := m.project
+	p.Runtime.Ports = maps.Clone(p.Runtime.Ports)
+	p.Runtime.Settings = maps.Clone(p.Runtime.Settings)
+	m.localStack = &p
+}
+
+func (m *wizard) restoreLocalStack() error {
+	p := &m.project
+	if p.SendsHTTP() {
+		return errors.New("keep shared or Kubernetes workers for idempotent HTTPS delivery")
+	}
+	old := m.localStack
+	if old != nil && old.Template == p.Template && old.Scenario == p.Scenario {
+		p.Transport, p.Database, p.WithDatabase, p.KV = old.Transport, old.Database, old.WithDatabase, old.KV
+		p.Runtime.Ports, p.Runtime.Settings = old.Runtime.Ports, old.Runtime.Settings
+		p.Runtime.AutoPorts, p.Runtime.Operations = old.Runtime.AutoPorts, old.Runtime.Operations
+		p.MetricsEnabled, p.WebUIEnabled = old.MetricsEnabled, old.WebUIEnabled
+		if old.WithAPIWeaver == p.WithAPIWeaver {
+			p.WithInfraEndpoints, p.Runtime.Auth = old.WithInfraEndpoints, old.Runtime.Auth
+		}
+		m.localStack = nil
+		return nil
+	}
+	base, err := scaffold.Preset(p.Template)
+	if p.Scenario != "" {
+		base, err = scaffold.ScenarioProject(p.Scenario, "local")
+	}
+	if err != nil {
+		return err
+	}
+	p.Transport = base.Transport
+	p.SelectDatabase(base.DB())
+	if p.HasKV() && base.HasKV() {
+		p.KV = base.KV
+	}
+	return nil
+}
+
 func (m *wizard) selectDestination(id string) error {
 	p := &m.project
 	if id == "local" {
 		if p.Distributed() {
-			base, err := scaffold.Preset(p.Template)
-			if p.Scenario != "" {
-				base, err = scaffold.ScenarioProject(p.Scenario, "local")
-			}
-			if err != nil {
+			if err := m.restoreLocalStack(); err != nil {
 				return err
-			}
-			p.Transport = base.Transport
-			p.SelectDatabase(base.DB())
-			if p.HasKV() && base.HasKV() {
-				p.KV = base.KV
 			}
 		}
 		p.Target, p.Scaling = "", ""
+		if p.Scenario != "" && (m.profile == "kubernetes" || m.profile == "shared") {
+			m.profile = profileFor(*p)
+		}
 	} else if id != p.Target {
 		if p.WithSimulator {
 			return errors.New("the simulator runs on one computer. Choose a worker or an API for replicas")
+		}
+		if !p.Distributed() {
+			m.rememberLocalStack()
 		}
 		if err := p.ApplyTarget(id); err != nil {
 			return err

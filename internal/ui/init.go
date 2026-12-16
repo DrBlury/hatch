@@ -63,7 +63,7 @@ const (
 	review       step = "Review"
 )
 
-var projectSteps = []step{name, starter, module, transport, database, keys, tools, features, environment, review}
+var projectSteps = deploymentSteps(scaffold.Project{})
 var handlerSteps = []step{handlerName, kind, consume, publish, review}
 var resourceSteps = []step{resourceName, route, fields, change, review}
 
@@ -99,6 +99,7 @@ type wizard struct {
 	rotate                              []string
 	action                              string
 	project                             scaffold.Project
+	localStack                          *scaffold.Project
 	handler                             scaffold.Handler
 	resource                            scaffold.Resource
 	topic, data, operation              string
@@ -301,6 +302,7 @@ func (m *wizard) goTo(n int) {
 	m.open()
 }
 func (m *wizard) begin(action string, steps []step) {
+	m.localStack = nil
 	m.action = action
 	m.drafts = make(map[step]string)
 	m.steps = steps
@@ -651,7 +653,9 @@ func (m *wizard) next() error {
 				}
 				return nil
 			}
-			m.goTo(m.cursor - 1)
+			// Review keeps established shortcuts even when a conditional
+			// question was asked earlier in the wizard.
+			m.goTo(slices.Index(m.steps, step(selected.id)))
 			return nil
 		}
 		if m.planError != nil {

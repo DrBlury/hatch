@@ -184,7 +184,9 @@ func (m *wizard) items() []item {
 			rows = append(rows, item{id: s.Name, label: s.Name, note: s.Description, detail: s.Flow})
 		}
 	case destination:
-		if p.WithSimulator {
+		if p.SendsHTTP() {
+			options("targets", scaffold.Targets[1:])
+		} else if p.WithSimulator {
 			options("targets", scaffold.Targets[:1])
 		} else {
 			options("targets", scaffold.Targets)
@@ -316,7 +318,13 @@ func (m *wizard) items() []item {
 			return rows
 		}
 		rows = append(rows, row)
-		for _, s := range m.steps[:len(m.steps)-1] {
+		steps := m.steps[:len(m.steps)-1]
+		// Local setup has established number keys, including 0 for a
+		// scenario's environment. Keep them while adding a target shortcut.
+		if !p.Distributed() && slices.Contains(steps, destination) {
+			steps = append(slices.DeleteFunc(slices.Clone(steps), func(s step) bool { return s == destination }), destination)
+		}
+		for _, s := range steps {
 			rows = append(rows, item{id: string(s), label: short(s), note: m.value(s)})
 		}
 	}

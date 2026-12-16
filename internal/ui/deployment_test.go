@@ -8,6 +8,82 @@ import (
 	"github.com/drblury/hatch/internal/scaffold"
 )
 
+func TestDeploymentRestoresLocalStack(t *testing.T) {
+	p, err := scaffold.Preset("orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ProjectName, p.Module = "dispatch", "example.org/dispatch"
+	p.Transport, p.KV = "nats", "bbolt"
+	p.SelectDatabase("mysql")
+	p.Runtime.Auth = "none"
+	p.Runtime.AutoPorts = false
+	p.Runtime.Ports = map[string]int{"broker": 6201, "api": 8092}
+	p.Runtime.Settings = map[string]string{"poison-queue": "dispatch.failed"}
+	p.MetricsEnabled, p.WebUIEnabled = false, false
+	m := projectWizard(p, launcher(t, nil).options)
+	m.width, m.height = 120, 34
+	m.goTo(len(m.steps) - 1)
+	if m.planError != nil {
+		t.Fatal(m.planError)
+	}
+	chooseRow(t, m, string(destination))
+	chooseRow(t, m, "kubernetes")
+	chooseRow(t, m, "idle")
+	if m.planError != nil || m.project.DB() != "postgres" || m.project.KV != "redis" || !m.project.Bearer() || m.project.Port("broker") == 6201 {
+		t.Fatal(m.planError, m.View())
+	}
+	// New identity and secret names belong to the service, not the old stack.
+	m.project.Module = "example.org/revised"
+	m.project.Runtime.Secrets = []string{"SESSION_KEY"}
+	chooseRow(t, m, string(destination))
+	chooseRow(t, m, "shared")
+	chooseRow(t, m, string(destination))
+	chooseRow(t, m, "local")
+	if m.planError != nil || m.project.Module != "example.org/revised" || !slices.Equal(m.project.Runtime.Secrets, []string{"SESSION_KEY"}) ||
+		m.project.Transport != "nats" || m.project.DB() != "mysql" || m.project.KV != "bbolt" || m.project.Bearer() || m.project.Runtime.AutoPorts ||
+		m.project.Port("broker") != 6201 || m.project.Port("api") != 8092 || m.project.Setting("poison-queue") != "dispatch.failed" || m.project.WebUIEnabled || m.project.MetricsEnabled {
+		t.Fatalf("lost local settings on a target round trip: %+v %v", m.project, m.planError)
+	}
+}
+
+func TestChangeDestinationFromReview(t *testing.T) {
+	for _, start := range []string{"examples", "quick", "scenarios"} {
+		t.Run(start, func(t *testing.T) {
+			m := launcher(t, nil)
+			chooseRow(t, m, start)
+			switch start {
+			case "examples":
+				chooseRow(t, m, "parcel-scans")
+			case "scenarios":
+				chooseRow(t, m, "inventory")
+				chooseRow(t, m, "local")
+			case "quick":
+				chooseRow(t, m, "local")
+			}
+			if m.input.Value() == "" {
+				typeText(m, "parcel")
+			}
+			key(m, tea.KeyEnter)
+			if m.current() != review || m.planError != nil {
+				t.Fatal(m.planError, m.View())
+			}
+			old := m.project
+			chooseRow(t, m, string(destination))
+			chooseRow(t, m, "kubernetes")
+			chooseRow(t, m, "queue")
+			if m.planError != nil || !m.project.Kubernetes() || m.project.Scaling != "queue" || m.operation != "" {
+				t.Fatal(m.planError, m.View())
+			}
+			chooseRow(t, m, string(destination))
+			chooseRow(t, m, "local")
+			if m.planError != nil || m.project.Transport != old.Transport || m.project.DB() != old.DB() || m.project.KVName() != old.KVName() || m.project.Scenario != old.Scenario || m.project.ProjectName != old.ProjectName {
+				t.Fatal(m.planError, m.View())
+			}
+		})
+	}
+}
+
 func TestWizardReplicaTargets(t *testing.T) {
 	for _, start := range []string{"quick", "scenarios", "init"} {
 		t.Run(start, func(t *testing.T) {
