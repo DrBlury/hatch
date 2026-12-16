@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   readShape,
+  EmptyLists,
   boundError,
   inspectBody,
   locateField,
@@ -115,6 +116,109 @@ const build = (property, overrides = {}) =>
       },
     },
   });
+test("Empty lists need a decision or a second request with evidence", () => {
+  const original = '{"extras":[],"form":{"roles":[]},"items":[{"labels":[]}]}';
+  assert.throws(
+    () => readShape(original),
+    (e) => {
+      assert.ok(e instanceof EmptyLists);
+      assert.deepEqual(e.paths, ["extras", "form.roles", "items[].labels"]);
+      return true;
+    },
+  );
+  const [chosen] = readShape(original, { textLists: true });
+  assert.equal(chosen.fields[0].type, "array");
+  assert.equal(chosen.fields[1].fields[0].type, "array");
+  assert.equal(chosen.fields[2].fields[0].type, "array");
+  assert.deepEqual(checkBody(original, chosen.fields, 2048), []);
+  assert.deepEqual(
+    checkBody(
+      '{"extras":["a"],"form":{"roles":["b"]},"items":[{"labels":["c"]}]}',
+      chosen.fields,
+      2048,
+    ),
+    [],
+  );
+  assert.ok(
+    checkBody(
+      '{"extras":[{}],"form":{"roles":[]},"items":[]}',
+      chosen.fields,
+      2048,
+    ).length,
+  );
+  assert.throws(() => readShape(original), EmptyLists);
+  // Confirming a list preference never turns off validation elsewhere.
+  for (const data of [
+    '{"a":[],"secret":"omit"}',
+    '{"a":[],"b":[3]}',
+    '{"a":[{}]}',
+    '{"a":[],"b":null}',
+  ])
+    assert.throws(() => readShape(data, { textLists: true }));
+});
+test("Two requests reveal optional fields and the item shape without retaining input values", () => {
+  const raw =
+    '{"items":[],"count":3,"note":"synthetic-private","buyer":{"id":1,"vip":false}}';
+  const second =
+    '{"items":[{"sku":"SENTINEL","urgent":false},{"sku":"HIDDEN"}],"buyer":{"id":2},"count":3.5,"tags":["one"]}';
+  const [inferred] = readShape(
+    "curl https://example.invalid/v2/search --json '" + raw + "'",
+    { second },
+  );
+  assert.equal(inferred.path, "/v2/search");
+  assert.equal(inferred.compared, true);
+  assert.deepEqual(
+    inferred.fields.map((f) => [f.name, f.type, f.required]),
+    [
+      ["items", "objects", true],
+      ["count", "number", true],
+      ["note", "string", false],
+      ["buyer", "object", true],
+      ["tags", "array", false],
+    ],
+  );
+  assert.deepEqual(
+    inferred.fields[0].fields.map((f) => f.required),
+    [true, false],
+  );
+  assert.deepEqual(
+    inferred.fields[3].fields.map((f) => f.required),
+    [true, false],
+  );
+  for (const body of [raw, second])
+    assert.deepEqual(checkBody(body, inferred.fields, 2048), []);
+  assert.doesNotMatch(
+    JSON.stringify(inferred),
+    /synthetic-private|SENTINEL|HIDDEN|example\.invalid/,
+  );
+});
+test("Secondary inputs have the same limits and cannot hide conflicting types", () => {
+  const a = '{"items":[],"id":2}';
+  for (const [second, pattern] of [
+    ['{"items":[{"token":"abc"}]}', /credentials/],
+    ['{"id":"not numeric"}', /different types/],
+    ['{"items":[{"code":4}, "x"]}', /list/],
+    ['{"items":[{"sku":1,"sku":"x"}]}', /twice/],
+    ['{"id":null}', /null/],
+    ['{"id":1e300}', /identifiers/],
+    ['{"openapi":"3.1.0","paths":{}}', /request body/],
+    ["{}", /at least one field/],
+    [
+      JSON.stringify(
+        Object.fromEntries(Array.from({ length: 31 }, (_, i) => ["f" + i, i])),
+      ),
+      /32 fields/,
+    ],
+    ['curl https://example.invalid -d "{}"', /Second request/],
+    ['{"x":"' + "x".repeat(512 * 1024 - 12) + '"}', /512 KB/],
+  ])
+    assert.throws(() => readShape(a, { second, textLists: true }), pattern);
+  assert.throws(
+    () => readShape('{"openapi":"3.0.3","paths":{}}', { second: a }),
+    /Remove the second/,
+  );
+  assert.throws(() => readShape('{"id":2}', { second: a }), EmptyLists);
+});
 test("request bodies keep only field names, types and structure", () => {
   const [s] = readShape(
     '{"name":"never transmit","unit":42,"temp":0.1,"active":false,"zones":["east"],"extra":{"free":"note"}}',

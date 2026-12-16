@@ -30,6 +30,106 @@ export async function guidedStart(p, click, ready, capture) {
       .then((s) => s.split("\n")[0]),
     "Save and edit records",
   );
+  // A default form can contain an empty list. Ask for its type and allow
+  // a second real request to explain the items without editing the first.
+  await choose("start-request");
+  const original = '{"extras":[],"service":"private-synthetic"}';
+  await fill("q-source", original);
+  await l("#q-inspect").click();
+  await l("#q-text-lists:focus").waitFor();
+  assert.match(await l("#q-failed").innerText(), /extras/);
+  await l("#q-text-lists").click();
+  await l("#q-shape").filter({ hasText: "List of text" }).waitFor();
+  await l("#q-edit-source").click();
+  assert.equal(await value("q-source"), original);
+  await l("#q-add-example").click();
+  await l("#q-another:focus").waitFor();
+  await l("#q-inspect").click();
+  assert.match(await l("#q-failed").innerText(), /Remove/);
+  await fill("q-another", '{"extras":[{"secret":"not accepted"}]}');
+  await l("#q-inspect").click();
+  assert.match(await l("#q-failed").innerText(), /credentials/);
+  assert.equal(await l("#q-use").count(), 0);
+  await l("#q-remove-example").click();
+  assert.equal(await value("q-another"), "");
+  await l("#q-inspect").click();
+  await l("#q-text-lists").waitFor();
+  await l("#q-add-example").click();
+  await fill(
+    "q-another",
+    '{"extras":[{"sku":"synthetic-other","gift":true},{"sku":"test"}]}',
+  );
+  await l("#q-inspect").click();
+  await l("#q-shape").filter({ hasText: "Compared two requests" }).waitFor();
+  await l("#q-use").click();
+  assert.equal(await value("f-type-0"), "objects");
+  assert.equal(await l("#f-required-0-1").isChecked(), false);
+  assert.equal(await l("#f-required-1").isChecked(), false);
+  await review();
+  assert.doesNotMatch(
+    await l("#quick").innerText(),
+    /private-synthetic|synthetic-other/,
+  );
+  await choose("back");
+  await choose("restore");
+  await choose("start-request");
+  assert.equal(await value("q-another"), "");
+  assert.equal(await value("q-source"), "");
+  await l("#close").click();
+  await l("#q-import").waitFor({ state: "detached" });
+  // A larger request starts as a concise list. Edits update the summary.
+  // Validation can open both the field and the specific limits under it.
+  await choose("start-request");
+  await fill(
+    "q-source",
+    '{"service":"estimate","scope":"release","start":"new","ai":true,"integrations":0,"extras":[]}',
+  );
+  await l("#q-inspect").click();
+  await l("#q-text-lists").click();
+  assert.equal(await value("q-goal"), "webhook");
+  assert.match(await l("#q-proposal").innerText(), /incoming-events/);
+  await l("#q-goal").selectOption("records");
+  assert.match(await l("#q-proposal").innerText(), /saved-records/);
+  assert.match(await l("#q-response").innerText(), /HTTP 201/);
+  await l("#q-use").click();
+  assert.ok(await l("#q-keep").isChecked());
+  assert.equal(await value("q-name"), "saved-records");
+  const cap = (i) => l('[data-row="' + i + '"] > summary');
+  assert.equal(await l("details.q-row").count(), 6);
+  assert.equal(await l("#q-rows input:visible").count(), 0);
+  assert.match(await cap(5).innerText(), /List of text/);
+  await cap(4).click();
+  await l("#f-required-4").uncheck();
+  await l("#f-type-4").selectOption("number");
+  await l("#f-type-4:focus").waitFor();
+  assert.ok(
+    await p.evaluate(
+      () =>
+        document.activeElement.getBoundingClientRect().bottom <=
+        document.querySelector("#quick .actions").getBoundingClientRect().top +
+          1,
+    ),
+  );
+  assert.match(await cap(4).innerText(), /Decimal · optional/);
+  await l('[data-row="4"] .q-limits summary').click();
+  await fill("f-min-4", "3");
+  await fill("f-max-4", "1");
+  await cap(4).click();
+  await choose("next");
+  await l("#f-max-4:focus[aria-invalid=true]").waitFor();
+  await fill("f-max-4", "7");
+  await cap(2).click();
+  await choose("remove:2");
+  assert.ok(await l("#f-max-3").isVisible());
+  assert.equal(await value("f-max-3"), "7");
+  await choose("add");
+  await l("#f-name-5:focus").waitFor();
+  await fill("f-name-5", "option");
+  assert.match(await cap(5).innerText(), /option/);
+  await review();
+  assert.match(await l(".q-review").innerText(), /HTTP 201/);
+  await choose("back");
+  await choose("restore");
   // A newcomer can start with one real request, before naming the service.
   // Undo must also restore the initial goal and empty folder field.
   await choose("start-request");

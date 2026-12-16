@@ -219,6 +219,57 @@
   padding: 13px 0 7px;
   border-top: 1px solid var(--line);
 }
+details.q-row {
+  border: none;
+  border-radius: 0;
+  border-top: 1px solid var(--line);
+  padding: 0;
+  margin: 0;
+}
+details.q-row[open] {
+  padding-bottom: 12px;
+}
+details.q-row > summary {
+  line-height: 1.4;
+  padding: 12px 0;
+  margin-bottom: 0;
+  min-height: 46px;
+}
+details.q-row > summary > span {
+  display: inline-flex;
+  width: calc(100% - 25px);
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 12px;
+  overflow-wrap: anywhere;
+}
+details.q-row > summary b {
+  font: 600 13px/1.6 var(--mono);
+  min-width: 0;
+}
+details.q-row > summary small {
+  color: var(--quiet);
+  font-size: 13px;
+  font-weight: 500;
+  min-width: 0;
+}
+details.q-row > summary:hover b,
+details.q-row[open] > summary b {
+  color: var(--accent);
+}
+@media (min-height: 440px) {
+  #quick .q-body:has(details.q-row) .actions {
+    background: var(--bg);
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding-block: 10px max(10px, env(safe-area-inset-bottom));
+  }
+  #quick .q-body:has(details.q-row) :is(summary, input, select, button) {
+    scroll-margin-bottom: 84px;
+  }
+}
 .q-check {
   font-size: 13px;
   font-weight: 590;
@@ -407,6 +458,12 @@ details.q-limits[open] summary {
   min-height: 32px;
   padding: 0;
 }
+#q-choices .q-label:has(#q-goal) {
+  margin-top: 12px;
+}
+#q-proposal {
+  overflow-wrap: anywhere;
+}
 #q-choices details {
   margin-top: 10px;
 }
@@ -491,11 +548,38 @@ details.q-limits[open] summary {
 .q-revise {
   color: var(--warn);
 }
-#q-source {
+#q-add-example,
+#q-remove-example {
+  min-height: 36px;
+  padding-inline: 0;
+}
+#q-second {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+}
+#q-import .q-compared {
+  border-radius: 10px;
+  background: var(--goodbg);
+  color: var(--good);
+  padding: 10px 12px;
+  font-size: 13px;
+}
+#q-import:has(+ #q-submit #q-text-lists) #q-failed {
+  color: var(--ink);
+  background: var(--wash);
+  border-left: 3px solid var(--accent);
+}
+#q-failed,
+#q-text-lists {
+  overflow-wrap: anywhere;
+}
+#q-source,
+#q-another {
   resize: vertical;
   min-height: 112px;
 }
-#q-source::placeholder {
+#q-source::placeholder,
+#q-another::placeholder {
   opacity: 1;
 }
 #q-choices {

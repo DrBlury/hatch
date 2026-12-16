@@ -150,12 +150,8 @@ function observations(records, budget, depth = 1, prefix = "") {
         f.fields = observations(values, budget, depth + 1, path + ".");
     } else if (f.type === "array") {
       const entries = values.flat();
-      if (!entries.length)
-        fail(
-          path +
-            " is empty. Include a text value or one object to show the item type.",
-        );
-      if (entries.every(isMap)) {
+      if (!entries.length) budget.empty.push(path);
+      else if (entries.every(isMap)) {
         f.type = "objects";
         f.fields = observations(entries, budget, depth + 1, path + "[].");
       } else if (!entries.every((v) => typeof v === "string"))
@@ -174,11 +170,43 @@ function takeFields(budget, depth, n) {
       "Use up to 64 fields across five levels. Check the document for circular references.",
     );
 }
-function sample(data) {
+// Empty lists carry no evidence of their item type. Keep the decision with
+// the person importing the request and discard it when either input changes.
+export class EmptyLists extends Error {
+  constructor(paths) {
+    super(
+      paths.join(", ") +
+        (paths.length === 1 ? " is empty." : " are empty.") +
+        " Include a text value or one object to show the item type.",
+    );
+    this.paths = paths;
+  }
+}
+
+function sample(data, { second, textLists }) {
+  const records = [data];
+  if (second) {
+    try {
+      if (!second.trimStart().startsWith("{"))
+        fail("Paste a single JSON object.");
+      const other = decode(second);
+      if (Object.hasOwn(other, "openapi") || (other.swagger && other.paths))
+        fail("Use a request body instead of a service description.");
+      records.push(other);
+    } catch (e) {
+      fail("Second request · " + e.message);
+    }
+  }
+  if (records.some((record) => !Object.keys(record).length))
+    fail("Include at least one field in each request.");
+  const budget = { remaining: 64, empty: [] };
+  const fields = observations(records, budget);
+  if (budget.empty.length && !textLists) throw new EmptyLists(budget.empty);
   return {
-    fields: observations([data], { remaining: 64 }),
+    fields,
     path: "",
     example: true,
+    ...(second ? { compared: true } : {}),
   };
 }
 
@@ -702,7 +730,7 @@ function commandWords(text) {
   finish();
   return words;
 }
-function curlShape(source) {
+function curlShape(source, options) {
   const args = commandWords(source);
   let path = "",
     body = "",
@@ -779,20 +807,24 @@ function curlShape(source) {
     path = matched[2];
   }
   if (!body || !path) limits();
-  return [{ ...sample(decode(body)), path }];
+  return [{ ...sample(decode(body), options), path }];
 }
 
 // This is a starting shape for a separate service, not an OpenAPI conversion.
 // Return selectable results only. Drop the source document immediately.
-export function readShape(text) {
+export function readShape(text, { second = "", textLists = false } = {}) {
+  const options = { second, textLists };
+  if (second && new TextEncoder().encode(text + second).length > 512 * 1024)
+    fail("Keep both requests together under 512 KB.");
   if (/^\s*curl[\t ]/.test(text)) {
     if (new TextEncoder().encode(text).length > 512 * 1024)
       fail("Use one cURL command under 512 KB.");
-    return curlShape(text.trim());
+    return curlShape(text.trim(), options);
   }
   const data = decode(text);
   if (!Object.hasOwn(data, "openapi") && !(data.swagger && data.paths))
-    return [sample(data)];
+    return [sample(data, options)];
+  if (second) fail("Remove the second request to review an OpenAPI file.");
   if (
     typeof data.openapi !== "string" ||
     !/^3\./.test(data.openapi) ||

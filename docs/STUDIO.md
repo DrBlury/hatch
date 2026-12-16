@@ -52,7 +52,7 @@ Look for `201 Created`, an ID and a revision. The list includes the record and i
 
 ### Use a request from your app
 
-Choose **Use my request** on the first screen. The shortcut sets up a webhook. Hatch suggests a name from a short route segment such as `repairs-intake` for `/v2/repairs`. With a JSON body alone it suggests `incoming-events`. You can rename the service, change the route or choose **Back** and select **Save and edit records**. To start from a specific name and goal, choose **Use my request** on the fields screen instead.
+Choose **Use my request** on the first screen. Under **What should this service do?**, leave **Receive a webhook** selected to process the request in the background. Choose **Save and edit records** to store submissions and add read, update and delete routes. The preview shows the HTTP response for each option. Hatch suggests a name from a short route segment such as `repairs-intake` for `/v2/repairs`. With a JSON body alone it suggests `incoming-events` or `saved-records`. You can rename the service and change the route. To start from a specific name and goal, choose **Use my request** on the fields screen instead.
 
 - Paste **one sample JSON object** from a test, with no confidential data. Use a representative value for each field. A JSON whole number becomes an integer. A decimal becomes a number. The guide marks example fields required at first. Uncheck optional ones. Enter the POST path you want, for example `/v2/repairs`.
 - Paste a **literal cURL POST** from a test. Strip credentials, custom headers and query parameters first. The importer takes the fixed path and the shape of one inline JSON body. It does not execute the command, expand variables, open referenced files or connect to its host. For example, `curl https://example.org/v2/repairs --json '{"machine":"Press 7","urgent":false}'` gives you `/v2/repairs`, a text field and a checkbox. If a command uses shell features, paste the JSON body instead.
@@ -77,12 +77,43 @@ The checker accepts one JSON object up to 512 KiB. It checks the reviewed fields
 <details>
 <summary>Supported request shapes and limits</summary>
 
-- A single JSON object, a literal cURL POST or one OpenAPI 3 document in JSON or YAML up to 512 KiB. Choose from up to 100 POST operations. Use a top-level `openapi:` key in YAML. YAML aliases and external references are unsupported. Local JSON pointers such as `#/components/schemas/Repair` work.
+- A JSON object or a literal cURL POST with an optional second JSON body, or one OpenAPI 3 document in JSON or YAML. The total input limit is 512 KiB. Choose from up to 100 POST operations. Use a top-level `openapi:` key in YAML. YAML aliases and external references are unsupported. Local JSON pointers such as `#/components/schemas/Repair` work.
 - Start field names with a letter. Use letters, digits and underscores. Use strings for long identifiers. Put credentials in the service environment. A name check alone cannot detect sensitive data.
-- Use text, integers, decimal numbers, booleans, objects, lists of text and lists of objects. Name 1–32 fields per object, up to 64 fields across five levels. The service rejects extra keys on objects with named fields. Check this difference if your existing API allows additional properties. Replace `null` and empty lists in a sample with representative values first.
+- Use text, integers, decimal numbers, booleans, objects, lists of text and lists of objects. Name 1–32 fields per object, up to 64 fields across five levels. The service rejects extra keys on objects with named fields. Check this difference if your existing API allows additional properties. Use representative values for `null`. For empty lists, confirm text items or supply another example containing an item.
 - Supported bounds include inclusive numeric limits, string lengths and list sizes. Studio recognizes Hatch’s fixed `:nonblank` pattern and string enums with 1–32 distinct short choices. Choices become part of the service and its examples. Check **Review** for notes about formats and extra keys. Review other patterns, header requirements, response bodies and authentication separately. Composed schemas and unsupported field rules can make a POST unavailable.
 
 </details>
+
+### Save data from a form
+
+Suppose an estimate form can submit a plan with or without extra work. Keep the existing calculation in the app. Use a new service to save each selection.
+
+1. Enter `Estimate Plans` and choose **Use my request** on the first screen. Paste the test object your form sends when nobody has selected an extra.
+
+```json
+{"service":"service-2","scope":"release","start":"new","ai":true,"integrations":0,"extras":[]}
+```
+
+2. Choose **Review fields**. An empty list gives no information about its items. If it holds strings, choose **Use a list of text**. To let Hatch infer the type, choose **Add a second example**, paste a second body for the same operation and select **Review fields** again.
+
+```json
+{"service":"service-2","scope":"release","start":"new","ai":true,"integrations":0,"extras":["accounts","queue"]}
+```
+
+3. Choose **Save and edit records** under **What should this service do?** Check for HTTP 201 and a list of text named `extras`. Choose **Use these fields**. For five or more imported fields, open just the row you want to edit. Leave the suggested collection path and storage in place.
+4. Choose **Review service → Check a JSON body**. Paste and check each object. An empty list is valid. Deleting `extras` entirely fails because both examples included it. If callers can omit it, go **Back**, open `extras` and clear **Required**.
+5. Download or create the project. Run `hatch dev` in the new folder. From that folder in a second terminal, save one plan and read it back.
+
+```sh
+hatch request POST /estimate-plans -i --data '{"service":"service-2","scope":"release","start":"new","ai":true,"integrations":0,"extras":[]}'
+hatch request /estimate-plans
+```
+
+![A six-field record import with the collection path and SQLite storage defaults](../assets/record-fields.png)
+
+Look for HTTP 201 and a record with the submitted values under `data`. With **Keep records after restart** enabled, restart the service and run the second command again. The record should still be there.
+
+**How examples combine.** Start with a JSON object or a literal cURL POST. The second sample must be a JSON body for the same operation. The path comes from the first request. A field missing from a request or list item starts as optional. Whole numbers and decimal numbers widen to a decimal when both occur. Incompatible values need review. A field with `null` is different from an omitted field. Use the actual wire format your client can send. Special rules such as allowed values and maximum counts need an explicit schema or manual limits.
 
 ### Review a nested request
 

@@ -1,6 +1,7 @@
 import {
   kinds,
   readShape,
+  EmptyLists,
   checkName,
   checkPath,
   boundError,
@@ -57,11 +58,12 @@ function slug(name) {
 }
 // A path can include account identifiers. Only use a short descriptive
 // segment for the proposed folder. Never infer a name from a JSON value.
-function intakeName(path) {
+function intakeName(path, kind) {
   const part = path?.split("/").at(-1) || "";
   const stem = /^[a-z][a-z_-]{0,30}$/i.test(part)
     ? slug(part).replace(/[_-]+$/, "")
     : "";
+  if (kind === "records") return stem ? stem + "-records" : "saved-records";
   return stem ? stem + "-intake" : "incoming-events";
 }
 function defaultPath(name) {
@@ -310,7 +312,7 @@ export function onboarding({
   function entry() {
     return `<p class="q-desc">${portable ? "Pick a job and give it a name. Download the Go source when you’re ready." : "Choose what it should do first. You can change the stack later."}</p>
   ${catalog.existing_module ? `<div class="q-module">${icon("folder")}<p><b>Go module found in ${esc(catalog.folder)}/</b><br>Build a separate service in a new subfolder. Your current code stays in place. You can reuse the fields from an existing request.</p></div>` : ""}
-  <div class="q-start-from">${btn("start-request", icon("file") + "Use my request", "link")}<span>Start a webhook from JSON, cURL or OpenAPI</span></div>
+  <div class="q-start-from">${btn("start-request", icon("file") + "Use my request", "link")}<span>Build from JSON, cURL or OpenAPI</span></div>
   <div class="q-goals" role="group" aria-label="What should the service do?">
   ${Object.entries(goals)
     .map(([id, [title, body, symbol]]) =>
@@ -376,11 +378,37 @@ export function onboarding({
    .join("")}
  </details>`;
   }
+  function compact() {
+    return shapeBackup && state.fields.length >= 5;
+  }
+  function description(f) {
+    return [
+      kinds[f.type],
+      f.required ? "required" : "optional",
+      f.choices && f.choices.length + " choices",
+      f.fields &&
+        f.fields.length + (f.fields.length === 1 ? " field" : " fields"),
+      limits(f),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  function focusRow(index, edit = false) {
+    const input = $("f-name-" + index);
+    const row = input.closest("details.q-row");
+    if (row && !edit) row.querySelector("summary").focus();
+    else {
+      if (row) row.open = true;
+      input.focus();
+    }
+  }
   function rows() {
     return state.fields
       .map((f, i) => {
         const fixed = f.fields || f.choices;
-        return `<div class="q-row" data-row="${i}">
+        const container = compact() ? "details" : "div";
+        return `<${container} class="q-row" data-row="${i}">
+    ${compact() ? `<summary><span><b>${esc(f.name.trim() || "New field")}</b><small>${esc(description(f))}</small></span></summary>` : ""}
     <div class="q-grid">${label("f-name-" + i, "Field name", f.name, "e.g. priority", "", `aria-label="Field ${i + 1} name" maxlength="80" ${fixed ? "readonly" : ""}`)}
     <label class="q-label"><span class="label">Type</span>
     <select id="f-type-${i}" aria-label="Field ${i + 1} type" ${fixed ? "disabled" : ""}>${Object.entries(
@@ -397,7 +425,7 @@ export function onboarding({
     </div>
     ${rules(f, i, "Field " + (i + 1))}
     ${inside(f, i)}
-    </div>`;
+    </${container}>`;
       })
       .join("");
   }
@@ -454,7 +482,7 @@ export function onboarding({
     return `<p class="q-desc">${introduction}</p>
    <div class="panel q-editor">${direct ? naming() : ""}${path}
    <div class="row"><h2>Fields</h2>${btn("import", icon("file") + "Use my request", "link")}</div>
-   ${shapeBackup ? `<div class="q-loaded row"><span>Fields loaded. Check required fields and limits.</span>${btn("restore", "Undo", "link")}</div>` : ""}
+   ${shapeBackup ? `<div class="q-loaded row"><span>${compact() ? state.fields.length + " fields loaded. Open a field to edit it." : "Fields loaded. Check required fields and limits."}</span>${btn("restore", "Undo", "link")}</div>` : ""}
    <div id="q-rows">${rows()}</div>
    ${btn("add", icon("plus") + "Add field", "link", state.fields.length >= 32 ? "disabled" : "")}
    ${
@@ -887,12 +915,19 @@ export function onboarding({
     dialog(
       "Use my request",
       `<div id="q-import" tabindex="0" role="region" aria-label="Request details">
-    <div id="q-paste"><p>${fromStart ? "Create a separate webhook service. " : ""}Paste a JSON object or a cURL POST, or open an OpenAPI 3 file (JSON or YAML). Use test data. Remove credentials first.</p>
+    <div id="q-paste"><p>${fromStart ? "Start a separate service. " : ""}Paste a JSON object or a cURL POST, or open an OpenAPI 3 file (JSON or YAML). Use test data. Remove credentials first.</p>
     <div class="q-file"><label class="label" for="q-source">Request or OpenAPI document</label>
     <button class="link" id="q-choose" type="button">${icon("folder")}Open file</button>
     <input type="file" id="q-file" accept=".json,.yml,.yaml,application/json,application/yaml,text/yaml" hidden></div>
     <textarea id="q-source" spellcheck="false" autocomplete="off" placeholder='{"machine":"Press 7","hours":2,"urgent":false}'></textarea>
     <p class="hint">Only field rules, including text choices, and the chosen path go into the plan. Sample values stay in this tab.</p>
+    <button class="link" id="q-add-example" type="button" aria-controls="q-second" hidden>${icon("plus")}Add a second example</button>
+    <div id="q-second" hidden>
+      <div class="q-file"><label class="label" for="q-another">Second request body</label>
+      <button class="link" id="q-remove-example" type="button">Remove</button></div>
+      <textarea id="q-another" spellcheck="false" autocomplete="off" rows="4" aria-describedby="q-another-help" placeholder='{"machine":"Press 3","hours":1}'></textarea>
+      <p class="hint" id="q-another-help">Paste another JSON object for the same route. A field missing from either request starts as optional.</p>
+    </div>
     <div id="q-failed" role="alert" hidden></div></div>
     <button class="link" id="q-edit-source" type="button" hidden>${icon("left")}Edit request or change file</button>
     <div id="q-choices" hidden></div>
@@ -907,10 +942,15 @@ export function onboarding({
       choose = $("q-choose"),
       file = $("q-file"),
       choices = $("q-choices"),
+      add = $("q-add-example"),
+      second = $("q-second"),
+      another = $("q-another"),
       error = $("q-failed"),
       inspect = $("q-inspect");
     function reset() {
       revision++;
+      add.hidden = !second.hidden || !/^\s*(?:\{|curl[\t ])/.test(source.value);
+      $("q-text-lists")?.remove();
       selectedShapes = null;
       choices.hidden = true;
       choices.replaceChildren();
@@ -932,38 +972,75 @@ export function onboarding({
       source.focus();
     };
     source.oninput = reset;
+    another.oninput = reset;
+    add.onclick = () => {
+      second.hidden = false;
+      reset();
+      another.focus();
+    };
+    function removeExample() {
+      second.hidden = true;
+      another.value = "";
+      reset();
+    }
+    $("q-remove-example").onclick = () => {
+      removeExample();
+      (add.hidden ? source : add).focus();
+    };
     $("dialog").addEventListener(
       "close",
       () => {
-        reset();
+        removeExample();
         source.value = "";
         file.value = "";
         if ($("q-import")?.contains(source)) $("modal").replaceChildren();
       },
       { once: true },
     );
+    let kind = fromStart ? "webhook" : state.kind;
     function showChoice(index) {
       const picked = selectedShapes[index];
-      const name = state.name.trim() || intakeName(picked.path);
-      const kind = fromStart ? "webhook" : state.kind;
+      const serviceName = () =>
+        state.name.trim() || intakeName(picked.path, kind);
       const message = picked.example
         ? (picked.path
             ? `Use POST ${esc(picked.path)}. The command stays in this tab and never runs. `
             : "") +
           "Check required fields. Fields missing from some items start as optional."
         : "This replaces the path and fields. You can undo it.";
-      $("q-shape").innerHTML =
-        `<h3>${picked.fields.length} field${picked.fields.length === 1 ? "" : "s"} to review</h3>
+      const response = `<p id="q-response" class="q-import-note" aria-live="polite">${esc(responseHint(kind, picked.success))}</p>`;
+      $("q-shape").innerHTML = `${
+        fromStart
+          ? `<label class="q-label" for="q-goal"><span class="label">What should this service do?</span>
+        <select id="q-goal" aria-describedby="q-response">${["webhook", "records"].map((id) => `<option value="${id}" ${kind === id ? "selected" : ""}>${goals[id][0]}</option>`).join("")}</select></label>
+        <p id="q-proposal" class="sub" aria-live="polite"></p>${response}`
+          : ""
+      }
+      <h3>${picked.fields.length} field${picked.fields.length === 1 ? "" : "s"} to review</h3>
       <div class="q-tags">${picked.fields.map((f) => `<span>${esc(f.name)} · ${kinds[f.type]}${f.required ? "" : " · optional"}${f.nonblank ? " · nonblank" : ""}</span>`).join("")}</div>
-      <p class="sub">${fromStart ? `New webhook · <b>${esc(slug(name))}</b> · POST <code>${esc(picked.path || defaultPath(slug(name)))}</code>. Review the name and fields next.` : message}</p>
+      ${fromStart ? "" : `<p class="sub">${message}</p>`}
+      ${picked.compared ? '<p class="q-compared">Compared two requests. Fields missing from either example or any list item start as optional.</p>' : ""}
       ${fieldSummary(picked.fields, esc)}
-      <p class="q-import-note">${esc(responseHint(kind, picked.success))}</p>
+      ${fromStart ? "" : response}
       ${differences(picked.notes, esc)}
       ${Array.from(descendants(picked.fields)).some(({ f }) => f.choices) ? '<p class="sub">Text choices become part of the service. Check the allowed values before using these fields.</p>' : ""}
       <details class="q-scope"><summary>What should I check?</summary>
         <p>Use Add limits under a text field to reject blanks. Open HTTP limit to cap the total request size.</p>
         <p>Check access, formats, responses and business rules separately. Named fields reject extra properties. Sample values stay in this tab. You can undo the import.</p>
       </details>`;
+      if (fromStart) {
+        const goal = $("q-goal");
+        function updateGoal() {
+          kind = goal.value;
+          const name = slug(serviceName());
+          const path = picked.path || defaultPath(name);
+          $("q-proposal").innerHTML =
+            `<b>${esc(name)}</b> · POST <code>${esc(path)}</code>`;
+          $("q-response").textContent = responseHint(kind, picked.success);
+        }
+        goal.onchange = updateGoal;
+        updateGoal();
+      }
       inspect.hidden = true;
       if (!$("q-use"))
         inspect.insertAdjacentHTML(
@@ -985,7 +1062,7 @@ export function onboarding({
         if (fromStart) {
           direct = true;
           step = 1;
-          state.name = name;
+          state.name = serviceName();
           state.kind = kind;
           state.path = picked.path || "";
         }
@@ -995,15 +1072,50 @@ export function onboarding({
         if (picked.path) state.path = picked.path;
         $("dialog").close();
         draw(fromStart);
-        if (!fromStart) $("f-name-0").focus();
+        if (!fromStart) focusRow(0);
       };
     }
-    function inspectSource() {
+    function inspectSource(textLists = false) {
       reset();
+      if (!second.hidden && !another.value.trim()) {
+        failed(
+          "Paste a second JSON object or choose Remove to use just one example.",
+        );
+        another.focus();
+        return;
+      }
       try {
-        selectedShapes = readShape(source.value);
+        selectedShapes = readShape(source.value, {
+          second: another.value,
+          textLists,
+        });
       } catch (err) {
-        failed(err.message);
+        if (err instanceof EmptyLists) {
+          const many = err.paths.length > 1;
+          const prompt = document.createElement("button");
+          prompt.id = "q-text-lists";
+          prompt.type = "button";
+          prompt.className = "primary";
+          prompt.textContent = many
+            ? "Use text for all " + err.paths.length + " lists"
+            : "Use a list of text";
+          prompt.setAttribute("aria-describedby", "q-failed");
+          prompt.onclick = () => inspectSource(true);
+          inspect.hidden = true;
+          inspect.after(prompt);
+          const tip = second.hidden
+            ? "choose Add a second example and include an item."
+            : "include an item in either request.";
+          failed(
+            err.paths.join(", ") +
+              (many
+                ? " are empty. Do they all hold text?"
+                : " is empty. Does it hold text?") +
+              " For objects, " +
+              tip,
+          );
+          prompt.focus({ preventScroll: true });
+        } else failed(err.message);
         return;
       }
       const valid = selectedShapes.findIndex((choice) => !choice.error);
@@ -1031,14 +1143,14 @@ export function onboarding({
       if (operation)
         operation.onchange = () => showChoice(Number(operation.value));
       showChoice(valid);
-      (operation || $("q-use")).focus({ preventScroll: true });
+      (operation || $("q-goal") || $("q-use")).focus({ preventScroll: true });
       $("q-import").scrollTop = 0;
     }
     choose.onclick = () => file.click();
     file.onchange = async () => {
       const chosen = file.files[0];
       if (!chosen) return;
-      reset();
+      removeExample();
       file.value = "";
       source.value = "";
       if (chosen.size > 512 * 1024)
@@ -1057,7 +1169,7 @@ export function onboarding({
         }
       }
     };
-    inspect.onclick = inspectSource;
+    inspect.onclick = () => inspectSource();
     source.focus();
   }
 
@@ -1148,6 +1260,20 @@ export function onboarding({
     step = 2;
     draw();
   }
+  // A sticky review button must not obscure keyboard focus. Some engines
+  // skip scroll margins when tabbing, or when we replace a changed select.
+  function showControl(input) {
+    if (!input.closest(".q-editor, #q-extra") || !compact()) return;
+    const actions = root.querySelector(".actions");
+    if (getComputedStyle(actions).position !== "sticky") return;
+    const box = input.getBoundingClientRect();
+    const end = actions.getBoundingClientRect().top - 8;
+    if (box.bottom > end || box.top < 0)
+      input.scrollIntoView({ block: "center" });
+  }
+  root.addEventListener("focusin", (ev) => {
+    if (ev.target.matches(":focus-visible")) showControl(ev.target);
+  });
   root.addEventListener("input", (ev) => {
     if (busy) return;
     if (ev.target.id === "q-body") {
@@ -1168,13 +1294,23 @@ export function onboarding({
       ev.target.closest(".q-limits").querySelector("summary").textContent =
         limits(current.f) || "Add limits";
     }
+    const section = ev.target.closest("details.q-row");
+    if (section) {
+      const current = state.fields[Number(section.dataset.row)];
+      section.querySelector("summary b").textContent =
+        current.name.trim() || "New field";
+      section.querySelector("summary small").textContent = description(current);
+    }
     if (id.startsWith("f-type-")) {
       const index = Number(id.slice(7));
       const row = ev.target.closest(".q-row");
       const tpl = document.createElement("template");
       tpl.innerHTML = rows();
-      row.replaceWith(tpl.content.querySelector('[data-row="' + index + '"]'));
+      const updated = tpl.content.querySelector('[data-row="' + index + '"]');
+      if (section) updated.open = true;
+      row.replaceWith(updated);
       $(id).focus({ preventScroll: true });
+      showControl($(id));
     }
   });
   root.addEventListener("keydown", (ev) => {
@@ -1231,30 +1367,39 @@ export function onboarding({
       if (shapeBackup.fromStart) step = 0;
       shapeBackup = null;
       draw(step === 0);
-      if (step === 1) $("f-name-0").focus();
+      if (step === 1) focusRow(0);
     } else if (action === "add" || action === "remove") {
       if (action === "add") state.fields.push(field());
       else state.fields.splice(Number(id), 1);
       const more = $("q-extra").open;
-      const expanded = Array.from(
-        root.querySelectorAll(".q-limits[open]"),
-        (el) => Number(el.closest(".q-row").dataset.row),
-      );
+      // Restore the exact open sections, including limits on a nested field.
+      const expanded = [];
+      for (const row of root.querySelectorAll(".q-row")) {
+        const i = Number(row.dataset.row);
+        if (action === "remove" && i === Number(id)) continue;
+        const to = action === "remove" && i > Number(id) ? i - 1 : i;
+        const inner = Array.from(
+          row.querySelectorAll("details"),
+          (el) => el.open,
+        );
+        if (row.open || inner.some(Boolean))
+          expanded.push({ to, inner, open: row.open });
+      }
       draw(false);
       $("q-extra").open = more;
-      for (const i of expanded) {
-        if (i === Number(id)) continue;
-        const prior = root.querySelector(
-          '[data-row="' + (i > Number(id) ? i - 1 : i) + '"] .q-limits',
-        );
-        if (prior) prior.open = true;
+      for (const { to, inner, open } of expanded) {
+        const row = root.querySelector('[data-row="' + to + '"]');
+        if (open && row.matches("details")) row.open = true;
+        row.querySelectorAll("details").forEach((el, i) => {
+          if (inner[i]) el.open = true;
+        });
       }
-      $(
-        "f-name-" +
-          (action === "add"
-            ? state.fields.length - 1
-            : Math.min(Number(id), state.fields.length - 1)),
-      ).focus();
+      focusRow(
+        action === "add"
+          ? state.fields.length - 1
+          : Math.min(Number(id), state.fields.length - 1),
+        action === "add",
+      );
     }
   });
 
