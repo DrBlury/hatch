@@ -6,7 +6,7 @@ This test builds Hatch from the checkout, generates Go services, builds their Do
 
 ## Run
 
-From the repository root, use Python 3.11 or newer with assertions enabled, Go matching `go.mod`, Docker with Linux containers, OpenSSL, kind, kubectl and Helm 3. The Python harness uses only the standard library. The [Linux CI installer](clients.sh) pins kind 0.33.0, kubectl 1.37.3 and Helm 3.17.3. The lab pins the Kubernetes node image by digest. Allow room for the cluster, image builds and PostgreSQL. First runs need network access for modules, images and the optional KEDA chart.
+From the repository root, use Python 3.11 or newer with assertions enabled, Go matching `go.mod`, Docker with Linux containers, OpenSSL, kind, kubectl and Helm 3. The Python harness uses only the standard library. The [Linux CI installer](clients.sh) pins kind 0.33.0, kubectl 1.37.3 and Helm 3.17.3. The lab pins the Kubernetes node image by digest. For a containerd-backed Docker image store use a client and server with [single-platform image export](https://docs.docker.com/reference/cli/docker/image/save/) (API 1.48 or later). This keeps other architectures out of the [kind image archive](https://kind.sigs.k8s.io/docs/user/quick-start/#loading-an-image-into-your-cluster). Older classic Docker stores use the direct loader. Allow room for the cluster, image builds and PostgreSQL. First runs need network access for modules, images and the optional KEDA chart.
 
 ```sh
 # Pull requests and pushes

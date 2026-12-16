@@ -137,6 +137,27 @@ class Lab:
                         "--set", f"image.pullPolicy=Never,databaseCA=database-ca,worker.scaling.mode={mode}",
                         *extra, timeout=205)
 
+    def load_images(self, *images):
+        self.guard()
+        # A containerd-backed Docker engine can retain a multi-platform
+        # index after pulling only one architecture. kind's --all-platforms
+        # import then asks for layers that were never pulled on this runner.
+        platform = self.kube("get", "node", self.node, "-o",
+                             "jsonpath={.status.nodeInfo.operatingSystem}/{.status.nodeInfo.architecture}")
+        if not re.fullmatch(r"linux/[a-z0-9_]+", platform):
+            raise RuntimeError("expected a Linux kind node")
+        version = self.run("docker", "version", "--format", "{{.Server.APIVersion}}")
+        if tuple(map(int, version.split("."))) < (1, 48) or "--platform" not in self.run("docker", "image", "save", "--help"):
+            # Classic Docker's local store has a single platform per tag.
+            self.run("kind", "load", "docker-image", "--name", self.name, *images, timeout=300)
+            return
+        print("Loading the node's image variants for", platform, flush=True)
+        with tempfile.TemporaryDirectory(dir=self.root) as directory:
+            archive = pathlib.Path(directory) / "native.tar"
+            self.run("docker", "image", "save", "--platform", platform,
+                     "--output", archive, *images, timeout=300)
+            self.run("kind", "load", "image-archive", archive, "--name", self.name, timeout=300)
+
     def deploy_other(self, name):
         """Use a separate database, principal, secret and image in this lab."""
         self.guard()
@@ -147,7 +168,7 @@ class Lab:
         self.images.append(image)
         self.run("go", "test", "-mod=readonly", "./...", cwd=cwd, timeout=300)
         self.run("docker", "build", "-t", image, ".", cwd=cwd, timeout=900)
-        self.run("kind", "load", "docker-image", "--name", self.name, image, timeout=300)
+        self.load_images(image)
         password = secrets.token_hex(32)
         self.sql(f"""
           CREATE ROLE {name} LOGIN PASSWORD '{password}';
@@ -167,7 +188,7 @@ class Lab:
                  timeout=300)
         self.run("docker", "build", "-t", self.image, ".", cwd=self.service, timeout=900)
         self.run("docker", "pull", DATABASE, timeout=300)
-        self.run("kind", "load", "docker-image", "--name", self.name, DATABASE, self.image, timeout=300)
+        self.load_images(DATABASE, self.image)
         self.database()
         self.helm()
 
