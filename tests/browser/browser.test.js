@@ -1,3 +1,5 @@
+import { buildStarter } from "./build-starter.js";
+import { testStarter } from "./starter.js";
 import { testStudio } from "./studio.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -284,7 +286,7 @@ async function explorer(p, api, width, token, hatch, cwd) {
     await p.locator("#send").click();
     await wait(code);
   };
-  await p.locator("#body").waitFor();
+  await p.locator("#workspace").waitFor();
   assert.equal(JSON.parse(await p.locator("#body").inputValue()).quantity, 3);
   const input = p.locator("#token");
   assert.equal(await input.getAttribute("type"), "password");
@@ -296,6 +298,7 @@ async function explorer(p, api, width, token, hatch, cwd) {
   assert.equal(rejection.status, 401);
   assert.ok(rejection.traceId && (await p.locator("#headers").innerText()).includes(rejection.traceId));
   await input.fill(token);
+  await p.locator("#client-tools summary").click();
   await p.locator("#copy").click();
   await p.waitForFunction(() => window.copiedExample?.includes("$HATCH_API_TOKEN"));
   const copied = await p.evaluate(() => window.copiedExample);
@@ -356,6 +359,7 @@ async function explorer(p, api, width, token, hatch, cwd) {
     await p.locator("#filter").fill("");
   }
   await select("POST /tickets");
+  await p.locator("#show-json").click();
   await p.locator("#body").fill('{"');
   await p.locator("#send").click();
   assert.match(await p.locator("#feedback").innerText(), /valid JSON/);
@@ -368,6 +372,7 @@ async function explorer(p, api, width, token, hatch, cwd) {
   await select("PUT /tickets/{id}");
   await p.locator("#params input").nth(0).fill(ticket.id);
   await p.locator("#params input").nth(1).fill('"1"');
+  await p.locator("#show-json").click();
   await p.locator("#body").fill('{"title":"Updated ticket","priority":2}');
   await send(200);
   assert.equal(JSON.parse(await p.locator("#output").innerText()).revision, 2);
@@ -428,7 +433,7 @@ async function events(p, api, width) {
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width);
   await p.locator("#http-link").click();
   await p.waitForURL(api + "/info/openapi.html*");
-  await p.locator("#body").waitFor();
+  await p.locator("#workspace").waitFor();
 }
 
 async function warehouse(p, {api, token}, scope) {
@@ -503,6 +508,8 @@ async function warehouse(p, {api, token}, scope) {
 test("generated monitoring and API pages", async (t) => {
   const { api, web, token, reader, frontendOrigin, hatch, cwd } = await startService(t);
   const inventory = await startService(t, true);
+  const starter = join(cwd, "..", "starter.html");
+  await buildStarter(starter);
   const unlisted = await fetch(api + "/orders", {
     method: "OPTIONS",
     headers: { Origin: "https://other.invalid", "Access-Control-Request-Method": "POST" },
@@ -529,6 +536,7 @@ test("generated monitoring and API pages", async (t) => {
       }
       const browser = await engines[name].launch(options);
       t.after(() => browser.close());
+      await t.test("Offline source generator", (t) => testStarter(t, browser, hatch, starter));
       for (const width of [1440,320]) {
         await t.test("Studio "+width+"px", t=>testStudio(t,browser,hatch,name,width));
       }

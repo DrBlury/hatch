@@ -50,7 +50,7 @@ func NewInitCmd() *cobra.Command {
 	f.StringVar(&database, "database", "", "Application storage ("+strings.Join(scaffold.IDs(scaffold.Databases), ", ")+")")
 	f.StringVar(&kv, "kv", "", "Key-value store ("+strings.Join(scaffold.IDs(scaffold.KeyValues), ", ")+")")
 	f.StringArrayVar(&tools, "tools", nil, "Local tools ("+strings.Join(scaffold.IDs(scaffold.DeveloperTools), ", ")+")")
-	f.StringVar(&module, "module", "", "Go module path (defaults to the project name)")
+	f.StringVar(&module, "module", "", "Go module path (defaults to a path derived from the project name)")
 	f.BoolVarP(&interactive, "interactive", "i", false, "Open the wizard, also used when no name is supplied")
 	f.BoolVar(&dry, "dry-run", false, "Render and list files without writing or downloading")
 	f.BoolVar(&skip, "skip-tidy", false, "Leave dependency resolution for later")
@@ -131,7 +131,7 @@ func NewInitCmd() *cobra.Command {
 			return err
 		}
 		if len(args) > 0 {
-			if p.Module == p.ProjectName {
+			if p.Module == scaffold.DefaultModule(p.ProjectName) {
 				p.Module = ""
 			}
 			p.ProjectName = args[0]
@@ -213,7 +213,7 @@ func NewInitCmd() *cobra.Command {
 			}
 		}
 		if p.Module == "" {
-			p.Module = p.ProjectName
+			p.Module = scaffold.DefaultModule(p.ProjectName)
 		}
 		return createWithGitHub(cmd, p, dry, skip, launch, github)
 	}
@@ -235,7 +235,7 @@ func createWithGitHub(cmd *cobra.Command, p scaffold.Project, dry, skip bool, la
 	}
 	var baseline scaffold.Files
 	if github.repo != "" {
-		baseline, err = githubBaseline(p, files)
+		baseline, err = p.SourceFiles(files)
 		if err != nil {
 			return err
 		}

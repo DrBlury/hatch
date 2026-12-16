@@ -1031,6 +1031,20 @@ dialog p {
 dialog h2 {
   font-size: 22px;
 }
+#dismiss {
+  display: none;
+}
+@media (max-width: 580px) {
+  dialog:not(.handoff-dialog, .compare-dialog) #dismiss {
+    display: inline-flex;
+    position: absolute;
+    top: 11px;
+    right: 12px;
+  }
+  dialog:not(.handoff-dialog, .compare-dialog) #modalHeading {
+    padding-right: 34px;
+  }
+}
 dialog #close {
   width: 100%;
   margin-top: 18px;

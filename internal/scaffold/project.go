@@ -26,7 +26,10 @@ func (p Project) Render() (Files, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
-	out := Files{"internal/serviceconfig/config.go": serviceconfig.Source}
+	out := Files{
+		"internal/serviceconfig/config.go": serviceconfig.Source,
+		"internal/serviceconfig/rules.go":  serviceconfig.Rules,
+	}
 	if p.WithAPIWeaver {
 		out["internal/apicontract/load.go"] = apicontract.Source
 	}

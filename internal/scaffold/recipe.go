@@ -165,6 +165,9 @@ func ValidateName(name string) error {
 	return nil
 }
 func ValidateModule(name string) error {
+	if DefaultModule(name) != name || slices.Contains(strings.Split(name, "/"), "vendor") {
+		return errors.New("this path conflicts with a Go package or reserved name. Use an import path like example.org/team/my-service")
+	}
 	if err := module.CheckImportPath(name); err != nil {
 		return fmt.Errorf("invalid Go module: %w", err)
 	}
@@ -229,7 +232,7 @@ func DecodeProject(data []byte) (Project, error) {
 		return p, errors.New("expected a single YAML project")
 	}
 	if p.Module == "" {
-		p.Module = p.ProjectName
+		p.Module = DefaultModule(p.ProjectName)
 	}
 	p.Resolve()
 	return p, nil

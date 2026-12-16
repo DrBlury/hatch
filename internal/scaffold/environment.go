@@ -1,3 +1,5 @@
+//go:build !js || !wasm
+
 package scaffold
 
 import (
@@ -10,6 +12,7 @@ import (
 	"maps"
 	"net"
 	"os"
+	"path"
 	"runtime"
 	"slices"
 	"strconv"
@@ -341,6 +344,47 @@ func (p Project) allocatePorts(fixed map[string]int) error {
 		}
 		used[port] = true
 		p.Runtime.Ports[b.ID] = port
+	}
+	return nil
+}
+
+// WriteNew writes only inside a fresh, private staging directory.
+func (f Files) WriteNew(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	// Only materialize credentials at the write boundary. A preview or
+	// reusable generation plan contains the blank example, never local values.
+	if sample, ok := f[".env.example"]; ok && f[Manifest] != nil {
+		p, err := DecodeProject(f[Manifest])
+		if err != nil {
+			return err
+		}
+		local, _, err := p.localEnvironment(sample, nil, SetupOptions{})
+		if err != nil {
+			return err
+		}
+		f = maps.Clone(f)
+		f[".env"] = local
+	}
+	for _, name := range f.Names() {
+		if err = root.MkdirAll(path.Dir(name), 0755); err != nil {
+			return err
+		}
+		mode := fs.FileMode(0644)
+		if name == ".env" {
+			mode = 0600
+		}
+		out, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+		if err != nil {
+			return err
+		}
+		_, err = out.Write(f[name])
+		if err = errors.Join(err, out.Close()); err != nil {
+			return err
+		}
 	}
 	return nil
 }

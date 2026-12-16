@@ -8,6 +8,7 @@
     <link rel="icon" href="/hatch.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/studio.css" />
     <link rel="stylesheet" href="/compare.css" />
+    <link rel="stylesheet" href="/onboarding.css" />
     <script type="module" src="/studio.js"></script>
   </head>
   <body>
@@ -69,6 +70,7 @@
       </div>
     </header>
     <main id="main" class="wrap workspace" tabindex="-1">
+      <div id="quick" hidden></div>
       <nav id="nav" aria-label="Builder steps"></nav>
       <div id="center">
         <div class="heading-row row">
@@ -96,6 +98,7 @@
       </div>
       <aside id="rail" aria-label="Service preview"></aside>
     </main>
+    <div id="q-progress" class="q-sr" role="status"></div>
     <div id="notice" role="status" hidden></div>
     <dialog id="dialog" aria-labelledby="modalHeading">
       <div id="modal"></div>

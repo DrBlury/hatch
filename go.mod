@@ -9,7 +9,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/charmbracelet/x/ansi v0.8.0
 	github.com/charmbracelet/x/term v0.2.1
-	github.com/drblury/protoflow v0.5.2-0.20261216044101-cfe90221bde2
+	github.com/drblury/protoflow v0.5.2-0.20261216052015-a38bea5b99fa
 	github.com/muesli/termenv v0.16.0
 	github.com/spf13/cobra v1.8.0
 	golang.org/x/mod v0.41.0
@@ -66,7 +66,7 @@ require (
 	github.com/cloudwego/base64x v0.1.6 // indirect
 	github.com/davecgh/go-spew v1.1.1 // indirect
 	github.com/dnwe/otelsarama v0.0.0-20240308230250-9388d9d40bc0 // indirect
-	github.com/drblury/apiweaver v0.2.4-0.20261215235320-e06de12f5448
+	github.com/drblury/apiweaver v0.2.4-0.20261216055218-270735c03960
 	github.com/eapache/go-resiliency v1.7.0 // indirect
 	github.com/eapache/go-xerial-snappy v0.0.0-20230731223053-c322873962e3 // indirect
 	github.com/eapache/queue v1.1.0 // indirect

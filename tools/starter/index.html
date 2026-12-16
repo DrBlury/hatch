@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+ <head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="%%CSP%%">
+  <title>Hatch · Build a Go service</title>
+  <link rel="icon" href="%%ICON%%" type="image/svg+xml">
+  <style>%%CSS%%</style>
+ </head>
+ <body>
+  <a href="#main" class="skip">Skip to project</a>
+  <header class="mast">
+   <div class="wrap head">
+    <div class="brand"><img src="%%ICON%%" alt="" width="34" height="38"><strong>Hatch</strong><span>Starter</span></div>
+    <div class="head-tools">
+     <div class="online"><span></span>In your browser</div>
+     <button type="button" class="icon" id="theme" aria-label="Toggle color theme" title="Toggle color theme"></button>
+     <button type="button" class="icon" id="motion" aria-label="Pause animation" title="Pause animation"></button>
+    </div>
+   </div>
+  </header>
+  <main id="main" class="wrap workspace" tabindex="-1">
+   <div id="quick"><h1>Build a Go service</h1>
+   <p class="q-desc">This builder needs JavaScript and WebAssembly. To open the full builder locally with Go 1.26 or later, run</p>
+   <pre>go run github.com/drblury/hatch/cmd/hatch@main studio</pre></div>
+  </main>
+  <footer class="wrap">
+    <a href="https://github.com/DrBlury/hatch" target="_blank" rel="noopener noreferrer">Hatch on GitHub <span aria-hidden="true">↗</span></a>
+    <button class="link" id="licenses">Software notices</button>
+  </footer>
+  <div id="q-progress" class="q-sr" role="status"></div>
+  <dialog id="dialog" aria-labelledby="modalHeading">
+    <div id="modal"></div>
+    <button id="close" class="ghost">Close</button>
+  </dialog>
+  <template id="notices">%%NOTICES%%</template>
+  <script id="runtime" type="application/octet-stream">%%WASM%%</script>
+  <script>%%APP%%</script>
+ </body>
+</html>

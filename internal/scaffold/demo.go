@@ -1,6 +1,55 @@
 package scaffold
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// PublishedRequests lists explicit HTTP inputs for a custom service.
+// Ignore templated paths here. A newcomer cannot infer the required IDs.
+func (p Project) PublishedRequests() []Endpoint {
+	var rows []Endpoint
+	for _, e := range p.Endpoints {
+		if e.Publish == "" || ValidateIdentifier(e.Name) != nil {
+			continue
+		}
+		e = e.defaults()
+		args, err := pathParams(e.Path)
+		if e.Method == "post" && err == nil && len(args) == 0 {
+			rows = append(rows, e)
+		}
+	}
+	return rows
+}
+
+// FirstDelivery explains how to reach this running process. hatch try uses a
+// separate in-memory service and will never populate another dashboard.
+func (p Project) FirstDelivery() string {
+	if p.WithSimulator {
+		return "The simulator publishes messages while this service runs. Watch the handler counters in Overview."
+	}
+	if p.Scenario != "" {
+		return "In your service folder, run hatch exercise to submit the local business scenario. Choose one of its requests here."
+	}
+	publishes := p.Submissions()
+	for _, e := range p.Endpoints {
+		publishes = publishes || e.Publish != ""
+	}
+	for _, r := range p.Resources {
+		publishes = publishes || r.Publish != ""
+	}
+	if publishes && p.WithInfraEndpoints {
+		return "In your service folder, run hatch config and open the API explorer. Send a request to an endpoint that publishes a message, then select that request in Live flow."
+	}
+	if publishes {
+		return "Send a request to an application route that publishes an event. Run hatch api routes in your service folder to find a route."
+	}
+	if p.Transport == "channel" {
+		return "This channel only receives messages from inside the service. Add a publisher or choose a shared transport to receive external messages. hatch try runs in a separate process."
+	}
+	return "Send a message from a publisher on the same transport to a topic in Overview. hatch try runs in a separate process."
+}
 
 // SampleMessage and SampleRequest are used in both terminal output and the
 // project README. Show commands that work with the selected feature set.
@@ -25,6 +74,15 @@ func (p Project) SampleMessage() string {
 		}
 		if h.ProtoType != "" || h.Consume == "" {
 			continue
+		}
+		if h.Type == "json" {
+			for _, e := range p.Endpoints {
+				if e.Publish == h.Inputs()[0] {
+					if data := p.sampleBody(e); data != "" {
+						return fmt.Sprintf("hatch try %s --data '%s'", h.Inputs()[0], data)
+					}
+				}
+			}
 		}
 		flags := ""
 		if h.Type == "cloudevents" {
@@ -51,10 +109,72 @@ func (p Project) SampleRequest() string {
 		if p.CatalogProducts() {
 			return `hatch request POST /products --data '{"sku":"clay","title":"Sculpting clay","price_cents":1299}'`
 		}
-		return "hatch request " + p.Resources[0].Route()
-	case p.WithInfraEndpoints:
+		r := p.Resources[0]
+		if params, err := pathParams(r.Route()); err == nil && len(params) == 0 {
+			if data := exampleBody(Schema{Name: r.Name + "Input", Properties: r.Properties, Type: "requests"}); data != "" {
+				return fmt.Sprintf("hatch request POST %s -i --data '%s'", r.Route(), data)
+			}
+			return "hatch request " + r.Route()
+		}
+	}
+	// Prefer a real application endpoint to the readiness check. Never
+	// suggest an update, deletion or a guessed path parameter on first run.
+	for _, method := range []string{"post", "get"} {
+		for _, raw := range p.Endpoints {
+			if ValidateIdentifier(raw.Name) != nil {
+				continue
+			}
+			e := raw.defaults()
+			if e.Method != method {
+				continue
+			}
+			if args, err := pathParams(e.Path); err != nil || len(args) > 0 {
+				continue
+			}
+			if method == "get" {
+				return "hatch request " + e.Path
+			}
+			if !e.RequestBody {
+				return "hatch request POST " + e.Path + " -i"
+			}
+			if data := p.sampleBody(e); data != "" {
+				return fmt.Sprintf("hatch request POST %s -i --data '%s'", e.Path, data)
+			}
+		}
+	}
+	if p.WithInfraEndpoints {
 		return "hatch request /readyz"
-	default:
+	}
+	return ""
+}
+
+// Use the schema generator's own bounded example. Never take sample values
+// from a pasted customer payload or substitute an untrusted free-form string.
+func exampleBody(s Schema) string {
+	example, err := s.generate(Files{})
+	if err != nil {
 		return ""
 	}
+	raw, err := json.Marshal(example)
+	if err != nil || len(raw) > 8192 || strings.ContainsAny(string(raw), "'\n\r") {
+		return ""
+	}
+	return string(raw)
+}
+
+func (p Project) sampleBody(e Endpoint) string {
+	if e.Request == "" {
+		return `{"id":"one"}`
+	}
+	for _, s := range p.Schemas {
+		if s.Name == e.Request {
+			return exampleBody(s)
+		}
+	}
+	for _, r := range p.Resources {
+		if r.Name+"Input" == e.Request {
+			return exampleBody(Schema{Name: e.Request, Type: "requests", Properties: r.Properties})
+		}
+	}
+	return ""
 }

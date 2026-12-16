@@ -99,7 +99,7 @@ func (m *wizard) startScenario(id string) error {
 	m.begin("init", scenarioSteps)
 	if p.ProjectName != "" {
 		if m.project.Module == "" {
-			m.project.Module = p.ProjectName
+			m.project.Module = scaffold.DefaultModule(p.ProjectName)
 		}
 		m.goTo(len(m.steps) - 1)
 	}

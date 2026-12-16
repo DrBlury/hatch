@@ -1,6 +1,6 @@
 # Build a service in Hatch Studio
 
-Use a local browser to design a Go service, inspect its files and share the recipe. In an existing project, Studio can also configure that checkout’s private environment.
+[Hatch Starter](https://csr.sh/hatch) builds a downloadable project in your browser. [Try it without installing Hatch](#download-a-source-project). Use local Studio to design a Go service, inspect its files and share the recipe. In an existing project, Studio can also configure that checkout’s private environment.
 
 ```sh
 go install github.com/drblury/hatch/cmd/hatch@main
@@ -9,11 +9,100 @@ hatch studio
 
 Run this from the directory where you want the new folder. Use **Hatch Studio** in the [terminal menu](CHARM_INTEGRATION.md) for the same workflow. Open the private link printed in the terminal if the browser stays closed. Keep that terminal running.
 
-![Hatch Studio showing the three business cases and a preview of the service](../assets/studio-start.png)
+## Download a source project
+
+1. Open [Hatch Starter](https://csr.sh/hatch). Choose **Save and edit records**, give the service a name and leave the suggested `title` field in place. Or [use a request from your app](#use-a-request-from-your-app). Choose **Review service** and check the route and storage.
+2. **Download ZIP** gives you a new folder containing Go source, tests, `go.mod`, `go.sum`, a GitHub Actions workflow and a README. Extract it and open the directory that contains `go.mod`. You need Go 1.26+ to run the service. Keeping records on disk requires CGO and a C compiler. Uncheck **Keep records after restart** in step two for an in-memory service.
+3. Start the development console. If you have Hatch installed, `hatch dev` works too.
+
+```sh
+go run github.com/drblury/hatch/cmd/hatch@main dev
+```
+
+4. Copy the first request shown after download. Run it in a second terminal in the same directory once the service is ready. A successful record creation returns HTTP 201. For a webhook expect HTTP 202. Press `Tab` in the dev console for addresses and `q` to stop. If you disabled HTTP, the suggested `try` command runs in isolation.
+
+The generator runs in a local WebAssembly worker. It uses no remote API. The browser can generate a project from a saved copy of the page while offline. Go may need the network for modules and the CLI at startup. The generated project has a blank `.env.example`. The first `dev` run picks ports and creates private credentials on this machine.
+
+**Already using a broker or database?** Choose **Save hatch.yaml for Studio**. Run `hatch studio` in a parent folder and open the YAML file. Select the integration, review and generate a new folder. A source project ZIP is meant to be extracted. Use its `hatch.yaml` for Studio, or a [contract bundle](BUNDLES.md) to share interfaces separately.
+
+## Start with your own service
+
+Use the three-step guide in an empty folder or inside an application you already maintain. Studio recognizes a regular `go.mod` in the current folder and shows where it will put the new module. It checks for the file without reading its contents. It does not scan your source tree, modify a parent `go.mod` or add the new module to a workspace. In a Hatch project, Studio opens [local settings](#configure-an-existing-checkout) first. Use **New project** to get to the guide.
+
+![A new webhook service next to an existing Go module](../assets/studio-start.png)
+
+1. **Start your own service.** Choose what needs to work first. Type a short name such as `Repair Desk`. The folder becomes `repair-desk/`. Check the destination under the name. Use a new name if the directory exists. A name such as `Log` keeps the folder `log/` and gets the import path `example.com/log-service` to avoid a standard library conflict.
+2. **Choose fields** for HTTP data or **Choose topics** for a worker. Leave the suggested values in place for a first run. Open the extra settings only to change topics, the Go module path or dependency downloads.
+3. **Review service.** Check the path, fields, handlers, storage and first command. You can go back without losing edits. **Create service** writes the new folder and a private `.env` with fresh keys. The guide asks Hatch to find available ports.
+
+**Full builder** takes your current choices into the detailed editor. If you open it before naming a service, it begins with the minimal template. **Guided setup** restores the last guided choices. It asks before dropping changes made in the full builder.
+
+### Save records with one input
+
+Choose **Save and edit records**. Enter a name, such as `Notes`. Leave the path and `title` field alone and keep **Keep records after restart** checked for SQLite. You need Go 1.26+, CGO and a C compiler. Uncheck the box for a memory-only test. After creation, run `cd notes` and `hatch dev`. Open another terminal in the same project folder.
+
+```sh
+hatch request POST /notes -i --data '{"title":"Repair the press"}'
+hatch request /notes
+```
+
+Look for `201 Created`, an ID and a revision. The list includes the record and its data. Updating a record with its quoted ETag protects you from overwriting a newer version. A stale conditional update returns `412`. [Collections and revision checks](GETTING_STARTED.md#work-with-stored-records) also work in your own client.
+
+### Use a request from your app
+
+Choose **Receive a webhook** and give the service a name. On **Choose fields**, click **Use my request**. Pick the input you already have.
+
+- Paste **one sample JSON object** from a test, with no confidential data. Use a representative value for each field. A JSON whole number becomes an integer. A decimal becomes a number. The guide marks example fields required at first. Uncheck optional ones. Enter the POST path you want, for example `/v2/repairs`.
+- Paste a **literal cURL POST** from a test. Strip credentials, custom headers and query parameters first. The importer takes the fixed path and the shape of one inline JSON body. It does not execute the command, expand variables, open referenced files or connect to its host. For example, `curl https://example.org/v2/repairs --json '{"machine":"Press 7","urgent":false}'` gives you `/v2/repairs`, a text field and a checkbox. If a command uses shell features, paste the JSON body instead.
+- Open an **OpenAPI 3 file** in JSON or YAML. Select one fixed POST path with an `application/json` request body. Studio brings across the path, field names, supported types, required flags and supported bounds. Unavailable operations have an explanation. You can paste an example body instead.
+
+![Field review for a POST operation from an existing OpenAPI file](../assets/studio-request.png)
+
+Choose **Use these fields**. Review the types and bounds and add or remove fields. **Undo** restores your previous list and path. In **Change topics, module or build options**, optionally enter a message topic and destinations such as `audit.write, schedule.check`. Each destination receives its own copy.
+
+**Review the scope.** Studio reads the source in this tab. The reviewed shape and chosen path enter the plan. Example values, unrelated operations and the source file stay out of the service and its recipe. Keep private values out of the samples. Hatch generates new routes and handlers. Review application behavior, formats, headers, authentication, responses and compatibility independently before connecting live traffic.
+
+<details>
+<summary>Supported request shapes and limits</summary>
+
+- A single JSON object, a cURL POST or one OpenAPI 3 document up to 512 KiB. Up to 100 POST operations per document and 1–32 fields in the selected request. Use a top-level `openapi:` key in YAML. YAML aliases and external references are unsupported. Local JSON pointers such as `#/components/schemas/Repair` work.
+- Start field names with a letter. Use letters, digits and underscores. Use strings for long identifiers. Put credentials in the service environment. A name check alone cannot detect sensitive data.
+- Use text, integers, decimal numbers, booleans, lists of text and JSON objects. Inner object fields stay open. Request validation checks the listed top-level fields and rejects additional top-level properties. For a sample, replace `null` and empty lists with representative values first.
+- Supported bounds include inclusive numeric limits, string lengths and list sizes. Check formats and constraints such as enums separately. Composed schemas and unsupported field rules can make a POST unavailable.
+
+</details>
+
+### Connect multiple topics
+
+Choose **Process messages**. Put the topics your handler should receive in **Listen to**. Each input triggers independent work. Add the destinations that should each receive a copy in **Forward a copy to**. A destination cannot also be an input. Use up to 31 outputs.
+
+![Two sensor inputs with separate history and maintenance destinations](../assets/studio-topics.png)
+
+**Let other apps send JSON over HTTP** adds one bearer-protected POST route per input, up to 32. For `sensors.east, sensors.west`, either of these requests will start work after `hatch dev`.
+
+```sh
+hatch request POST /events/sensors.east -i --data '{"reading":3.2}'
+hatch request POST /events/sensors.west -i --data '{"reading":4.8}'
+```
+
+Each path accepts an arbitrary JSON object. The sender cannot use these routes to choose a different topic. For a fixed schema, choose **Receive a webhook** or configure shared schemas in the full builder.
+
+Turn the HTTP switch off for an isolated worker with up to 64 inputs. Try `hatch try sensors.east --data '{"reading":3.2}'`. That command starts a separate process, so its messages do not appear in the running dashboard. To receive messages from an existing broker, configure a shared transport in **Full builder** and check the connection settings before running the service.
+
+### Run and connect
+
+The last screen shows commands for the service you created. Use two terminals from the parent directory and copy one block into each. The first runs the service. The second calls it. For a worker without HTTP, Studio puts the isolated test first. If you deferred Go downloads, the first block includes `go mod tidy`.
+
+1. For a webhook, check for `202 Accepted` and an `X-Request-ID`. Acceptance precedes background processing. Follow the request to check its outcome.
+2. Open **Live flow** from Studio. In the new service’s private `.env`, copy just the value after `PROTOFLOW_OPERATIONS_READ_TOKEN=`. Paste it into the dashboard and unlock it. Click a recent request to see the individual topics. Payloads stay out of the timeline.
+3. Open **API explorer** and use `HATCH_API_TOKEN` from the same file for protected routes. The field editor starts with synthetic values. Send a request, then open **Copy a client example**. Choose Go, curl, Node.js or Python to save a caller for an existing app. Request data requires an explicit choice on each export. Review the file, supply its bearer credential through the environment and run it outside the generated module. A write sends another request.
+4. Replace the logging handlers with your business logic in `internal/usecase`. Check `hatch contracts` and `go test ./...` in the generated module. In an enclosing Go workspace set `GOWORK=off` for a standalone test, or register the module yourself.
+
+The links use the assigned local ports. If shell overrides change them, run `hatch config`. **Run and test this service** also appears in local settings when you reopen Studio from the generated project. [The browser test](../tests/browser/onboarding.js) creates a service beside [a separate Go client](../tests/browser/testdata/caller.go). [The running-service check](../tests/browser/studio.js) sends requests from both programs and opens the delivery timeline.
 
 ## Browse the included recipes
 
-Choose **Browse examples** in **Service**. Search by use case, name or technology, for instance `SQLite proto`. Press `Enter` to review the first result or use the arrow keys to reach another recipe. **Back** returns to the filtered list. **Use recipe** loads the service into your draft. **Undo import** restores the previous draft.
+Choose **Browse examples** on the first screen or in **Service**. Search by use case, name or technology, for instance `SQLite proto`. Press `Enter` to review the first result or use the arrow keys to reach another recipe. **Back** returns to the filtered list. **Use recipe** loads the service into your draft. **Undo import** restores the previous draft.
 
 [![Searchable Hatch example library with Protobuf parcel scans, parcel dispatch, warehouse reservations, reconciliation and canary releases](../assets/studio-examples.png)](PROTOBUF.md)
 
@@ -21,11 +110,11 @@ Try **Protobuf parcel scans** for a [typed, two-input service](PROTOBUF.md) or *
 
 ## Follow a parcel from two storefronts
 
-To run the example immediately, open [parcel-desk.yaml](../examples/parcel-desk.yaml) with **Open recipe or ZIP** and skip to **Review**. To build it yourself, follow the five steps below.
+To run the example immediately, open [parcel-desk.yaml](../examples/parcel-desk.yaml) with **Open recipe or ZIP** and skip to **Review**. To build it yourself, open **Full builder** before entering a name and follow the five steps below.
 
 An online shop and a physical store send different requests. Both should trigger a stock check and an audit log. Add the example to the warehouse service to see the routing alongside a stateful order workflow.
 
-1. In **Service**, name the project `parcel-desk`. Select **Warehouse reservations**. Set a Go module path if you already know where the code will live.
+1. In **Service**, name the project `parcel-desk`. Choose **Business cases** and select **Warehouse reservations**. Set a Go module path if you already know where the code will live.
 2. In **Stack**, keep the local profile. Change **Message transport** to **SQLite** and **Dashboard access** to **Read + SQL replay**. The records database and the message queue are separate choices. Native SQLite needs Go, CGO and a C compiler.
 3. In **Routes**, choose **Add parcel example**. Inspect the two POST routes, the dispatch handler and both consumers. Change the topics to adapt it to another service. The generator checks the wiring before you can create the project.
 4. In **Settings**, keep bearer authentication. Optionally add `SESSION_KEY` as an application secret name. Hatch generates the value on disk. Check the port selections. Expand **Logging, retries & network** to compare [handler retries and SQL deliveries](SETUP.md#choose-how-often-work-can-run). Leaving them at their defaults matches the example.
@@ -116,7 +205,7 @@ The custom endpoint validates the contract and serves an example response until 
 
 ## Configure an existing checkout
 
-Run `hatch studio` in a generated module and select **Local settings**. Try changing the log level to `debug`. Review **Changes to .env** and choose **Apply changes**. Restart the service if your runner does not reload it. Shell overrides can still take precedence. Check the final addresses with `hatch config` after automatic port selection.
+Run `hatch studio` in a generated module and select **Local settings**. Open **Logging, retries & network** to change the log level to `debug`. Review **Changes to .env** and choose **Apply changes**. Restart the service if your runner does not reload it. Shell overrides can still take precedence. Check the final addresses with `hatch config` after automatic port selection.
 
 ![Local settings review showing only LOGGER_LEVEL changing](../assets/studio-local.png)
 

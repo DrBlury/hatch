@@ -1,3 +1,5 @@
+//go:build !js || !wasm
+
 package studio
 
 import (
@@ -112,7 +114,7 @@ func importDraft(p scaffold.Project) (draft, error) {
 		Database: p.Database, KV: p.KV, Tools: p.Tools, Features: p.Features, Runtime: p.Runtime,
 		Routes: p.Handlers, Resources: p.Resources,
 		Schemas: p.Schemas, Endpoints: p.Endpoints}
-	if p.Module == p.ProjectName {
+	if p.Module == scaffold.DefaultModule(p.ProjectName) {
 		d.Module = ""
 	}
 	if d.Database == "" && p.WithDatabase {

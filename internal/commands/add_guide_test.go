@@ -7,6 +7,19 @@ import (
 	"testing"
 )
 
+func TestReservedModuleInCLI(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runCLI(t, "init", "log", "--template", "minimal", "--skip-tidy")
+	runCLI(t, "init", "time", "--from", "log/hatch.yaml", "--skip-tidy")
+	runCLI(t, "init", "vendor", "--from", "time/hatch.yaml", "--module", "example.org/billing", "--skip-tidy")
+	for name, module := range map[string]string{"log": "example.com/log-service", "time": "example.com/time-service", "vendor": "example.org/billing"} {
+		src, err := os.ReadFile(name + "/go.mod")
+		if err != nil || !strings.HasPrefix(string(src), "module "+module+"\n") {
+			t.Fatal("unexpected module for", name, err)
+		}
+	}
+}
+
 func TestAddRefreshesGeneratedGuide(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("PATH", t.TempDir()) // Even the GitHub preview stays offline.
@@ -47,6 +60,46 @@ func TestAddRefreshesGeneratedGuide(t *testing.T) {
 		t.Fatal("an unchanged example should not trigger a rewrite")
 	}
 	runCLI(t, "github", "acme/flow")
+}
+
+func TestPublisherUpdatesOnlyGeneratedDashboardGuide(t *testing.T) {
+	for _, custom := range []bool{false, true} {
+		t.Chdir(t.TempDir())
+		t.Setenv("PATH", t.TempDir())
+		runCLI(t, "init", "flow", "--template", "minimal", "--with-api", "--with-probes", "--skip-tidy")
+		t.Chdir("flow")
+		const file = "internal/events/events_setup.go"
+		read := func() string {
+			t.Helper()
+			src, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(src)
+		}
+		src := strings.ReplaceAll(strings.ReplaceAll(read(), "\r\n", "\n"), "\n", "\r\n")
+		if custom {
+			src += "// Custom tracing\r\n"
+		}
+		diffWrite(t, file, src)
+		args := []string{"api", "add-endpoint", "Receive", "--method", "post", "--publish", "events.in"}
+		out := runCLI(t, append(args, "--dry-run")...)
+		if strings.Contains(out, file) == custom || read() != src {
+			t.Fatal("wrong dashboard preview")
+		}
+		runCLI(t, args...)
+		now := read()
+		if custom {
+			if now != src {
+				t.Fatal("modified user-owned code")
+			}
+			continue
+		}
+		if !strings.Contains(now, "open the API explorer") || strings.Contains(strings.ReplaceAll(now, "\r\n", ""), "\n") {
+			t.Fatal("dashboard instructions or line endings are wrong")
+		}
+		runCLI(t, "github", "acme/flow")
+	}
 }
 
 func TestAddResourcePreservesCustomRoutes(t *testing.T) {

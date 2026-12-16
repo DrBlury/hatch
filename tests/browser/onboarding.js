@@ -1,0 +1,307 @@
+// Start without a recipe. Test the guide before the explicit template and
+// handoff journeys. All customer values below are synthetic leak sentinels.
+import assert from "node:assert/strict";
+import { readFile, readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { dump } from "js-yaml";
+import { execFileSync } from "node:child_process";
+
+function controls(p) {
+  const l = (s) => p.locator(s);
+  const choose = (name) => l('[data-quick="' + name + '"]').click();
+  const value = (id) => l("#" + id).inputValue();
+  const fill = (id, val) => l("#" + id).fill(val);
+  const review = async () => {
+    await choose("next");
+    await l("#q-next").filter({ hasText: "Create service" }).waitFor();
+  };
+  return { l, choose, value, fill, review };
+}
+
+export async function guidedStart(p, click, ready, capture) {
+  const { l, choose, value, fill, review } = controls(p);
+  // One required decision beyond the initial goal. No options or syntax
+  // borrowed from the warehouse example should leak into this service.
+  assert.equal(await l("#quick input:visible").count(), 1);
+  assert.equal(await l("#quick .option").count(), 3);
+  assert.equal(
+    await l("#quick [aria-pressed=true]")
+      .innerText()
+      .then((s) => s.split("\n")[0]),
+    "Save and edit records",
+  );
+  await choose("next");
+  await l("#q-name:focus[aria-invalid=true]").waitFor();
+  await fill("q-name", "../outside");
+  await choose("next");
+  await l("#q-inline-error").filter({ hasText: "letters" }).waitFor();
+  await fill("q-name", "Building Notes");
+  await l("#q-name").press("Enter");
+  assert.equal(
+    await l("#q-path").getAttribute("placeholder"),
+    "/building-notes",
+  );
+  assert.ok(await l("#q-keep").isChecked());
+  assert.equal(await value("f-name-0"), "title");
+  assert.ok(await l("#q-module").isHidden());
+  await review();
+  assert.match(
+    await l("#quick pre").textContent(),
+    /hatch request POST \/building-notes -i --data .*title/,
+  );
+  await choose("back");
+  await l("#q-keep").uncheck();
+  await choose("add");
+  await fill("f-name-1", "title");
+  await choose("next");
+  await l("#f-name-1:focus[aria-invalid=true]").waitFor();
+  await fill("f-name-1", "level");
+  await l("#f-type-1").selectOption("integer");
+  await l('[data-row="1"] summary').click();
+  await fill("f-min-1", "3");
+  await fill("f-max-1", "1");
+  await choose("next");
+  await l("#f-max-1:focus[aria-invalid=true]").waitFor();
+  await fill("f-max-1", "10");
+  await l("#f-required-1").uncheck();
+  await review();
+  assert.match(await l("#quick pre").textContent(), /"level":3/);
+  await choose("back");
+  await choose("import");
+  for (const [text, why] of [
+    ["[]", "one JSON object"],
+    ['{"a":2,"\\u0061":1}', "twice"],
+    ['{"key":null}', "null"],
+    ['{"apiKey":"private-synthetic"}', "credentials"],
+    ['{"id":9007199254740993}', "identifiers"],
+    ['{"name":["a",5]}', "strings"],
+  ]) {
+    await fill("q-source", text);
+    await l("#q-inspect").click();
+    await l("#q-failed").filter({ hasText: why }).waitFor();
+    assert.ok(!(await l("#q-use").count()));
+  }
+  await fill(
+    "q-source",
+    '{"owner":"private-synthetic","active":false,"zones":["west"]}',
+  );
+  await l("#q-inspect").click();
+  assert.ok(await l("#q-source").isHidden());
+  await l("#q-edit-source").click();
+  assert.match(await value("q-source"), /private-synthetic/);
+  await l("#q-inspect").click();
+  await l("#q-use").click();
+  assert.equal(await value("f-name-0"), "owner");
+  assert.equal(await value("f-type-1"), "boolean");
+  assert.equal(await value("f-type-2"), "array");
+  await choose("restore");
+  assert.equal(await value("f-min-1"), "3");
+  assert.equal(await value("f-type-1"), "integer");
+  assert.equal(await l("#f-required-1").isChecked(), false);
+  await l("#f-type-1").selectOption("boolean");
+  assert.equal(await l("#f-min-1").count(), 0);
+  await choose("remove:1");
+  await choose("back");
+  await choose("goal:worker");
+  await choose("next");
+  await fill("q-topics", "audit.web, audit.app");
+  await fill("q-forward", "audit.web");
+  await choose("next");
+  await l("#q-forward:focus[aria-invalid=true]").waitFor();
+  await fill("q-forward", "alerts.send, history.store");
+  await review();
+  assert.match(
+    await l("#quick pre").textContent(),
+    /hatch request POST \/events\/audit.web /,
+  );
+  assert.match(await l(".q-review").innerText(), /POST \/events\/audit.app/);
+  assert.doesNotMatch(
+    await l(".q-review").innerText(),
+    /POST \/events\/history.store/,
+  );
+  await capture("worker-review");
+  await choose("back");
+  await l("#q-bridge").uncheck();
+  await review();
+  assert.match(await l("#quick pre").textContent(), /hatch try audit.web /);
+  await choose("back");
+  await l("#q-bridge").check();
+  await review();
+  await choose("advanced");
+  await ready();
+  await click("step:2");
+  assert.match(await value("routes-0-consume"), /audit\.app/);
+  assert.equal(await value("routes-2-consume"), "history.store");
+  await click("guided");
+  await l("#q-heading").filter({ hasText: "Review" }).waitFor();
+  await choose("back");
+  await choose("back");
+  // Loading and undoing a sample must restore the developer's own draft.
+  await choose("library");
+  await l("#sampleList button").first().click();
+  await l("#useRecipe").click();
+  await ready();
+  await click("undo");
+  assert.equal(await value("q-name"), "Building Notes");
+  await fill("q-name", "");
+  await choose("advanced");
+  await ready();
+  assert.equal(await value("name"), "my-service");
+  await fill("name", "parcel-desk");
+  await click("tab:cases");
+  await click("starter:inventory");
+  await ready();
+}
+const post = (schema) => ({
+  post: {
+    requestBody: { content: { "application/json": { schema } } },
+    responses: { 202: { description: "Accepted" } },
+  },
+});
+const previous = {
+  openapi: "3.0.3",
+  info: { title: "Facilities", version: "1.0" },
+  paths: {
+    "/machinery/{machine}": post({
+      type: "object",
+      properties: { title: { type: "string" } },
+    }),
+    "/machinery": post({
+      type: "object",
+      properties: { title: { type: "string" } },
+    }),
+    "/v2/repairs": post({ $ref: "#/components/schemas/Repair" }),
+    "/unavailable": post({ $ref: "https://example.invalid/repair.json" }),
+  },
+  components: {
+    schemas: {
+      Repair: {
+        type: "object",
+        required: ["machine", "hours"],
+        properties: {
+          machine: {
+            type: "string",
+            minLength: 2,
+            example: "private-synthetic",
+          },
+          hours: { type: "integer", minimum: 2, maximum: 6 },
+          urgent: { type: "boolean" },
+        },
+      },
+    },
+  },
+};
+export async function originalService(dir) {
+  const files = {
+    "go.mod": "module example.org/facilities\n\ngo 1.26\n",
+    "main.go": await readFile(
+      join(import.meta.dirname, "testdata/caller.go"),
+      "utf8",
+    ),
+    "api.json": JSON.stringify(previous),
+  };
+  for (const [name, value] of Object.entries(files))
+    await writeFile(join(dir, name), value);
+  return async () => {
+    for (const [name, value] of Object.entries(files))
+      assert.equal(
+        await readFile(join(dir, name), "utf8"),
+        value,
+        "changed the existing module",
+      );
+    assert.deepEqual(
+      (await readdir(dir)).sort(),
+      [...Object.keys(files), "repair-desk"].sort(),
+    );
+  };
+}
+
+export async function companion(p, dir, hatch, live, shot) {
+  const { l, choose, fill, value, review } = controls(p);
+  await l(".q-module").filter({ hasText: "Go module found" }).waitFor();
+  let leaked = false;
+  const inspect = (r) => {
+    if (r.postData()?.includes("private-synthetic")) leaked = true;
+  };
+  p.on("request", inspect);
+  await choose("goal:webhook");
+  await fill("q-name", "Repair Desk");
+  await choose("next");
+  await choose("import");
+  const chooser = p.waitForEvent("filechooser");
+  await l("#q-choose").click();
+  const file = await chooser;
+  if (p.viewportSize().width <= 600)
+    await file.setFiles({
+      name: "facilities.yaml",
+      mimeType: "application/yaml",
+      buffer: Buffer.from(dump(previous)),
+    });
+  else await file.setFiles(join(dir, "api.json"));
+  await l("#q-operation").selectOption({ label: "POST /v2/repairs" });
+  assert.equal(await l("#q-operation option:disabled").count(), 2);
+  await shot("own-service");
+  await l("#q-use").click();
+  await l("#q-source").waitFor({ state: "detached" });
+  assert.equal(await value("q-path"), "/v2/repairs");
+  assert.equal(await value("f-min-1"), "2");
+  assert.equal(await l("#f-required-2").isChecked(), false);
+  await l("#q-extra summary").click();
+  await fill("q-module", "example.org/facilities/companion");
+  await fill("q-topics", "repairs.queue");
+  await fill("q-forward", "repairs.audit,repairs.notify");
+  if (!live) await l("#q-offline").check();
+  await review();
+  assert.equal((await readdir(dir)).length, 3);
+  const command = await l("#quick pre").textContent();
+  assert.match(
+    command,
+    /hatch request POST \/v2\/repairs -i --data .*"hours":2/,
+  );
+  await choose("next");
+  await l("#heading")
+    .filter({ hasText: "repair-desk is ready" })
+    .waitFor({ timeout: 150000 });
+  assert.equal(
+    await l("#form .code pre").nth(1).textContent(),
+    "cd repair-desk\n" + command,
+  );
+  await shot("own-created");
+  const cwd = join(dir, "repair-desk"),
+    read = (name) => readFile(join(cwd, name), "utf8");
+  const manifest = await read("hatch.yaml");
+  assert.match(manifest, /module: example\.org\/facilities\/companion/);
+  assert.match(manifest, /publish: repairs\.audit,repairs\.notify/);
+  assert.ok(!manifest.includes("private-synthetic"));
+  const links = await l(".service-links a").evaluateAll((anchors) =>
+    anchors.map((a) => a.href),
+  );
+  const ports = JSON.parse(
+    execFileSync(hatch, ["config", "--json"], { cwd, encoding: "utf8" }),
+  ).ports;
+  assert.equal(links.length, 3);
+  assert.ok(
+    links[0].startsWith(
+      "http://127.0.0.1:" + ports.api + "/info/openapi.html#",
+    ),
+  );
+  assert.equal(links[1], "http://127.0.0.1:" + ports.dashboard + "/#stream");
+  assert.equal(
+    links[2],
+    "http://127.0.0.1:" + ports.api + "/info/asyncapi.html",
+  );
+  assert.ok((await read("README.md")).includes(command));
+  assert.match(manifest, /auth: bearer/);
+  assert.match(manifest, /operations: read/);
+  assert.match(manifest, /auto_ports: true/);
+  if (live) {
+    const env = { ...process.env, GOWORK: "off" };
+    execFileSync(hatch, ["contracts"], { cwd, env });
+    execFileSync("go", ["test", "-mod=readonly", "./..."], { cwd, env });
+  }
+  p.off("request", inspect);
+  assert.ok(
+    !leaked,
+    "pasted or imported sample values reached the Studio server",
+  );
+}

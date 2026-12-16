@@ -1,0 +1,167 @@
+// Start with an empty browser, no server and no example recipe. Compare
+// every file in the page's ZIP to an independent native replay.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { unzipSync } from "fflate";
+import { load } from "js-yaml";
+
+const env = { ...process.env, GOWORK: "off" };
+async function compare(hatch, dir, file, recipe) {
+  const tree = unzipSync(file);
+  const name = load(recipe.toString("utf8")).name;
+  assert.match(name, /^[a-z][a-z-]+$/);
+  assert.equal(tree[name + "/.env"], undefined);
+  assert.ok(tree[name + "/go.sum"]?.length > 0);
+  const bytes = (key) => Buffer.from(tree[name + "/" + key]);
+  assert.deepEqual(bytes("hatch.yaml"), recipe);
+  assert.doesNotMatch(
+    bytes(".env.example").toString("utf8"),
+    /^[A-Z_]*TOKEN=.+$/m,
+  );
+  const input = join(dir, name + ".yaml");
+  await writeFile(input, recipe);
+  execFileSync(hatch, ["init", "--from", input], {
+    cwd: dir,
+    env,
+  });
+  const cwd = join(dir, name);
+  const keys = [];
+  for (const item of await readdir(cwd, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    if (item.isDirectory()) continue;
+    const full = join(item.parentPath, item.name);
+    const rel = full.slice(cwd.length + 1).replaceAll("\\", "/");
+    if (rel === ".env") continue;
+    keys.push(name + "/" + rel);
+    const data = bytes(rel);
+    assert.ok(
+      !data.includes("private-test-value"),
+      "source contained a sample value",
+    );
+    assert.deepEqual(
+      data,
+      await readFile(full),
+      "native file disagrees with WebAssembly: " + rel,
+    );
+  }
+  assert.deepEqual(Object.keys(tree).sort(), keys.sort());
+  return bytes("README.md").toString("utf8");
+}
+
+export async function testStarter(t, browser, hatch, pagePath) {
+  const dir = await mkdtemp(join(tmpdir(), "hatch-source-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const ctx = await browser.newContext({
+    viewport: { width: 320, height: 780 },
+    reducedMotion: "reduce",
+    colorScheme: "dark",
+    offline: true,
+  });
+  t.after(() => ctx.close());
+  const p = await ctx.newPage();
+  const errors = [];
+  p.on("pageerror", (err) => errors.push(err.message));
+  p.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text().slice(0, 125));
+  });
+  ctx.on("request", (r) => {
+    if (/^https?:/.test(r.url())) errors.push("unexpected network");
+  });
+  p.setDefaultTimeout(20000);
+  await p.goto(pathToFileURL(pagePath).href);
+  const l = (s) => p.locator(s);
+  const choose = (s) => l('[data-quick="' + s + '"]').click();
+  const width = async () =>
+    assert.equal(
+      await p.evaluate(() => document.documentElement.scrollWidth),
+      p.viewportSize().width,
+    );
+  const download = async (button, filename) => {
+    const [file] = await Promise.all([
+      p.waitForEvent("download"),
+      choose(button),
+    ]);
+    assert.equal(file.suggestedFilename(), filename);
+    return readFile(await file.path());
+  };
+  assert.equal(await l("#quick input:visible").count(), 1);
+  await choose("help");
+  await l("#launch-studio").waitFor();
+  await l("#dismiss").click();
+  await l("#q-name").fill("CON");
+  await choose("next");
+  await l("#q-name:focus[aria-invalid=true]").waitFor();
+  await l("#q-name").fill("Log");
+  await l("#q-name").press("Enter");
+  assert.equal(
+    await l("#q-module").getAttribute("placeholder"),
+    "example.com/log-service",
+  );
+  await width();
+  await choose("next");
+  await l("#q-next").filter({ hasText: "Download ZIP" }).waitFor();
+  await width();
+  let recipe = await download("recipe", "hatch.yaml");
+  let file = await download("next", "log.zip");
+  await l("#installed").check();
+  assert.equal(await l("#run-local").textContent(), "hatch dev");
+  const first = await l("#run-test").textContent();
+  assert.match(first, /hatch request POST \/log -i/);
+  assert.ok((await compare(hatch, dir, file, recipe)).includes(first));
+  await width();
+  await l("#close").click();
+  await choose("back");
+  await choose("back");
+  await p.setViewportSize({ width: 1280, height: 840 });
+  await choose("goal:webhook");
+  await l("#q-name").fill("Flight delays");
+  await choose("next");
+  await choose("import");
+  await l("#q-source").fill(
+    `curl -X POST https://edge.invalid/v1/delays --json '{"reason":"private-test-value","minutes":3,"diverted":false}'`,
+  );
+  await l("#q-inspect").click();
+  await l("#q-use").click();
+  assert.equal(await l("#q-path").inputValue(), "/v1/delays");
+  await l("#q-extra summary").click();
+  await l("#q-module").fill("vendor");
+  await choose("next");
+  await l("#q-module:focus[aria-invalid=true]").waitFor();
+  await l("#q-module").fill("example.org/airport/delays");
+  await l("#q-forward").fill("gate.display, dispatch.sync");
+  await choose("next");
+  await l("#q-next").filter({ hasText: "Download ZIP" }).waitFor();
+  recipe = await download("recipe", "hatch.yaml");
+  file = await download("next", "flight-delays.zip");
+  const project = load(recipe.toString());
+  assert.equal(project.handlers.length, 3);
+  assert.equal(project.module, "example.org/airport/delays");
+  assert.equal(project.endpoints[0].path, "/v1/delays");
+  assert.match(
+    await l("#run-local").textContent(),
+    /go run github\.com\/drblury\/hatch\/cmd\/hatch@main dev/,
+  );
+  await compare(hatch, dir, file, recipe);
+  await l("#close").click();
+  await p.reload();
+  await choose("goal:worker");
+  await l("#q-name").fill("Sorter");
+  await choose("next");
+  await l("#q-topics").fill("sort.north,sort.east");
+  await l("#q-forward").fill("tracking.scan,stock.arrived");
+  await l("#q-bridge").uncheck();
+  await choose("next");
+  await l("#q-next").filter({ hasText: "Download ZIP" }).waitFor();
+  recipe = await download("recipe", "hatch.yaml");
+  file = await download("next", "sorter.zip");
+  assert.match(await l("#run-test").textContent(), /try sort\.north/);
+  assert.equal(load(recipe.toString()).features.api, false);
+  await compare(hatch, dir, file, recipe);
+  assert.deepEqual(errors, []);
+}

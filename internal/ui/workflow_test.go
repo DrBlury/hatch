@@ -26,6 +26,26 @@ func launcher(t *testing.T, current *scaffold.Project) *wizard {
 	return m
 }
 
+func TestReservedModuleReview(t *testing.T) {
+	m := launcher(t, nil)
+	typeText(m, "/integration")
+	key(m, tea.KeyEnter)
+	typeText(m, "/redis commander")
+	key(m, tea.KeyEnter)
+	typeText(m, "log")
+	key(m, tea.KeyCtrlR)
+	if m.planError != nil || m.current() != review || m.project.Module != "example.com/log-service" {
+		t.Fatal(m.View())
+	}
+	typeText(m, "1")
+	key(m, tea.KeyEnter)
+	typeText(m, "book")
+	key(m, tea.KeyEnter)
+	if m.planError != nil || m.project.Module != "logbook" || m.current() != review {
+		t.Fatal(m.View())
+	}
+}
+
 func TestExploreAndEditPlan(t *testing.T) {
 	m := launcher(t, nil)
 	if m.tick() != nil || m.advance() != nil {

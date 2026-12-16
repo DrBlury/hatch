@@ -25,7 +25,7 @@ func TestParcelBundleFork(t *testing.T) {
 	args := []string{"init", "fork", "--module", "example.org/delivery", "--from", "shared.zip", "--sha256", pin}
 	plan := runCLI(t, append(args, "--github", "acme/delivery", "--dry-run")...)
 	for _, file := range []string{scaffold.ParcelProtoFile, scaffold.ParcelGoFile} {
-		if !strings.Contains(plan, file) || !allowedGitHubPath(file) {
+		if !strings.Contains(plan, file) || !scaffold.SourcePath(file) {
 			t.Fatal("missing contract", file)
 		}
 	}

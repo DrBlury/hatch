@@ -7,3 +7,6 @@ import _ "embed"
 //
 //go:embed config.go
 var Source []byte
+
+//go:embed rules.go
+var Rules []byte

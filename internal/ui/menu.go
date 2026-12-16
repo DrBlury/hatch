@@ -338,7 +338,7 @@ func (m *wizard) value(s step) string {
 		return m.profileLabel()
 	case module:
 		if p.Module == "" {
-			return p.ProjectName
+			return scaffold.DefaultModule(p.ProjectName)
 		}
 		return p.Module
 	case transport:

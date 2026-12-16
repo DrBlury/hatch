@@ -1,0 +1,638 @@
+/* Guided setup shares the builder's controls. Keep the path from an idea to
+   the first runnable project readable without the stack/settings sidebar. */
+.workspace.guided {
+  display: block;
+  max-width: 1040px;
+  padding-top: clamp(18px, 4.7vh, 58px);
+}
+#quick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(270px, 28vw, 342px);
+  gap: clamp(30px, 5vw, 82px);
+  align-items: start;
+}
+.q-body,
+.q-rail,
+.q-grid > * {
+  min-width: 0;
+}
+.q-sr {
+  position: absolute;
+  height: 1px;
+  width: 1px;
+  left: -10000px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+#q-heading:focus {
+  outline: none;
+}
+.q-steps,
+.q-hint,
+.q-module,
+.q-secondary,
+.q-file,
+.q-check,
+.q-more,
+.q-tags,
+.q-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.q-actions {
+  margin-bottom: 13px;
+}
+.q-steps,
+.q-badge {
+  font: 600 12px/1.6 var(--mono);
+  letter-spacing: 0.01em;
+  color: var(--quiet);
+}
+.q-steps i {
+  width: 24px;
+  height: 4px;
+  background: var(--stroke);
+  border-radius: 8px;
+}
+.q-steps i.active {
+  background: var(--hot);
+}
+.q-actions .link {
+  padding-right: 0;
+}
+.q-steps span {
+  margin-right: 5px;
+}
+.q-desc {
+  font-size: 15px;
+  line-height: 1.55;
+  margin-top: 8px;
+}
+.q-hint,
+.q-more {
+  font-size: 13px;
+  color: var(--quiet);
+}
+.q-module,
+.q-tip,
+.q-loaded {
+  padding: 13px 15px;
+  margin-top: 15px;
+  font-size: 13px;
+  background: var(--wash);
+  border-radius: 10px;
+  color: var(--quiet);
+}
+.q-module {
+  align-items: flex-start;
+  gap: 11px;
+}
+.q-module .i {
+  margin-top: 2px;
+  color: var(--accent);
+}
+.q-module b,
+.q-tip b {
+  font-weight: 640;
+  color: var(--ink);
+}
+.q-tip code {
+  font-size: 12px;
+}
+.q-goals {
+  display: grid;
+  gap: 10px;
+  margin-top: 22px;
+}
+.q-goals button.option {
+  padding-block: 14px;
+}
+.q-goals .option b {
+  font-size: 16px;
+}
+.q-goals .option small {
+  font-size: 13px;
+}
+.q-naming {
+  margin-top: 22px;
+}
+#q-name {
+  font-family: inherit;
+  font-size: 16px;
+  height: 46px;
+}
+.q-naming .label {
+  font-size: 14px;
+}
+.q-naming .hint {
+  font-size: 13px;
+}
+#quick .actions {
+  margin-top: 21px;
+  padding-top: 16px;
+}
+.q-secondary {
+  margin-top: 15px;
+  flex-wrap: wrap;
+  column-gap: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.q-secondary .link {
+  padding: 6px 1px;
+  color: var(--quiet);
+}
+.q-secondary .link .i {
+  width: 16px;
+  height: 16px;
+}
+.q-rail {
+  position: sticky;
+  top: 24px;
+  margin-top: 9px;
+}
+.q-badge {
+  padding: 0 21px 8px;
+  letter-spacing: 0;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 560;
+  color: #ffaf7b;
+}
+.q-rail .preview-code {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.q-rail .preview dd {
+  max-width: 63%;
+}
+.q-rail .preview dl {
+  font-size: 14px;
+}
+#q-what {
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 22px 4px 14px;
+}
+.q-more {
+  align-items: start;
+  border-top: 1px solid var(--stroke);
+  padding: 16px 4px 0;
+  gap: 10px;
+}
+.q-more .i {
+  margin-top: 2px;
+}
+.q-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto 34px;
+  gap: 12px;
+  align-items: end;
+}
+.q-editor > .row {
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.q-row {
+  padding: 13px 0 7px;
+  border-top: 1px solid var(--line);
+}
+.q-check {
+  font-size: 13px;
+  font-weight: 590;
+  min-height: 43px;
+  line-height: 1.42;
+  cursor: pointer;
+}
+.q-check input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.q-check input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.q-grid button.icon {
+  margin-bottom: 3px;
+}
+.q-limits {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 3px 0;
+}
+.q-limits summary {
+  font-size: 12px;
+  color: var(--quiet);
+  width: fit-content;
+  padding: 3px 10px 3px 0;
+}
+details.q-limits[open] summary {
+  margin-bottom: 3px;
+}
+.q-limits .fields {
+  padding-bottom: 8px;
+}
+.q-storage {
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+  margin-top: 11px;
+}
+.q-storage .hint {
+  margin-top: 0;
+}
+.q-worker .q-label + .q-label,
+#q-extra .q-label + .q-label {
+  margin-top: 15px;
+}
+#q-extra .q-check {
+  margin-top: 11px;
+}
+.q-extra pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 10px;
+}
+#q-inline-error,
+#q-failed,
+#q-issue {
+  display: block;
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--warn);
+  margin-top: 6px;
+}
+#q-failed,
+#q-issue:not(.q-sr) {
+  background: var(--active);
+  padding: 12px 15px;
+  border-radius: 10px;
+  margin-top: 15px;
+}
+.q-list {
+  list-style: none;
+  padding: 0;
+  margin: 20px 0 0;
+  counter-reset: q-step;
+}
+.q-list li {
+  position: relative;
+  display: flex;
+  gap: 13px;
+  isolation: isolate;
+}
+.q-list li + li {
+  margin-top: 18px;
+}
+.q-list li::before {
+  counter-increment: q-step;
+  content: counter(q-step);
+  flex: none;
+  font: 600 12px/26px var(--mono);
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  text-align: center;
+  background: var(--active);
+  color: var(--accent);
+}
+.q-list li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  top: 26px;
+  bottom: -18px;
+  border-left: 1px solid var(--stroke);
+  z-index: -1;
+}
+.q-list p {
+  font-size: 14px;
+  margin-top: 4px;
+}
+.q-list b {
+  font-weight: 660;
+}
+.q-list li > div {
+  min-width: 0;
+}
+.q-tags {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+.q-tags span {
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: var(--wash);
+  color: var(--quiet);
+}
+.q-file {
+  justify-content: space-between;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+.q-file .label {
+  margin-bottom: 0;
+}
+#q-source {
+  resize: vertical;
+  min-height: 112px;
+}
+#q-source::placeholder {
+  opacity: 1;
+}
+#q-choices {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 15px;
+}
+#q-shape {
+  margin-top: 12px;
+}
+#q-use,
+#q-inspect {
+  margin-top: 14px;
+}
+.q-loaded {
+  color: var(--good);
+  background: var(--goodbg);
+  margin: 7px 0 14px !important;
+  padding: 5px 12px;
+}
+.q-loaded button {
+  flex: none;
+}
+#nav button[data-action="guided"] {
+  margin-top: 12px;
+}
+@media (min-width: 861px) and (max-height: 770px) {
+  .workspace.guided {
+    padding-top: 18px;
+  }
+  .q-goals,
+  .q-naming {
+    margin-top: 14px;
+  }
+  .q-goals button.option {
+    padding-block: 11px;
+  }
+  .q-actions {
+    margin-bottom: 5px;
+  }
+  .q-rail {
+    position: static;
+  }
+}
+@media (max-width: 980px) {
+  .q-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px 11px;
+  }
+  .q-grid button.icon {
+    justify-self: end;
+  }
+}
+@media (max-width: 860px) {
+  .workspace.guided {
+    max-width: 665px;
+  }
+  #quick {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .q-rail {
+    position: static;
+    margin-top: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 5px;
+  }
+  .q-rail .drawing {
+    display: none;
+  }
+  .q-badge {
+    padding-top: 15px;
+  }
+  #q-what {
+    margin-top: 6px;
+    margin-bottom: 0;
+  }
+  .q-more {
+    display: none;
+  }
+  .q-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto 35px;
+    gap: 11px;
+  }
+}
+@media (max-width: 580px) {
+  .q-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 10px;
+  }
+  .q-steps {
+    font-size: 11px;
+    gap: 4px;
+  }
+  .q-steps i {
+    width: 13px;
+  }
+  .q-actions,
+  .q-secondary {
+    gap: 4px;
+  }
+  .q-actions {
+    margin-bottom: 6px;
+  }
+  .q-actions .link {
+    font-size: 13px;
+  }
+  .q-desc {
+    font-size: 14px;
+  }
+  .q-goals {
+    gap: 8px;
+    margin-top: 15px;
+  }
+  .q-goals button.option {
+    padding: 12px;
+    gap: 10px;
+  }
+  .q-goals .option b {
+    font-size: 15px;
+  }
+  .q-goals .option small {
+    font-size: 12px;
+    line-height: 1.42;
+  }
+  .q-goals .icon-tile {
+    width: 32px;
+    height: 36px;
+    border-radius: 8px;
+  }
+  .q-goals .icon-tile .i {
+    width: 19px;
+    height: 19px;
+  }
+  .q-naming {
+    margin-top: 16px;
+  }
+  .q-hint {
+    width: 100%;
+    font-size: 12px;
+  }
+  .q-hint + .primary {
+    width: 100%;
+  }
+  .q-secondary {
+    column-gap: 14px;
+    margin-top: 12px;
+    padding-top: 8px;
+  }
+  .q-secondary .link {
+    font-size: 12px;
+    gap: 5px;
+  }
+  .q-editor .link {
+    font-size: 13px;
+  }
+  .q-list li {
+    gap: 9px;
+  }
+  .q-list p {
+    font-size: 13px;
+  }
+  .q-row select {
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 385px) {
+  .q-grid {
+    grid-template-columns: minmax(0, 1fr) auto 34px;
+    gap: 8px;
+  }
+  .q-grid .q-label:first-child {
+    grid-column: 1 / 3;
+  }
+  .q-grid .q-label:nth-child(2) {
+    grid-column: 1 / 2;
+  }
+  .q-grid .q-check {
+    grid-column: 2 / 4;
+  }
+  .q-grid button.icon {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .q-goals .icon-tile,
+  .q-goals .option > .icon-tile {
+    display: none;
+  }
+  .q-secondary {
+    gap: 2px;
+    justify-content: space-between;
+  }
+  .q-secondary .link .i {
+    display: none;
+  }
+  .q-editor .row {
+    gap: 6px;
+  }
+}
+
+.workspace.quick-complete {
+  grid-template-columns: minmax(0, 1fr) clamp(270px, 28vw, 342px);
+  max-width: 1040px;
+}
+.workspace.quick-complete #nav {
+  display: none;
+}
+.service-links {
+  margin-top: 20px;
+  padding-top: 17px;
+  border-top: 1px solid var(--line);
+}
+.service-links a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  color: var(--ink);
+  text-decoration: none;
+}
+.service-links a + a {
+  border-top: 1px solid var(--line);
+}
+.service-links a b {
+  font-size: 14px;
+  font-weight: 650;
+}
+.service-links a:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.service-links a > .i {
+  margin-left: auto;
+  color: var(--accent);
+}
+.service-links .icon-tile {
+  color: var(--accent);
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+.service-links .icon-tile .i {
+  height: 17px;
+  width: 17px;
+}
+.service-links small {
+  display: block;
+  color: var(--quiet);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.service-links a > span:nth-child(2) {
+  min-width: 0;
+}
+@media (max-width: 920px) {
+  .workspace.quick-complete {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 680px;
+  }
+}
+@media (max-width: 580px) {
+  .workspace.guided {
+    padding-top: 12px;
+  }
+  .q-actions {
+    margin-bottom: 3px;
+  }
+  .q-file {
+    gap: 1px;
+  }
+  .q-list li + li {
+    margin-top: 12px;
+  }
+  #quick .actions {
+    margin-top: 16px;
+    padding-top: 12px;
+  }
+  .q-goals button.option {
+    padding-block: 10px;
+  }
+  .service-links .icon-tile {
+    display: none;
+  }
+  .service-links a {
+    gap: 8px;
+  }
+  .service-links small {
+    font-size: 12px;
+  }
+}

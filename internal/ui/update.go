@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/harmonica"
+	"github.com/drblury/hatch/internal/scaffold"
 )
 
 type frame time.Time
@@ -190,7 +191,7 @@ func (m *wizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if k == "ctrl+r" && m.problem == nil && (m.action == "init" || m.action == "configure") && m.project.ProjectName != "" {
 				if m.project.Module == "" {
-					m.project.Module = m.project.ProjectName
+					m.project.Module = scaffold.DefaultModule(m.project.ProjectName)
 				}
 				m.project.Resolve()
 				m.editing = false

@@ -25,7 +25,7 @@ Inside the running module, use `hatch exercise`. Keep the scope from the summary
 ## From a template to a project
 
 1. Choose **Create a service** and enter a directory name. You can also start with **Explore templates** or **Browse integrations**. Selecting a tool in the browser preselects compatible storage.
-2. Select a starter. Check the event flow under the list. Leave the Go module field blank to use the service name.
+2. Select a starter. Check the event flow under the list. Leave the Go module field blank to use the suggested import path.
 3. Choose the [event transport, application database and key-value store](INTEGRATIONS.md) separately. For a service with no external servers, use `channel`, `memory` and `none`.
 4. Toggle tools and service features. Hatch explains unavailable selections. For example, Grafana adds Prometheus and enables the service metrics endpoint.
 5. In **Local setup**, use `←` or `→` to cycle choices. Press `Enter` to edit ports, intervals and app secret names. Use `Ctrl+U` to clear a field or `Esc` to discard the edit.

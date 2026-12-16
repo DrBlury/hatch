@@ -1,76 +1,12 @@
+import { esc, icon, illustration, dialog, installControls } from "./visuals.js";
+import { onboarding, defaultModule } from "./onboarding.js";
 import { handoffs } from "./handoff.js";
 import { compareBundles } from "./compare.js";
 
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const esc = (value) =>
-    String(value ?? "").replace(
-      /[&<>"']/g,
-      (c) =>
-        ({
-          "&": "&amp;",
-          "<": "&lt;",
-          ">": "&gt;",
-          '"': "&quot;",
-          "'": "&#39;",
-        })[c],
-    );
-  const icons = {
-    swap: "M3 7h17m-4-4 4 4-4 4M21 17H4l4 4m-4-4 4-4",
-    box: "M3 7l9-5 9 5v10l-9 5-9-5V7Zm0 0 9 5 9-5m-9 5v10M7.5 4.5l9 5v4",
-    warehouse: "M2 21V8l10-6 10 6v13h-4V11H6v10H2Zm7-3h6m-6-4h6M10 7h4",
-    receipt:
-      "M5 22V2l3 2 4-2 4 2 3-2v20l-3-2-4 2-4-2-3 2Zm4-14h6m-6 4h6m-6 4h3",
-    rollout:
-      "M4 20v-6m0 0 3 3m-3-3-3 3m9 2V9m0 0 3 3m-3-3-3 3m10 7V4m0 0 4 4m-4-4-4 4",
-    check: "M5 12l4 4L19 6",
-    left: "M20 12H4m7-7-7 7 7 7",
-    right: "M4 12h16m-7-7 7 7-7 7",
-    lock: "M5 10h14v11H5zM8 10V7a4 4 0 018 0v3m-4 5v2",
-    file: "M5 3h10l4 4v14H5zM14 3v5h5m-10 5h6m-6 4h4",
-    copy: "M8 8h12v13H8zM15 5V3H4v13h1",
-    download: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
-    x: "M6 6l12 12M6 18 18 6",
-    plus: "M12 5v14M5 12h14",
-    blocks: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
-    folder: "M3 5h7l3 3h8v11H3z",
-    key: "M13 11a5 5 0 1 1 0 3L6 21H3v-4l8-8",
-    settings: "M3 7h3m5 0h10M3 17h10m5 0h3M6 5h5v4H6zm7 10h5v4h-5z",
-    stack: "M2 7l10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5",
-    route: "M3 10h5v5H3zM16 3h5v5h-5zM16 16h5v5h-5zM8 12.5h4M16 5.5h-4v13h4",
-    tab: "M5 5h14v14H5zM5 10h14m-9 0v9",
-    terminal: "M3 4h18v16H3zM7 9l3 3-3 3m6 0h4",
-    sun: "M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0m4-10v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1m0-14-1 1M6 18l-1 1",
-    moon: "M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z",
-    play: "M7 4l12 8-12 8z",
-    pause: "M8 5v14m8-14v14",
-    refresh: "M20 5v6h-6m5-1a8 8 0 1 0 0 6",
-  };
-  const icon = (name) =>
-    `<svg class="i" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[name] || icons.box}"/></svg>`;
-  const doc = document.documentElement;
-  const dark = matchMedia("(prefers-color-scheme: dark)"),
-    reduce = matchMedia("(prefers-reduced-motion: reduce)");
-  function theme(on) {
-    doc.dataset.theme = on ? "dark" : "light";
-    $("theme").innerHTML = icon(on ? "sun" : "moon");
-    $("theme").setAttribute("aria-pressed", String(on));
-  }
-  function still(on) {
-    doc.toggleAttribute("data-still", on);
-    const m = $("motion");
-    m.hidden = reduce.matches;
-    m.innerHTML = icon(on ? "play" : "pause");
-    m.title = on ? "Play animation" : "Pause animation";
-    m.setAttribute("aria-label", m.title);
-  }
-  theme(dark.matches);
-  still(reduce.matches);
-  dark.onchange = (e) => theme(e.matches);
-  reduce.onchange = (e) => still(e.matches);
-  $("theme").onclick = () => theme(doc.dataset.theme !== "dark");
-  $("motion").onclick = () => still(!doc.hasAttribute("data-still"));
+  const { still } = installControls();
   const key = location.hash.slice(1);
   history.replaceState(null, "", "/");
   let catalog,
@@ -98,7 +34,7 @@ import { compareBundles } from "./compare.js";
     "Review the project",
   ];
   const intros = [
-    "Name your Go module and start from a working example.",
+    "Choose a name. Leave Go module blank to use the suggested import path.",
     "Choose a profile, then tailor the broker, storage and development tools.",
     "Connect HTTP requests to event handlers. Enter multiple topics separated by commas.",
     "Set access, secrets and ports. Defaults are stored in the shared recipe.",
@@ -250,15 +186,11 @@ import { compareBundles } from "./compare.js";
     error.textContent = text;
     field.after(error);
   }
-  function dialog(title, body) {
-    $("modal").innerHTML = `<h2 id="modalHeading">${esc(title)}</h2>` + body;
-    $("dialog").showModal();
-  }
-  $("close").onclick = () => $("dialog").close();
   function guide() {
     dialog(
       "Studio guide",
       `<p>Build a Go service in a new directory, or run <code>hatch studio</code> from an existing service to adjust its local environment. The browser only talks to this Hatch process.</p>
+ <p><strong>Start from your API</strong></p><p>Choose Save and edit records to store information, Receive a webhook to process JSON over HTTP, or Process messages for a worker. Type a short name. At Choose fields, choose Use my request to paste a sample or open an OpenAPI 3 JSON or YAML file. The full builder offers more storage and transport options.</p>
  <p><strong>Work with a teammate</strong></p><p>Open a recipe or a Hatch ZIP in Service. Review the routes and check a ZIP’s SHA-256 against a value from your teammate. Download a new checked ZIP in Review. Changes to source files belong in Git.</p>
  <p><strong>Compare versions</strong></p><p>Choose Compare to check two ZIPs or Compare with ZIP in Review to use your current plan as the candidate. Start with the released baseline. Review affected fields and topics, then download JSON for tooling or HTML for offline reading and printing.</p>
  <p><strong>Try an event route</strong></p><p>Choose Browse examples in Service to try typed Protobuf scans, issue tracking or invoice reconciliation. Or choose Routes and add the parcel example. Two HTTP inputs feed one handler, which forwards each parcel to two subscribers. Review the recipe or export it to use <code>hatch init --from hatch.yaml</code> later.</p>
@@ -322,7 +254,7 @@ import { compareBundles } from "./compare.js";
           (sample) => !rows.some((r) => r.name === sample.name),
         );
         p[k] = [...added, ...rows.slice(dropSamples ? 1 : 0)];
-      } else p[k] = keep ? rows : (p[k] ?? []);
+      } else p[k] = keep ? rows : p[k] ?? [];
     }
     p.runtime.secrets = keep ? last.runtime.secrets : [];
     p.runtime.ports = {};
@@ -355,7 +287,7 @@ import { compareBundles } from "./compare.js";
   $("openRecipe").onclick = () => sharing.open();
   $("openRecipe").innerHTML = icon("folder") + "Open recipe or ZIP";
   function loadRecipe(incoming) {
-    previous = { draft, tab, profile };
+    previous = { draft, tab, profile, guided: quick.active };
     draft = incoming;
     for (const field of [
       "routes",
@@ -384,7 +316,7 @@ import { compareBundles } from "./compare.js";
   function service() {
     return `${previous ? `<div class="loaded row"><span>${icon("check")}Recipe loaded. Edit the new project below.</span>${btn("undo", "Undo import", "link")}</div>` : ""}<div class="panel fields service">
  ${text("name", "Service name", draft.name, "parcel-desk", { max: 63 })}
- ${text("module", "Go module", draft.module, draft.name || "Defaults to service name", { optional: true })}
+ ${text("module", "Go module", draft.module, defaultModule(catalog, draft.name) || "Based on the service name", { optional: true })}
  </div>
  <div class="sample-invite"><span>Want a complete service to explore?</span>${btn("library", icon("stack") + "Browse examples", "link")}</div>
  <div class="row group-title"><h2>Starting point</h2><div class="segment">${btn("tab:cases", "Business cases", "", "aria-pressed=" + (tab === "cases"))}${btn("tab:templates", "Templates", "", "aria-pressed=" + (tab === "templates"))}</div></div>
@@ -467,7 +399,7 @@ import { compareBundles } from "./compare.js";
       ],
     ];
     return `<div class="collection compact">${profiles.map((x) => card("profile:" + x.id, x.id, x.description, profile === x.id, "stack", x.name)).join("")}</div>
- <p class="hint">${profile === "custom" ? "Using the stack from the shared recipe. " : ""}Changing profile resets stack options and port overrides. Added routes and secret names stay.</p>
+ <p class="hint">${profile === "custom" ? "Using your custom stack. " : ""}Changing profile resets stack options and port overrides. Added routes and secret names stay.</p>
  <section class="panel">${heading("Infrastructure", "stack")}
  <div class="fields">
  ${select("transport", "Message transport", d.transport, catalog.transports, sql() ? "Can replay native dead letters." : "Choose a SQL transport for replay.")}
@@ -877,7 +809,7 @@ import { compareBundles } from "./compare.js";
       return text(
         path,
         label,
-        disabled ? "" : (override ?? (f.port ? "" : f.value)),
+        disabled ? "" : override ?? (f.port ? "" : f.value),
         disabled ? "Off" : f.value || "Off",
         // Let validation reject a six-digit paste instead of truncating it
         // to an unintended (and potentially valid) five-digit port.
@@ -915,7 +847,7 @@ import { compareBundles } from "./compare.js";
  <div class="full">${toggle(edit ? "local.auto" : "runtime.auto_ports", "Find available ports", auto, "Check for conflicts when saving. The final ports may differ from this preview.", edit && catalog.local.fresh && local.auto)}</div></div></section>`
         : ""
     }
- <details ${edit ? "open" : ""}><summary>Logging, retries & network</summary>
+ <details id="more-settings"><summary>Logging, retries & network</summary>
  ${delivery}<div class="fields">${others.map(set).join("")}</div></details>`;
   }
   function settings() {
@@ -961,6 +893,7 @@ import { compareBundles } from "./compare.js";
     const c = catalog.local;
     return `<div class="row group-title"><h2>${esc(c.name)}</h2>${btn("reload", icon("refresh") + "Reload from disk", "link")}</div>
  ${c.fresh ? '<div class="callout">First setup will create .env from the checked-in example and generate fresh credentials.</div>' : ""}
+ <details id="local-start"><summary>Run and test this service</summary>${runInstructions(c, false)}</details>
  <div id="active-settings">${settingsFields()}</div>
  <div id="changes">${changes()}</div>
  ${keyPanel(c.secrets)}`;
@@ -973,26 +906,51 @@ import { compareBundles } from "./compare.js";
  ${tags(plan.changes)}</section>`;
   }
 
-  const illustration = `<svg viewBox="0 0 310 198" aria-hidden="true" class="drawing" fill="none" stroke-linecap="round" stroke-linejoin="round">
- <defs>
- <linearGradient id="top" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#ffce96"/><stop offset="1" stop-color="#e5703e"/></linearGradient>
- <linearGradient id="plate"><stop stop-color="#345459"/><stop offset="1" stop-color="#233a3e"/></linearGradient>
- <pattern id="grid" width="38" height="22" patternUnits="userSpaceOnUse" x="3" y="1"><path d="M0 11 19 0l19 11-19 11Z" stroke="#90c2c6" stroke-width=".58" opacity=".21"/></pattern>
- <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#142326"/><stop offset=".46" stop-color="#142326" stop-opacity="0"/><stop offset=".67" stop-color="#142326" stop-opacity="0"/><stop offset="1" stop-color="#142326"/></linearGradient>
- <g id="layer" stroke-width="1.15" stroke="#75a0a5"><path d="M86 89v11l69 40 69-40V89" fill="#16292c"/><path d="M86 89l69-40 69 40-69 40z" fill="url(#plate)"/><path d="M155 129v11M94 97l22 13m68 7 28-16"/><path d="m122 113 6 3.5m4 2.5 3 1.8" stroke="#90f4d0" stroke-width="2"/></g>
- </defs>
- <path fill="url(#grid)" d="M0 0h310v198H0z"/><path fill="url(#fade)" d="M0 0h310v198H0z"/>
- <g stroke="#648c8d"><path d="M19 93l25 15 24-14 40 22M45 145l32-19 19 11 21-12M290 93l-25 15-24-14-40 22m64 29-32-19-19 11-21-12"/>
- <path stroke="#92efd4" stroke-width="2" class="pulse" d="M19 93l25 15 24-14 40 22L155 142l46-26 40-22 24 14 25-15"/>
- <path stroke="#ffad75" stroke-width="2" class="pulse reverse" d="M45 145l32-19 19 11 21-12 38-23 38 23 21 12 19-11 32 19"/>
- <g fill="#132529" stroke="#90e4ca"><circle cx="19" cy="93" r="3"/><circle cx="290" cy="93" r="3"/></g>
- <g fill="#132529" stroke="#f59d68"><circle cx="45" cy="145" r="3"/><circle cx="265" cy="145" r="3"/></g></g>
- <use href="#layer" y="31"/><use href="#layer" y="6"/>
- <g stroke="#ffae79" stroke-width="1.15"><path d="M86 69v11l69 40 69-40V69" fill="#874023"/><path d="M86 69v11l69 40v-11z" fill="#cf5927"/><path d="M86 69l69-40 69 40-69 40Z" fill="url(#top)"/>
- <path d="M97 69l58-33 58 33-58 34Z" stroke="#723918" stroke-opacity=".4"/></g>
- <g transform="matrix(1.09 .63 -1.09 .63 157 42)" color="#442515"><path fill="currentColor" d="M3 11h34v3H3zM6 7h28v3H6zM11 3h18v3H11zM3 30h34v3H3zM6 34h28v3H6zM11 38h18v3H11z"/>
-<path fill="currentColor" fill-rule="evenodd" d="M10 16h20v12H10z M13 18v2.7l2.4 1.3-2.4 1.4V26l6.5-4z M19 23.8V26h7v-2.2z"/></g>
- <g stroke="#faa975" stroke-dasharray="2 4" opacity=".56"><path d="M86 80v38m138-38v38m-69 4v45"/></g></svg>`;
+  let initialBuilder,
+    guidedResult = false;
+  const quick = onboarding({
+    esc,
+    icon,
+    call,
+    illustration,
+    dialog,
+    library: () => sharing.open(catalog.examples),
+    openRecipe: () => sharing.open(),
+    settings: () => edit(),
+    advanced: (prepared, at) => {
+      if (prepared) {
+        draft = prepared;
+        profile = "custom";
+      }
+      initialBuilder = JSON.stringify(draft);
+      index = at;
+      render(true);
+      schedule(true);
+    },
+    created: (prepared, result) => {
+      draft = prepared;
+      profile = "custom";
+      plan = result;
+      guidedResult = true;
+      saved = true;
+      previous = undefined;
+      index = 4;
+      render(true);
+    },
+  });
+  function returnToGuide() {
+    if (initialBuilder === JSON.stringify(draft)) return start(false);
+    dialog(
+      "Return to guided setup?",
+      `<p>You’ll return to the last choices you made in guided setup. Edits made in the full builder will be lost. Close this window to keep editing.</p>
+     <button id="q-return" type="button" class="primary">Return to guided setup</button>`,
+    );
+    $("close").focus();
+    $("q-return").onclick = () => {
+      $("dialog").close();
+      start(false);
+    };
+  }
   function rail() {
     const edit = mode === "edit",
       p = edit ? catalog.local : draft;
@@ -1012,7 +970,15 @@ import { compareBundles } from "./compare.js";
             ? "Ready"
             : "Check plan";
     const info = (a, b) => `<div><dt>${a}</dt><dd>${esc(b)}</dd></div>`;
-    const title = edit ? "Local environment" : starterName();
+    const title = edit
+      ? "Local environment"
+      : guidedResult && saved
+        ? draft.resources.length
+          ? "Record service"
+          : draft.inputs.length
+            ? "Webhook receiver"
+            : "Message worker"
+        : starterName();
     $("liveSummary").innerHTML =
       `<h2 class="preview-name">${esc(p.name || "Your service")}</h2><p class="preview-code">${esc(title)}</p><dl>
  ${info("Transport", pretty(p.transport))}${
@@ -1042,26 +1008,86 @@ import { compareBundles } from "./compare.js";
       meta += `<p>${icon("lock")} ${edit ? "Only local settings can change. Secret values stay on disk." : "Nothing is written before review. Credentials are generated locally."}</p>`;
     $("meta").innerHTML = meta;
   }
+
+  function localPages(p) {
+    const from = p.links;
+    if (!from)
+      return '<p class="hint">Run <code>hatch config</code> after setup to find the local addresses.</p>';
+    const card = (url, symbol, title, hint) =>
+      url
+        ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer"><span class="icon-tile">${icon(symbol)}</span><span><b>${title}</b><small>${hint}</small></span>${icon("right")}</a>`
+        : "";
+    const route = p.routes?.find((r) =>
+      p.request?.startsWith(
+        "hatch request " + r.method.toUpperCase() + " " + r.path + " ",
+      ),
+    );
+    const explorer =
+      from.explorer && route?.operation_id
+        ? from.explorer + "#" + encodeURIComponent(route.operation_id)
+        : from.explorer;
+    const live = from.dashboard?.endsWith("#stream");
+    const api = p.secrets?.some((k) => k.Key === "HATCH_API_TOKEN");
+    return `<section class="service-links" aria-label="Local service links">
+       <h3>Open once your service is running</h3>
+       ${card(explorer, "terminal", "API explorer", api ? "Use HATCH_API_TOKEN from .env in the Bearer token field." : "Open an operation and send a request.")}
+       ${card(from.dashboard, "route", live ? "Live flow" : "Handler dashboard", live ? "Use PROTOFLOW_OPERATIONS_READ_TOKEN from .env to follow deliveries." : "View handler activity.")}
+       ${card(from.events, "stack", "Event explorer", "Inspect published and consumed messages without a key.")}
+       <p class="hint">Links use local .env ports. If you override them in your terminal, run <code>hatch config</code> for current addresses.</p>
+    </section>`;
+  }
+  function runInstructions(p, fromParent) {
+    const cd = fromParent ? "cd " + p.name + "\n" : "";
+    const dep = !!p.dependencies?.length;
+    const prep =
+      cd +
+      (fromParent && draft.offline
+        ? "go mod tidy\n"
+        : !fromParent && p.fresh
+          ? "hatch setup\n"
+          : "");
+    const start = prep + "hatch dev" + (dep ? " --deps" : "");
+    const prefix = fromParent ? "" : "local-";
+    const tools =
+      "Go 1.26+" +
+      (p.cgo ? ", CGO and a C compiler" : "") +
+      (dep ? " and Docker Compose" : "");
+    const parent = fromParent
+      ? "Open each terminal in the folder where you launched Studio."
+      : "Run these commands here in the project folder.";
+    const hint = dep
+      ? "Starts dependencies with Docker Compose. Use Ctrl+C to stop the service, then hatch down to stop the stack."
+      : "Stop the service with Ctrl+C.";
+    const key = p.secrets?.some((k) => k.Key === "HATCH_API_TOKEN");
+    const probe = p.request === "hatch request /readyz";
+    const intro = `<p class="sub">${parent} You’ll need ${tools}.</p>`;
+    const dev = `${code("1 · Start the service", start, prefix + "start")}<p class="hint">${hint}</p>`;
+    if (!p.request && p.sample)
+      return `${intro}${code("1 · Test the handler", prep + p.sample, prefix + "sample")}
+      <p class="hint">This runs your Go handler in a separate process with an in-memory queue. No running service is needed. The dashboard of a running service won’t receive this test.</p>
+      ${code("2 · Start the service", cd + "hatch dev" + (dep ? " --deps" : ""), prefix + "start")}<p class="hint">${hint}</p>${localPages(p)}`;
+    const title = !p.request
+      ? "Find your local addresses"
+      : probe
+        ? "Check readiness"
+        : p.request === "hatch exercise"
+          ? "Run the business scenario"
+          : "Send your first request";
+    return `${intro}${dev}
+      ${code("2 · " + title, cd + (p.request || "hatch config"), prefix + "sample")}
+      <p class="hint">Use a second terminal once the service starts. ${key && p.request ? "Hatch reads the API key from .env for you." : ""}</p>
+      ${localPages(p)}`;
+  }
   function finish() {
     if (mode === "edit")
       return `<div class="success">${icon("check")} Saved to .env</div>
- <p>Restart your service for the changes to take effect. Check your local ports in the terminal.</p>${code("Verify configuration", "hatch validate --verbose\nhatch config", "check")}${tags(plan.changes)}`;
-    const dep = !!plan.dependencies?.length,
-      cd = "cd " + draft.name;
-    let startup =
-      cd +
-      "\n" +
-      (draft.offline ? "go mod tidy\n" : "") +
-      "hatch dev" +
-      (dep ? " --deps" : "");
-    return `<div class="success">${icon("check")} ${plan.files.length} files created</div>
- <p>The project is ready in <code>${esc(draft.name)}/</code>. These commands run from the folder where you opened Studio.</p>
- <div class="panel">${code("Start the service", startup, "start")}
- <p class="hint">${dep ? "Starts local dependencies with Docker Compose. " : ""}Use Ctrl+C to stop the Go process.${dep ? " Run hatch down to stop the stack." : ""}</p>
- ${code("In a second terminal", cd + "\nhatch config" + (plan.request ? "\n" + plan.request : plan.sample ? "\n" + plan.sample : ""), "sample")}</div>
- <div class="panel">${heading("Share with your team", "route")}
- <p class="sub">From inside the service, export the checked contracts or preview a private GitHub repository. Replace OWNER with your GitHub account or organization. Publishing requires an explicit --publish.</p>
- ${code("Team handoff", "hatch bundle ../" + draft.name + ".zip\nhatch github OWNER/" + draft.name, "handoff")}</div>`;
+ <p>Restart your service for the changes to take effect. Check your local ports in the terminal.</p>${code("Verify configuration", "hatch validate --verbose\nhatch config", "check")}${tags(plan.changes)}
+ <details><summary>Run and test this service</summary>${runInstructions({ ...catalog.local, links: plan.links, fresh: false }, false)}</details>`;
+    return `<div class="success">${icon("check")} ${plan.files.length} files created in ${esc(draft.name)}/</div>
+ <div class="panel">${heading("Try it locally", "terminal")}${runInstructions(plan, true)}</div>
+ <details><summary>Share with your team</summary>
+ <p class="sub">In the service folder, export the checked contracts or preview a private GitHub repository. Replace OWNER with your GitHub account or organization. Publishing requires an explicit --publish.</p>
+ ${code("Team handoff", "hatch bundle ../" + draft.name + ".zip\nhatch github OWNER/" + draft.name, "handoff")}</details>`;
   }
   function nav() {
     const edit = mode === "edit";
@@ -1084,7 +1110,7 @@ import { compareBundles } from "./compare.js";
       : "";
     $("nav").innerHTML =
       `<span class="eyebrow">${catalog.local ? "Workspace" : "New project"}</span>${workspace}
- ${edit ? "" : `<div class="steps">${list}</div>`}
+ ${edit ? "" : `<div class="steps">${list}</div>${saved ? "" : btn("guided", icon("left") + "Guided setup", "link")}`}
  <div class="sidebar-foot"><b>${icon("folder")} ${esc(catalog.folder)}/</b>
  <p>${edit ? "Manage this machine’s .env." : "New projects are created in this folder."}</p>
  <p>${icon("terminal")} Ctrl+C closes Studio</p></div>`;
@@ -1131,6 +1157,11 @@ import { compareBundles } from "./compare.js";
     }
   }
   function render(move = false, focus = "") {
+    quick.hide();
+    $("main").classList.toggle(
+      "quick-complete",
+      guidedResult && saved && mode === "new",
+    );
     const edit = mode === "edit";
     const title = saved
       ? edit
@@ -1264,17 +1295,23 @@ import { compareBundles } from "./compare.js";
     render(true);
     schedule(true);
   }
-  function start() {
-    $("notice").hidden = true;
+  function start(reset = true) {
+    clearTimeout(delayID);
+    serial++;
+    pending = false;
     mode = "new";
-    previous = undefined;
-    index = 0;
-    tab = "cases";
-    setDraft("inventory", "local", false);
-    plan = null;
     saved = false;
-    render(true);
-    schedule(true);
+    previous = plan = initialBuilder = actionMarkup = undefined;
+    tab = "templates";
+    index = 0;
+    setDraft("minimal", "starter", false);
+    draft.name = "my-service";
+    draft.runtime.auto_ports = true;
+    commands.clear();
+    $("notice").hidden = true;
+    guidedResult = false;
+    $("main").classList.remove("quick-complete");
+    quick.start(catalog, reset);
   }
   function jump(step) {
     if (mode !== "new" || saved || saving || step < 0 || step > 4) return;
@@ -1336,7 +1373,7 @@ import { compareBundles } from "./compare.js";
       queue.placeholder = replay ? "Off" : "messages-poison";
       queue.value = replay
         ? ""
-        : (r.settings["poison-queue"] ?? queue.placeholder);
+        : r.settings["poison-queue"] ?? queue.placeholder;
       queue.closest("label").querySelector(".hint").textContent =
         queueHint(replay);
     }
@@ -1399,7 +1436,8 @@ import { compareBundles } from "./compare.js";
     if (path.includes(".settings.")) showAttempts();
     if (index === 2) updateEndpoint(path);
     if (path === "name")
-      $("module").placeholder = el.value || "Defaults to service name";
+      $("module").placeholder =
+        defaultModule(catalog, el.value) || "Based on the service name";
     if (path.startsWith("routes.")) {
       const i = path.split(".")[1];
       $("diagram-" + i).innerHTML = diagram(draft.routes[i]);
@@ -1483,6 +1521,7 @@ import { compareBundles } from "./compare.js";
     const b = ev.target.closest("button[data-action]");
     if (!b || b.disabled || saving) return;
     const [act, id, num] = b.dataset.action.split(":");
+    if (act === "guided") return returnToGuide();
     if (act === "next") {
       // Flush a debounced edit before deciding whether to advance. A later
       // edit or explicit step change takes precedence over this click.
@@ -1509,6 +1548,7 @@ import { compareBundles } from "./compare.js";
     if (act === "library") return sharing.open(catalog.examples);
     if (act === "apply") return apply();
     if (act === "undo" && previous) {
+      if (previous.guided) return start(false);
       ({ draft, profile, tab } = previous);
       previous = undefined;
       resetImported();
@@ -1586,7 +1626,7 @@ import { compareBundles } from "./compare.js";
   });
   document.addEventListener("keydown", (ev) => {
     if ($("dialog").open || saving || !catalog) return;
-    if (ev.altKey && !ev.ctrlKey && /^[1-5]$/.test(ev.key)) {
+    if (!quick.active && ev.altKey && !ev.ctrlKey && /^[1-5]$/.test(ev.key)) {
       ev.preventDefault();
       jump(Number(ev.key) - 1);
     }
@@ -1598,7 +1638,7 @@ import { compareBundles } from "./compare.js";
     )
       return;
     if (ev.key === "?") guide();
-    if (ev.key === "/" && !$("findRoute").hidden) {
+    if (!quick.active && ev.key === "/" && !$("findRoute").hidden) {
       ev.preventDefault();
       findRoute();
     }
@@ -1612,7 +1652,7 @@ import { compareBundles } from "./compare.js";
       catalog = await call("catalog");
       if (catalog.no_motion) still(true);
       if (catalog.local) {
-        setDraft("inventory", "local", false);
+        setDraft("minimal", "starter", false);
         edit();
       } else {
         start();

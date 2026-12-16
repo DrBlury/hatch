@@ -83,7 +83,7 @@ func TestGitHubPreview(t *testing.T) {
 
 func TestGitHubAllowlist(t *testing.T) {
 	for _, name := range []string{".env", ".env.local", "data.db", "../hatch.yaml", "internal/.git/config.go", "credentials.txt", "handlers/key.pem", ".github/workflows/other.yml", "contracts/shipping/v1/other.proto", "contracts/shipping/v1/other.go"} {
-		if allowedGitHubPath(name) {
+		if scaffold.SourcePath(name) {
 			t.Errorf("accepted %s", name)
 		}
 	}
@@ -104,12 +104,12 @@ func TestGitHubAllowlist(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		plan, err := githubBaseline(p, generated)
+		plan, err := p.SourceFiles(generated)
 		if err != nil || len(plan)+1 != len(generated) || plan[".env"] != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		generated[".env.example"] = []byte("SESSION_KEY=do-not-share\n")
-		if _, err = githubBaseline(p, generated); err == nil {
+		if _, err = p.SourceFiles(generated); err == nil {
 			t.Fatalf("%s: allowed a non-blank secret", name)
 		}
 	}

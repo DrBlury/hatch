@@ -31,7 +31,7 @@ tasks:
     desc: Check formatting, modules, static analysis and race-enabled tests
     cmds:
       - |
-        files=$(gofmt -l cmd commands internal tools/banner)
+        files=$(gofmt -l cmd commands internal tools)
         if [ -n "$files" ]; then
           echo "$files"
           exit 1

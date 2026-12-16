@@ -1,0 +1,82 @@
+footer.wrap {
+  max-width: 1040px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+  border-top: 1px solid var(--stroke);
+  padding-block: 10px;
+}
+footer a,
+footer .link {
+  color: var(--quiet);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+footer .link {
+  padding-inline: 0;
+}
+footer a:is(:hover, :focus-visible) {
+  color: var(--accent);
+  text-decoration: underline;
+}
+#quick:not(:has(.q-body)) {
+  display: block;
+}
+#quick:not(:has(.q-body)) pre {
+  margin-top: 18px;
+}
+#modal .code h3 {
+  font-weight: 620;
+}
+#modal .code button {
+  padding-right: 1px;
+}
+#modal .code pre:focus {
+  outline: 2px solid var(--focus);
+}
+#modal .q-extra {
+  margin-top: 16px;
+}
+#modal .q-extra p {
+  font-size: 13px;
+  margin: 8px 0;
+}
+#run-local {
+  font-size: 14px;
+}
+#copy-message {
+  font-size: 13px;
+  color: var(--good);
+  margin-top: 10px;
+}
+#copy-message:empty {
+  display: none;
+}
+#licenses-text {
+  max-height: 48dvh;
+  margin-block: 12px;
+}
+#runner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 14px;
+}
+@media (max-width: 580px) {
+  #dialog {
+    padding: 17px;
+  }
+  #modal .code button {
+    padding-left: 0;
+  }
+  footer a,
+  footer .link {
+    font-size: 12px;
+  }
+  .q-list li {
+    min-width: 0;
+  }
+}

@@ -1,5 +1,6 @@
 // Start the real CLI with a private pipe. Invitations and credentials are
 // asserted in memory, never printed, persisted as traces or sent as query data.
+import { companion, guidedStart, originalService } from "./onboarding.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -556,6 +557,84 @@ async function editContract(p, click, ready, tag) {
   await ready();
 }
 
+// An application outside Hatch calls the generated sibling with its own
+// net/http code. Follow it in Live flow without copying an identifier.
+async function runCompanion(t, p, hatch, dir, allow) {
+  const cwd = join(dir, "repair-desk");
+  const bin = join(
+    cwd,
+    process.platform === "win32" ? "companion.exe" : "companion",
+  );
+  const links = await p
+    .locator(".service-links a")
+    .evaluateAll((anchors) => anchors.map((a) => a.href));
+  const api = new URL(links[0]).origin,
+    dashboard = new URL(links[1]).origin;
+  allow.add(api);
+  allow.add(dashboard);
+  const keys = generatedKeys(await readFile(join(cwd, ".env"), "utf8"));
+  execFileSync("go", ["build", "-mod=readonly", "-o", bin, "."], { cwd, env });
+  const running = child(bin, [], cwd);
+  t.after(running.close);
+  try {
+    await waitFor(async () => {
+      if (running.p.exitCode !== null) throw Error("companion exited");
+      return fetch(api + "/readyz", { signal: AbortSignal.timeout(1000) }).then(
+        async (r) => {
+          await r.text();
+          return r.ok;
+        },
+        () => false,
+      );
+    }, "companion did not start");
+    // Run the two commands under our control without evaluating shell text
+    // from either the site or the developer's module.
+    const sample = (
+      await p.locator("#form .code pre").nth(1).textContent()
+    ).split("\n")[1];
+    const args = sample.match(
+      /^hatch request POST (\/v2\/repairs) -i --data '([^']+)'$/,
+    );
+    assert.ok(args);
+    const out = execFileSync(
+      hatch,
+      ["request", "POST", args[1], "-i", "--data", args[2]],
+      { cwd, env, encoding: "utf8" },
+    );
+    assert.match(out, /202 Accepted/);
+    const id = execFileSync("go", ["run", "."], {
+      cwd: dir,
+      env: { ...env, LOCAL_API: api, LOCAL_KEY: keys.HATCH_API_TOKEN },
+      encoding: "utf8",
+      timeout: 60000,
+    }).trim();
+    assert.match(id, /^[A-Z0-9]{26}$/);
+    assert.ok(!out.includes(id));
+    await p.goto(links[1]);
+    await p.locator("#token").fill(keys.PROTOFLOW_OPERATIONS_READ_TOKEN);
+    await p.getByRole("button", { name: "Unlock", exact: true }).click();
+    await p.locator("#requests button").filter({ hasText: id }).press("Enter");
+    for (const topic of ["repairs.queue", "repairs.audit", "repairs.notify"])
+      await p.locator(".lane").filter({ hasText: topic }).waitFor();
+    assert.ok(!(await p.locator("body").innerText()).includes("lathe"));
+    await p.locator("#lock").click();
+    assert.equal(await p.locator("#requests button").count(), 0);
+    await p.goto(links[0]);
+    await p.locator("#fields").waitFor();
+    assert.equal(await p.locator("#path").textContent(), "/v2/repairs");
+    await p.getByLabel("hours", { exact: true }).fill("2");
+    await p.locator("#token").fill(keys.HATCH_API_TOKEN);
+    await p.locator("#send").click();
+    await p.locator("#status").filter({ hasText: "202" }).waitFor();
+    await p.locator("#token").fill("");
+    await p.goto(links[2]);
+    await p.locator("#filter").fill("repairs.queue");
+    await p.locator("#address").waitFor();
+  } finally {
+    await running.close();
+  }
+}
+
 function generatedKeys(raw) {
   return Object.fromEntries(
     [...raw.matchAll(/^([A-Z_]+)=([0-9a-f]{64})$/gm)].map(([, k, v]) => [k, v]),
@@ -615,7 +694,7 @@ export async function testStudio(t, browser, hatch, name, width) {
     );
   };
   await p.goto(studio.url);
-  await ready();
+  await p.locator("#q-name").waitFor();
   assert.ok(p.url() === studio.origin + "/", "invitation still in address bar");
   await capture(p, tag, "start");
   await p.locator("#theme").click();
@@ -623,6 +702,7 @@ export async function testStudio(t, browser, hatch, name, width) {
   await p.locator("#help").click();
   await p.locator("#dialog").waitFor();
   await p.keyboard.press("Escape");
+  await guidedStart(p, click, ready, (when) => capture(p, tag, when));
   await checkStudioChoices(p, click, ready);
   await click("library");
   const search = p.locator("#sampleQuery");
@@ -815,6 +895,11 @@ export async function testStudio(t, browser, hatch, name, width) {
   await ready();
   assert.ok(await p.locator("#notice").isHidden());
   assert.equal(await apiPort.inputValue(), "");
+  await p.locator("#local-start summary").click();
+  assert.match(await p.locator("#local-start").innerText(), /hatch exercise/);
+  await p.locator("#local-start summary").click();
+  assert.ok(await p.locator("#local-settings-sql-max-deliver").isHidden());
+  await p.locator("#more-settings summary").click();
   const delivery = p.locator("#local-settings-sql-max-deliver");
   await delivery.fill("17");
   await p
@@ -892,6 +977,15 @@ export async function testStudio(t, browser, hatch, name, width) {
     for (const value of allKeys)
       assert.ok(!body.includes(value), "credential returned to the browser");
   await clean();
+  const existing = join(temp, "facilities");
+  await mkdir(existing);
+  const verifyOriginal = await originalService(existing);
+  const other = await launchStudio(t, hatch, existing);
+  allow.add(other.origin);
+  await p.goto(other.url);
+  await companion(p, existing, hatch, live, (when) => capture(p, tag, when));
+  if (live) await runCompanion(t, p, hatch, existing, allow);
+  await verifyOriginal();
   if (live) await startDispatch(t, hatch, dir, p, allow, keys, tag);
   await clean();
 }

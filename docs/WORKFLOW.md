@@ -71,7 +71,7 @@ Choose **Open receipt**. The browser retries the read briefly when the consumer 
 
 ![Receipt for the same order with 3897 cents and matching request ID](../assets/receipt.png)
 
-Choose **Copy trace command** on a successful submission or matched receipt to query recent deliveries from the project directory. The copied command contains the original correlation ID. It uses the project’s local dashboard credential at execution time. Add `--follow` to [watch subsequent events](TRACE.md). The same ID works in **Live flow**. The browser’s code examples for curl, Python and Node.js omit request data by default. Review your input before including real data.
+Choose **Copy trace command** on a successful submission or matched receipt to query recent deliveries from the project directory. The copied command contains the original correlation ID. It uses the project’s local dashboard credential at execution time. Add `--follow` to [watch subsequent events](TRACE.md). The same ID works in **Live flow**. The browser’s client files for Go, curl, Python and Node.js omit request data by default. Review your input before including real data.
 
 Use the topic link to open **Events**. Select `orders.created` and follow the output to `orders.priced`. The event page shows the schema, example and linked HTTP operations. Copy a local command when the topic has a compatible consumer.
 

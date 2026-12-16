@@ -1,0 +1,909 @@
+import {
+  kinds,
+  readShape,
+  checkName,
+  checkPath,
+  boundError,
+} from "./blueprint.js";
+
+const goals = {
+  records: [
+    "Save and edit records",
+    "Create, list, read, update and delete items in one collection.",
+    "box",
+  ],
+  webhook: [
+    "Receive a webhook",
+    "Use JSON or an OpenAPI file from your app to process a POST request.",
+    "route",
+  ],
+  worker: [
+    "Process messages",
+    "Listen to one or more topics. Try your handler without a broker.",
+    "stack",
+  ],
+};
+const split = (value) => value.split(",").map((item) => item.trim());
+const field = (name = "", type = "string", required = true) => ({
+  name,
+  type,
+  required,
+  min: "",
+  max: "",
+});
+const defaults = (kind) => ({
+  kind,
+  name: "",
+  module: "",
+  path: "",
+  fields: [field(kind === "records" ? "title" : "message")],
+  topics: "",
+  forward: "",
+  keep: true,
+  bridge: true,
+  offline: false,
+});
+function slug(name) {
+  return name
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/\s+/g, "-")
+    .toLowerCase();
+}
+function defaultPath(name) {
+  return (["healthz", "readyz"].includes(name) ? "/api/" : "/") + name;
+}
+export function defaultModule(catalog, name) {
+  return catalog.reserved_modules.includes(name)
+    ? "example.com/" + name + "-service"
+    : name;
+}
+function addresses(state) {
+  const name = slug(state.name) || "my-service";
+  const path = state.path.trim() || defaultPath(name);
+  const inputs =
+    state.topics.trim() ||
+    name + (state.kind === "records" ? ".changed" : ".in");
+  return {
+    name,
+    path,
+    inputs,
+    outputs: state.forward.trim() ? split(state.forward) : [],
+  };
+}
+function signature(fields) {
+  return fields
+    .map(({ name, type, required, min, max }) =>
+      [
+        name.trim(),
+        type,
+        required ? "required" : "",
+        min.trim() ? "min=" + min.trim() : "",
+        max.trim() ? "max=" + max.trim() : "",
+      ]
+        .filter(Boolean)
+        .join(":"),
+    )
+    .join(",");
+}
+const workerPath = (topic) => "/events/" + topic;
+function project(state) {
+  const { name, path, inputs, outputs } = addresses(state);
+  const api = state.kind !== "worker" || state.bridge,
+    records = state.kind === "records";
+  const draft = {
+    starter: "minimal",
+    name,
+    module: state.module.trim(),
+    transport: "channel",
+    database: records && state.keep ? "sqlite" : "memory",
+    kv: "none",
+    tools: [],
+    features: { api, probes: api, dashboard: true },
+    offline: state.offline,
+    runtime: {
+      auth: api ? "bearer" : "none",
+      operations: "read",
+      auto_ports: true,
+      secrets: [],
+      ports: {},
+      settings: {},
+    },
+    routes: [],
+    inputs: [],
+    resources: [],
+    schemas: [],
+    endpoints: [],
+  };
+  if (state.kind === "worker" && state.bridge) {
+    // One static, authenticated endpoint per selected topic. Callers cannot
+    // choose an arbitrary destination or bypass the receiving handler.
+    draft.endpoints = split(inputs).map((topic, i) => ({
+      name: "Deliver" + (i + 1),
+      method: "post",
+      path: workerPath(topic),
+      request_body: true,
+      publish: topic,
+      summary: "Deliver a JSON object to " + topic,
+    }));
+  } else if (api) {
+    const row = {
+      name: records ? "Entry" : "Receive",
+      path,
+      properties: signature(state.fields),
+      publish: inputs,
+    };
+    draft[records ? "resources" : "inputs"].push(row);
+  }
+  draft.routes.push({
+    name: records ? "WatchChanges" : "Process",
+    type: "json",
+    consume: inputs,
+    publish: outputs.join(","),
+  });
+  outputs.forEach((topic, i) =>
+    draft.routes.push({
+      name: "Destination" + (i + 1),
+      type: "json",
+      consume: topic,
+      publish: "",
+    }),
+  );
+  return draft;
+}
+
+// A small first project and the full builder share the same preview and apply
+// requests. The server checks the exact plan again before creating any files.
+export function onboarding({
+  esc,
+  icon,
+  call,
+  dialog,
+  illustration,
+  library,
+  openRecipe,
+  advanced,
+  created,
+  settings,
+  portable,
+}) {
+  const $ = (id) => document.getElementById(id),
+    root = $("quick");
+  const btn = (action, text, css = "ghost", attrs = "") =>
+    `<button type="button" class="${css}" data-quick="${action}" ${attrs}>${text}</button>`;
+  let catalog,
+    state,
+    step,
+    draft,
+    plan,
+    busy = false,
+    shapeBackup,
+    selectedShapes,
+    revision = 0;
+  const label = (
+    id,
+    name,
+    value,
+    placeholder,
+    hint = "",
+    options = "",
+  ) => `<label class="q-label" for="${id}"><span class="label">${name}</span>
+ <input id="${id}" autocomplete="off" spellcheck="false" value="${esc(value)}" placeholder="${esc(placeholder)}" ${options}>
+ ${hint ? `<span class="hint">${hint}</span>` : ""}</label>`;
+  function entry() {
+    return `<p class="q-desc">${portable ? "Pick a job and give it a name. Download the Go source when you’re ready." : "Choose what it should do first. You can change the stack later."}</p>
+  ${catalog.existing_module ? `<div class="q-module">${icon("folder")}<p><b>Go module found in ${esc(catalog.folder)}/</b><br>Build a separate service in a new subfolder. Your current code stays in place. You can reuse the fields from an existing request.</p></div>` : ""}
+  <div class="q-goals" role="group" aria-label="What should the service do?">
+  ${Object.entries(goals)
+    .map(([id, [title, body, symbol]]) =>
+      btn(
+        "goal:" + id,
+        `<span class="icon-tile">${icon(symbol)}</span><span><b>${title}</b><small>${body}</small></span><span class="radio"></span>`,
+        "option",
+        `aria-pressed="${id === state.kind}"`,
+      ),
+    )
+    .join("")}
+  </div>
+  <div class="q-naming">
+  ${label("q-name", "Service name", state.name, "e.g. Repair desk", `<span id="q-destination"></span>`, 'maxlength="100" required aria-describedby="q-destination"')}
+  </div>`;
+  }
+  function rows() {
+    return state.fields
+      .map((f, i) => {
+        const bounded = !["object", "boolean"].includes(f.type),
+          boundLabel =
+            f.type === "string"
+              ? "characters"
+              : f.type === "array"
+                ? "items"
+                : "value";
+        const caption =
+          f.min || f.max
+            ? [f.min || "Any", f.max || "Any"].map(esc).join(" to ")
+            : "Add limits";
+        return `<div class="q-row" data-row="${i}">
+    <div class="q-grid">${label("f-name-" + i, "Field name", f.name, "e.g. priority", "", `aria-label="Field ${i + 1} name" maxlength="80"`)}
+    <label class="q-label"><span class="label">Type</span>
+    <select id="f-type-${i}" aria-label="Field ${i + 1} type">${Object.entries(
+      kinds,
+    )
+      .map(
+        ([id, text]) =>
+          `<option value="${id}" ${f.type === id ? "selected" : ""}>${text}</option>`,
+      )
+      .join("")}</select></label>
+    <label class="q-check"><input id="f-required-${i}" type="checkbox" ${f.required ? "checked" : ""} aria-label="Field ${i + 1} required">Required</label>
+    ${btn("remove:" + i, icon("x"), "icon", `title="Remove field" aria-label="Remove field ${i + 1}" ${state.fields.length < 2 ? "disabled" : ""}`)}
+    </div>
+    ${
+      bounded
+        ? `<details class="q-limits" ${f.min || f.max ? "open" : ""}><summary>${caption}</summary>
+    <div class="fields">
+    ${label("f-min-" + i, "Minimum " + boundLabel, f.min, "No minimum", "", "maxlength=30")}
+    ${label("f-max-" + i, "Maximum " + boundLabel, f.max, "No maximum", "", "maxlength=30")}
+    </div></details>`
+        : ""
+    }
+    </div>`;
+      })
+      .join("");
+  }
+  function routing() {
+    const worker = state.kind === "worker",
+      rec = state.kind === "records";
+    const { name } = addresses(state);
+    const path = label(
+      "q-path",
+      rec ? "Collection path" : "POST path",
+      state.path,
+      defaultPath(name),
+      "Starts with /. Leave it blank for the suggested path.",
+      'maxlength="160"',
+    );
+    const topics = label(
+      "q-topics",
+      worker ? "Listen to" : "Message topic",
+      state.topics,
+      name + (rec ? ".changed" : ".in"),
+      worker
+        ? "Use one topic, or separate several with commas. Each starts a separate delivery."
+        : "The HTTP route and its handler will use this name together.",
+      'maxlength="1500"',
+    );
+    const forward = label(
+      "q-forward",
+      "Forward a copy to",
+      state.forward,
+      "e.g. repairs.audit, repairs.notify",
+      "Optional. Each destination gets its own logging handler. Use commas for multiple topics.",
+      'maxlength="1500"',
+    );
+    const more = `<details class="q-extra" id="q-extra">
+  <summary>${worker ? (portable ? "Set the Go module path" : "Set a module or build offline") : portable ? "Change topics or Go module" : "Change topics, module or build options"}</summary>
+  ${worker ? "" : topics + forward}
+  ${label("q-module", "Go module path", state.module, defaultModule(catalog, name), "Optional. Use the import path of the new module, such as example.org/team/my-service.", 'maxlength="190"')}
+  ${portable ? "" : `<label class="q-check"><input id="q-offline" type="checkbox" ${state.offline ? "checked" : ""}>Skip downloading Go dependencies for now</label>`}</details>`;
+    if (worker)
+      return `<p class="q-desc">Name the topics that start your handler. Keep the suggestions for a local test.</p>
+    <div class="panel q-worker">${topics}${forward}
+    <div class="q-storage"><label class="q-check"><input id="q-bridge" type="checkbox" ${state.bridge ? "checked" : ""} aria-describedby="q-bridge-help">Let other apps send JSON over HTTP</label>
+    <p id="q-bridge-help" class="hint"></p></div>
+    <p class="q-tip"><b>Already using a broker?</b> ${portable ? "The ZIP starts with a local channel. For a shared transport, open its hatch.yaml in Hatch Studio." : "Pick a shared transport in the full builder to subscribe to an existing queue."}</p></div>${more}`;
+    return `<p class="q-desc">${rec ? "Choose what each saved record contains." : "Describe the JSON your service should receive."} Keep the suggested field or use JSON, cURL or OpenAPI from an app.</p>
+   <div class="panel q-editor">${path}
+   <div class="row"><h2>Fields</h2>${btn("import", icon("file") + "Use my request", "link")}</div>
+   ${shapeBackup ? `<div class="q-loaded row"><span>Fields loaded. Review their types and required status.</span>${btn("restore", "Undo", "link")}</div>` : ""}
+   <div id="q-rows">${rows()}</div>
+   ${btn("add", icon("plus") + "Add field", "link", state.fields.length >= 32 ? "disabled" : "")}
+   ${
+     rec
+       ? `<div class="q-storage"><label class="q-check"><input id="q-keep" type="checkbox" ${state.keep ? "checked" : ""}>Keep records after restart</label>
+   <span id="q-storage" class="hint"></span></div>`
+       : ""
+   }
+   </div>${more}`;
+  }
+  function summary() {
+    const { name, path, inputs, outputs } = addresses(state),
+      records = state.kind === "records",
+      api = state.kind !== "worker";
+    const item = (k, v) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`;
+    const source = api
+      ? "POST " + path
+      : state.bridge
+        ? "POST " + workerPath(split(inputs)[0])
+        : inputs;
+    const what = records
+      ? "Save a record, then publish the change."
+      : api
+        ? "Accept JSON and publish a message."
+        : state.bridge
+          ? "Each input topic gets a protected POST route."
+          : "Test any input with a JSON message in isolation.";
+    $("q-summary").innerHTML =
+      `<div class="q-badge">${icon(goals[state.kind][2])}${goals[state.kind][0]}</div>
+  <div class="preview-name">${esc(name)}</div>
+  <div class="preview-code">${esc(source)}</div>
+  <dl>${item("First step", records ? "Save a record" : api ? "Accept JSON" : "Send an event")}
+  ${api ? item("Fields", state.fields.length) : item("Input topics", split(inputs).length)}
+  ${item("Handlers", 1 + outputs.length)}
+  ${item("Storage", records ? (state.keep ? "SQLite" : "In memory") : "No database server")}</dl>`;
+    $("q-what").textContent =
+      what +
+      " " +
+      (outputs.length
+        ? "Each destination has its own logging handler."
+        : "A Go handler logs each delivery.");
+    if ($("q-destination"))
+      $("q-destination").textContent = state.name.trim()
+        ? portable
+          ? "Download · " + name + ".zip"
+          : "New folder · " + catalog.folder + "/" + name + "/"
+        : "Use a short name. Spaces become hyphens in the folder name.";
+    if ($("q-bridge-help")) {
+      $("q-bridge-help").textContent = state.bridge
+        ? "A separate route per topic, starting with POST " +
+          workerPath(split(inputs)[0]) +
+          ". Requires the local bearer key."
+        : "API off. Use hatch try for an isolated test. The in-process channel cannot receive messages from other services.";
+    }
+    if ($("q-storage"))
+      $("q-storage").textContent = state.keep
+        ? "SQLite stores records on disk. Requires Go, CGO and a C compiler."
+        : "In-memory records disappear when you stop the service.";
+  }
+  function review() {
+    const { path, inputs, outputs } = addresses(state),
+      worker = state.kind === "worker",
+      records = state.kind === "records";
+    const http = draft.features.api;
+    return `<p class="q-desc">Check what the service will do. You can try it locally before connecting any external systems.</p>
+   <div class="panel q-review">
+   <h2>${icon("folder")}${portable ? esc(draft.name) + ".zip" : esc(catalog.folder) + "/" + esc(draft.name) + "/"}</h2>
+   <p class="sub">${portable ? `${plan.files.length} files including the Go module, dependency checksums and tests. The first run downloads dependencies and creates local credentials.` : `Create ${plan.files.length} files in a new directory. ${state.offline ? "Install Go dependencies later." : "Hatch will download Go dependencies as needed."}`}</p>
+   <ol class="q-list">
+    <li><div><b>${worker ? "Receive JSON" : records ? "Create a record" : "Accept a request"}</b>
+    <p>${
+      worker
+        ? http
+          ? `POST any JSON object to one protected route to start a delivery. Each route publishes to its matching topic.`
+          : `Each of these topics starts the handler independently. <code>${esc(inputs)}</code>`
+        : `<code>POST ${esc(path)}</code>${records ? " creates a record. Use GET to list records or read one by ID." : " validates the request. HTTP 202 means the message was accepted."}`
+    }</p>
+     ${worker ? (http ? `<div class="q-tags">${draft.endpoints.map((e) => `<span>POST ${esc(e.path)}</span>`).join("")}</div>` : "") : `<div class="q-tags">${state.fields.map((f) => `<span>${esc(f.name.trim())} · ${kinds[f.type]}${f.required ? "" : " · optional"}</span>`).join("")}</div>`}</div></li>
+    <li><div><b>${outputs.length ? "Route to " + outputs.length + " destinations" : "Run a background handler"}</b>
+      <p>${worker ? "The local transport stays inside the process." : `An in-process message on <code>${esc(inputs)}</code> triggers the handler.`}
+       ${outputs.length ? `It forwards a copy to <code>${esc(outputs.join(", "))}</code>.` : ""} The generated handlers log deliveries. Add your business logic in <code>internal/usecase</code>.</p></div></li>
+    <li><div><b>Run locally</b><p>${plan.cgo ? "Go, CGO and a C compiler" : "Go"} · no Docker. Hatch checks for free ports ${portable ? "on local setup" : "when it creates the service"}. It generates ${http ? "separate API and dashboard read keys" : "a read key for the dashboard"} in the private <code>.env</code>.</p></div></li>
+   </ol></div>
+   <details class="q-extra"><summary>Preview the first test</summary><p class="sub">After creation, run this from the new folder${http ? " with the service running." : "."}</p><pre>${esc(http ? plan.request : plan.sample)}</pre></details>`;
+  }
+  function draw(focus = true) {
+    const worker = state.kind === "worker";
+    const titles = [
+      "Start your own service",
+      worker
+        ? "Connect your topics"
+        : state.kind === "records"
+          ? "Define a record"
+          : "Define a request",
+      "Review your service",
+    ];
+    const next =
+      step === 0
+        ? worker
+          ? "Choose topics"
+          : "Choose fields"
+        : step === 1
+          ? "Review service"
+          : portable
+            ? "Download ZIP"
+            : "Create service";
+    root.innerHTML = `<div class="q-body">
+   <div class="q-actions row">
+    <span class="q-steps" aria-label="Step ${step + 1} of 3"><span>${String(step + 1).padStart(2, "0")} / 03</span>${[0, 1, 2].map((n) => `<i class="${n <= step ? "active" : ""}"></i>`).join("")}</span>
+    ${portable ? btn("help", icon("terminal") + "How to run", "link") : btn("advanced", icon("settings") + "Full builder", "link")}
+   </div>
+   <h1 id="q-heading" tabindex="-1">${titles[step]}</h1>
+   ${step === 0 ? entry() : step === 1 ? routing() : review()}
+   <div id="q-issue" role="alert" hidden></div>
+   <div class="actions">
+     ${step ? btn("back", icon("left") + "Back", "link") : `<span class="q-hint">${icon("lock")}${portable ? "Built in this tab. No uploads." : "Nothing is written until you confirm."}</span>`}
+     ${btn("next", next + icon(portable && step === 2 ? "download" : "right"), "primary", 'id="q-next"')}
+   </div>
+   ${portable && step === 2 ? `<div class="q-secondary">${btn("recipe", icon("file") + "Save hatch.yaml for Studio", "link")}</div>` : ""}
+   ${step === 0 && !portable ? `<div class="q-secondary">${btn("library", icon("stack") + "Browse examples", "link")}${btn("open", icon("folder") + "Open recipe or ZIP", "link")}${catalog.local ? btn("settings", "Local settings", "link") : ""}</div>` : ""}
+   </div>
+   <aside class="q-rail" aria-label="Your service">
+    <div class="preview"><div class="row"><span class="eyebrow">${icon("stack")}Your service</span><span class="pill">Local</span></div>
+    ${illustration}<div id="q-summary"></div></div>
+    <p id="q-what"></p>
+    <div class="q-more">${icon("settings")}<p>${portable ? "Need a broker, another database or extra routes? Open hatch.yaml in Hatch Studio to customize your service." : "Need a broker, database or extra routes? Open the full builder to customize these choices."}</p></div>
+   </aside>`;
+    summary();
+    document.title = titles[step] + (portable ? " · Hatch" : " · Hatch Studio");
+    if (focus) {
+      $("q-heading").focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+  }
+  function read() {
+    if ($("q-name")) state.name = $("q-name").value;
+    if (step !== 1) return;
+    for (const key of ["path", "topics", "forward", "module"])
+      if ($("q-" + key)) state[key] = $("q-" + key).value;
+    for (const key of ["keep", "offline", "bridge"])
+      if ($("q-" + key)) state[key] = $("q-" + key).checked;
+    if (state.kind !== "worker")
+      state.fields = state.fields.map((old, i) => {
+        const type = $("f-type-" + i).value;
+        return {
+          name: $("f-name-" + i).value,
+          required: $("f-required-" + i).checked,
+          type,
+          min: old.type === type ? $("f-min-" + i)?.value ?? "" : "",
+          max: old.type === type ? $("f-max-" + i)?.value ?? "" : "",
+        };
+      });
+  }
+  function clear() {
+    const target = $("q-issue");
+    target.hidden = true;
+    target.textContent = "";
+    $("q-inline-error")?.remove();
+    root.querySelectorAll("[aria-invalid]").forEach((field) => {
+      field.removeAttribute("aria-invalid");
+      field.removeAttribute("aria-errormessage");
+    });
+  }
+  function problem(message, id) {
+    const target = $("q-issue"),
+      input = $(id);
+    target.textContent = message;
+    target.hidden = false;
+    target.classList.remove("q-sr");
+    if (input) {
+      const details = input.closest("details");
+      if (details) details.open = true;
+      const inline = document.createElement("span");
+      inline.textContent = message;
+      inline.id = "q-inline-error";
+      inline.setAttribute("aria-hidden", "true");
+      input.after(inline);
+      target.classList.add("q-sr");
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-errormessage", "q-issue");
+      input.focus({ preventScroll: true });
+      input.scrollIntoView({ block: "center" });
+    } else target.scrollIntoView({ block: "nearest" });
+    return false;
+  }
+  function validate() {
+    const { name, path, inputs, outputs } = addresses(state);
+    if (!state.name.trim())
+      return problem("Give the service a name, such as Repair desk.", "q-name");
+    if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(name))
+      return problem(
+        "Use letters A–Z, digits, spaces, hyphens or underscores. Start with a letter or digit and keep the folder name within 63 characters.",
+        "q-name",
+      );
+    if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name))
+      return problem(
+        "This folder name is reserved on Windows. Try " + name + "-service.",
+        "q-name",
+      );
+    if (step === 0) return true;
+    if (state.kind !== "worker") {
+      if (!checkPath(path))
+        return problem(
+          "Use a path like /repairs. Leave out the host, query and trailing slash.",
+          "q-path",
+        );
+      const used = new Set();
+      for (const [i, f] of state.fields.entries()) {
+        const key = f.name.trim();
+        const error = checkName(key);
+        if (error || used.has(key))
+          return problem(
+            error ||
+              "This field is already used. Give each field a different name.",
+            "f-name-" + i,
+          );
+        used.add(key);
+        for (const bound of ["min", "max"]) {
+          const value = f[bound].trim();
+          if (!value) continue;
+          const error = boundError(f.type, bound, value);
+          if (error) return problem(error, "f-" + bound + "-" + i);
+        }
+        if (f.min.trim() && f.max.trim() && Number(f.min) > Number(f.max))
+          return problem("Maximum must be at least the minimum.", "f-max-" + i);
+      }
+    }
+    const seen = new Set(),
+      sources = split(inputs);
+    if (state.kind === "worker" && state.bridge && sources.length > 32)
+      return problem(
+        "Use up to 32 HTTP inputs, or turn off HTTP to test up to 64 topics.",
+        "q-topics",
+      );
+    if (state.kind !== "worker" && sources.length > 1)
+      return problem(
+        "Use one input topic for this route. You can forward to several destinations below.",
+        "q-topics",
+      );
+    for (const [list, id, max] of [
+      [sources, "q-topics", 64],
+      [outputs, "q-forward", 31],
+    ]) {
+      if (list.length > max)
+        return problem("Use up to " + max + " topics here.", id);
+      for (const topic of list) {
+        if (!/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/.test(topic))
+          return problem(
+            "Use names like repairs.new. Separate multiple topics with commas.",
+            id,
+          );
+        if (
+          state.kind === "worker" &&
+          state.bridge &&
+          id === "q-topics" &&
+          !checkPath(workerPath(topic))
+        )
+          return problem(
+            "Use up to 152 characters per topic for HTTP delivery.",
+            id,
+          );
+        if (seen.has(topic))
+          return problem(
+            "Use each topic only once. An input cannot also be its own destination.",
+            id,
+          );
+        seen.add(topic);
+      }
+    }
+    return true;
+  }
+
+  function pickFields() {
+    dialog(
+      "Start from your own request",
+      `<div id="q-import">
+    <div id="q-paste"><p>Paste a JSON object or a cURL POST, or open an OpenAPI 3 file (JSON or YAML). Use test data. Remove credentials first.</p>
+    <div class="q-file"><label class="label" for="q-source">Request or OpenAPI document</label>
+    <button class="link" id="q-choose" type="button">${icon("folder")}Open file</button>
+    <input type="file" id="q-file" accept=".json,.yml,.yaml,application/json,application/yaml,text/yaml" hidden></div>
+    <textarea id="q-source" spellcheck="false" autocomplete="off" placeholder='{"machine":"Press 7","hours":2,"urgent":false}'></textarea>
+    <p class="hint">Only field names, types, required flags, supported limits and the chosen path go into the plan. Sample values stay in this tab.</p>
+    <button type="button" class="primary" id="q-inspect">Review fields ${icon("right")}</button>
+    <div id="q-failed" role="alert" hidden></div></div>
+    <button class="link" id="q-edit-source" type="button" hidden>${icon("left")}Edit request or change file</button>
+    <div id="q-choices" hidden></div>
+  </div>`,
+    );
+    const paste = $("q-paste"),
+      edit = $("q-edit-source"),
+      source = $("q-source"),
+      choose = $("q-choose"),
+      file = $("q-file"),
+      choices = $("q-choices"),
+      error = $("q-failed"),
+      inspect = $("q-inspect");
+    function reset() {
+      revision++;
+      selectedShapes = null;
+      choices.hidden = true;
+      choices.replaceChildren();
+      error.textContent = "";
+      error.hidden = true;
+      paste.hidden = false;
+      edit.hidden = true;
+      choose.disabled = false;
+    }
+    function failed(message) {
+      error.textContent = message;
+      error.hidden = false;
+      error.scrollIntoView({ block: "nearest" });
+    }
+    edit.onclick = () => {
+      reset();
+      source.focus();
+    };
+    source.oninput = reset;
+    $("dialog").addEventListener(
+      "close",
+      () => {
+        reset();
+        source.value = "";
+        file.value = "";
+        if ($("q-import")?.contains(source)) $("modal").replaceChildren();
+      },
+      { once: true },
+    );
+    function showChoice(index) {
+      const picked = selectedShapes[index];
+      const message = picked.example
+        ? (picked.path
+            ? `Use POST ${esc(picked.path)}. The command stays in this tab and never runs. `
+            : "") +
+          "Every example field starts as required. You can uncheck any of them next."
+        : `This also sets the ${state.kind === "records" ? "collection" : "request"} path. Check required fields and limits before you create the service.`;
+      $("q-shape").innerHTML =
+        `<h3>${picked.fields.length} field${picked.fields.length === 1 ? "" : "s"} to review</h3>
+      <div class="q-tags">${picked.fields.map((f) => `<span>${esc(f.name)} · ${kinds[f.type]}${f.required ? "" : " · optional"}</span>`).join("")}</div>
+      <p class="sub">${message} The editor replaces your current fields. You can undo that change.</p>
+      <p class="hint">Sample values stay in this tab. The new service checks only these top-level fields. Review nested objects, formats, access and business logic separately.</p>
+      <button type="button" class="primary" id="q-use">Use these fields ${icon("check")}</button>`;
+      $("q-use").onclick = () => {
+        shapeBackup = { path: state.path, fields: state.fields };
+        state.fields = picked.fields;
+        if (picked.path) state.path = picked.path;
+        $("dialog").close();
+        draw(false);
+        $("f-name-0").focus();
+      };
+    }
+    function inspectSource() {
+      reset();
+      try {
+        selectedShapes = readShape(source.value);
+      } catch (err) {
+        failed(err.message);
+        return;
+      }
+      const valid = selectedShapes.findIndex((choice) => !choice.error);
+      choices.hidden = false;
+      paste.hidden = true;
+      edit.hidden = false;
+      choices.innerHTML = `${
+        selectedShapes[0].example
+          ? ""
+          : `<label class="q-label"><span class="label">Choose a POST route</span>
+      <select id="q-operation">${selectedShapes.map((s, i) => `<option value="${i}" ${s.error ? "disabled" : ""} ${i === valid ? "selected" : ""}>POST ${esc(s.path)}${s.error ? " · unavailable" : ""}</option>`).join("")}</select></label>
+      ${
+        selectedShapes.some((s) => s.error)
+          ? `<details><summary>Why are some routes unavailable?</summary>${selectedShapes
+              .filter((s) => s.error)
+              .map(
+                (s) => `<p><code>${esc(s.path)}</code> · ${esc(s.error)}</p>`,
+              )
+              .join("")}</details>`
+          : ""
+      }`
+      }
+      <div id="q-shape"></div>`;
+      const operation = $("q-operation");
+      if (operation)
+        operation.onchange = () => showChoice(Number(operation.value));
+      showChoice(valid);
+      (operation || $("q-use")).focus({ preventScroll: true });
+      choices.scrollIntoView({ block: "nearest" });
+    }
+    choose.onclick = () => file.click();
+    file.onchange = async () => {
+      const chosen = file.files[0];
+      if (!chosen) return;
+      reset();
+      file.value = "";
+      source.value = "";
+      if (chosen.size > 512 * 1024)
+        return failed("Choose a file up to 512 KB.");
+      choose.disabled = true;
+      const start = revision;
+      try {
+        const data = await chosen.text();
+        if (revision !== start) return;
+        source.value = data;
+        inspectSource();
+      } catch {
+        if (revision === start) {
+          reset();
+          failed("Could not read the file. Try pasting the request instead.");
+        }
+      }
+    };
+    inspect.onclick = inspectSource;
+    source.focus();
+  }
+
+  function report(result) {
+    const issue = result.issue || "Review your choices and try again.";
+    let field = result.invalid;
+    if (field === "name") {
+      step = 0;
+      draw();
+      return problem(issue, "q-name");
+    }
+    if (step === 2) {
+      step = 1;
+      draw();
+    }
+    if (field === "module") return problem(issue, "q-module");
+    const prop = state.fields.findIndex((f) =>
+      issue.includes("property " + f.name.trim() + ":"),
+    );
+    if (prop >= 0)
+      return problem(
+        issue,
+        "f-" +
+          (issue.includes("max")
+            ? "max"
+            : issue.includes("min")
+              ? "min"
+              : "name") +
+          "-" +
+          prop,
+      );
+    if (/topic/.test(issue)) return problem(issue, "q-topics");
+    if (/path|route/.test(issue) && $("q-path"))
+      return problem(issue, "q-path");
+    return problem(issue);
+  }
+  async function next() {
+    if (busy || !validate()) return;
+    if (step === 0) {
+      step = 1;
+      draw();
+      return;
+    }
+    const apply = step === 2;
+    if (apply && portable) return portable.save(draft, plan);
+    if (!apply) draft = project(state);
+    busy = true;
+    root.inert = true;
+    $("q-next").textContent = apply ? "Creating service…" : "Checking service…";
+    $("q-progress").textContent = $("q-next").textContent;
+    let result;
+    try {
+      result = await call(
+        apply ? "apply" : "preview",
+        apply ? { create: draft, review: plan.review } : { create: draft },
+      );
+    } catch (err) {
+      result = { issue: err.message };
+    } finally {
+      root.inert = false;
+      busy = false;
+      $("q-next").innerHTML =
+        (apply ? "Create service" : "Review service") + icon("right");
+      $("q-progress").textContent = "";
+    }
+    if (
+      result.issue ||
+      !(apply
+        ? result.saved
+        : portable
+          ? result.archive?.length
+          : result.review)
+    )
+      return report(result);
+    if (apply) return created(draft, result);
+    plan = result;
+    step = 2;
+    draw();
+  }
+  root.addEventListener("input", (ev) => {
+    if (busy) return;
+    read();
+    clear();
+    summary();
+    const id = ev.target.id;
+    if (id.startsWith("f-type-")) {
+      const index = Number(id.slice(7));
+      const row = ev.target.closest(".q-row");
+      const tpl = document.createElement("template");
+      tpl.innerHTML = rows();
+      row.replaceWith(tpl.content.querySelector('[data-row="' + index + '"]'));
+      $(id).focus({ preventScroll: true });
+    }
+  });
+  root.addEventListener("keydown", (ev) => {
+    if (
+      ev.key === "Enter" &&
+      !ev.isComposing &&
+      !ev.repeat &&
+      ev.target.id === "q-name"
+    ) {
+      ev.preventDefault();
+      $("q-next").click();
+    }
+  });
+  root.addEventListener("click", (ev) => {
+    const button = ev.target.closest("button[data-quick]");
+    if (!button || button.disabled || busy) return;
+    const [action, id] = button.dataset.quick.split(":");
+    clear();
+    read();
+    if (action === "goal") {
+      if (state.kind === id) return;
+      const prior = defaults(state.kind);
+      if (
+        !shapeBackup &&
+        state.fields.length === 1 &&
+        signature(state.fields) === signature(prior.fields)
+      )
+        state.fields = defaults(id).fields;
+      state.kind = id;
+      draw(false);
+      root
+        .querySelector('[data-quick="goal:' + id + '"]')
+        .focus({ preventScroll: true });
+    } else if (action === "next") next();
+    else if (action === "back") {
+      step--;
+      draw();
+    } else if (action === "help") portable.help();
+    else if (action === "recipe") portable.recipe(plan);
+    else if (action === "library") library();
+    else if (action === "open") openRecipe();
+    else if (action === "advanced") {
+      if (!state.name.trim() && step === 0) return advanced(null, 0);
+      if (!validate()) return;
+      advanced(project(state), step === 0 ? 0 : 1);
+    } else if (action === "settings") settings();
+    else if (action === "import") pickFields();
+    else if (action === "restore") {
+      Object.assign(state, shapeBackup);
+      shapeBackup = null;
+      draw(false);
+      $("f-name-0").focus();
+    } else if (action === "add" || action === "remove") {
+      if (action === "add") state.fields.push(field());
+      else state.fields.splice(Number(id), 1);
+      const more = $("q-extra").open;
+      const expanded = Array.from(
+        root.querySelectorAll(".q-limits[open]"),
+        (el) => Number(el.closest(".q-row").dataset.row),
+      );
+      draw(false);
+      $("q-extra").open = more;
+      for (const i of expanded) {
+        if (i === Number(id)) continue;
+        const prior = root.querySelector(
+          '[data-row="' + (i > Number(id) ? i - 1 : i) + '"] .q-limits',
+        );
+        if (prior) prior.open = true;
+      }
+      $(
+        "f-name-" +
+          (action === "add"
+            ? state.fields.length - 1
+            : Math.min(Number(id), state.fields.length - 1)),
+      ).focus();
+    }
+  });
+
+  function show(active) {
+    $("main").classList.toggle("guided", active);
+    if (portable) {
+      root.hidden = !active;
+      return;
+    }
+    for (const name of ["nav", "center", "rail"]) $(name).hidden = active;
+    root.hidden = !active;
+    if (active) {
+      for (const name of ["nav", "form", "rail", "actions"])
+        $(name).replaceChildren();
+    } else root.replaceChildren();
+  }
+  return {
+    get active() {
+      return !root.hidden;
+    },
+    start(data, reset = true) {
+      catalog = data;
+      if (reset || !state) {
+        state = defaults("records");
+        step = 0;
+        shapeBackup = plan = draft = null;
+      }
+      show(true);
+      draw();
+    },
+    hide() {
+      if (!root.hidden) show(false);
+    },
+  };
+}

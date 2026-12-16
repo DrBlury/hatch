@@ -1,0 +1,140 @@
+import { onboarding } from "../../internal/studio/web/onboarding.js";
+import {
+  esc,
+  icon,
+  illustration,
+  dialog,
+  installControls,
+} from "../../internal/studio/web/visuals.js";
+
+const $ = (id) => document.getElementById(id);
+installControls();
+const go = "go run github.com/drblury/hatch/cmd/hatch@main";
+const unavailable =
+  "This browser couldn’t run the local generator. Use a recent browser with WebAssembly or open How to run for local Studio.";
+function render(_action, { create }) {
+  return new Promise((resolve) => {
+    let worker, timer;
+    const finish = (result) => {
+      clearTimeout(timer);
+      worker?.terminate();
+      resolve(result);
+    };
+    const fail = () => finish({ issue: unavailable });
+    try {
+      // A file opened from disk has an opaque origin in some browsers.
+      // Use a fixed, bundled worker URL. Uploaded data is never part of it.
+      worker = new Worker(
+        "data:text/javascript;charset=utf-8," +
+          encodeURIComponent(STARTER_WORKER),
+      );
+      worker.onerror = fail;
+      worker.onmessageerror = fail;
+      worker.onmessage = ({ data }) => {
+        if (data.failed) return fail();
+        if (data.issue) return finish({ issue: data.issue });
+        const plan = JSON.parse(data.plan);
+        finish({ ...plan, archive: data.archive });
+      };
+      timer = setTimeout(fail, 60000);
+      worker.postMessage({
+        engine: $("runtime").textContent,
+        draft: JSON.stringify(create),
+      });
+    } catch {
+      fail();
+    }
+  });
+}
+function download(file, body, type) {
+  const a = document.createElement("a");
+  a.download = file;
+  a.href = URL.createObjectURL(new Blob([body], { type }));
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+function command(title, id) {
+  return `<section class="code"><div class="row"><h3>${title}</h3>
+ <button type="button" class="link" data-copy="${id}" aria-label="Copy ${title.toLowerCase()}">${icon("copy")}Copy</button></div>
+ <pre tabindex="0" id="${id}"></pre></section>`;
+}
+function copyButtons() {
+  for (const button of $("modal").querySelectorAll("[data-copy]")) {
+    button.onclick = async () => {
+      const code = $(button.dataset.copy),
+        status = $("copy-message");
+      status.textContent = "";
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        status.textContent = "Copied. Paste into your terminal.";
+        button.innerHTML = icon("check") + "Copied";
+        setTimeout(() => (button.innerHTML = icon("copy") + "Copy"), 2000);
+      } catch {
+        code.focus();
+        const selection = getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        status.textContent = "Text selected. Use your device’s Copy command.";
+      }
+    };
+  }
+}
+function help() {
+  dialog(
+    "How to run your service",
+    `<p>Give it a name, choose fields or topics and download the ZIP. Open the extracted folder containing <code>go.mod</code>. The download includes tests and instructions for your own service.</p>
+ <p>Use Go 1.26 or later. SQLite also needs a C compiler and CGO. Uncheck <b>Keep records after restart</b> for a memory-only service.</p>
+ <p>Need a different database, broker or more routes? Run the full Studio in a folder where you want to create a project. You can open a saved <code>hatch.yaml</code> there.</p>
+ ${command("Open local Studio", "launch-studio")}
+ <div id="copy-message" role="status"></div>`,
+  );
+  $("launch-studio").textContent = go + " studio";
+  copyButtons();
+}
+function save(draft, plan) {
+  download(plan.name + ".zip", plan.archive, "application/zip");
+  const api = draft.features.api;
+  const first = api ? plan.request : plan.sample;
+  dialog(
+    "Run " + plan.name,
+    `<p>Extract <b>${esc(plan.name)}.zip</b>. Open a terminal in the folder with <code>go.mod</code>. Use Go 1.26+${plan.cgo ? ", CGO and a C compiler" : ""}.</p>
+ <label id="runner" class="q-check"><input id="installed" type="checkbox">I have Hatch installed</label>
+ ${command("Start the service", "run-local")}
+ <p>Go downloads dependencies. Hatch picks free ports and creates private keys in <code>.env</code>. Keep this file local. Press <kbd>q</kbd> in the console to stop.</p>
+ ${first ? command(api ? "Send the first request" : "Test the handler", "run-test") : ""}
+ ${first ? `<p>Open a second terminal in the same folder ${api ? "when the service is ready. This command uses your local API key." : "to run an isolated test. It won’t appear in the running dashboard."}</p>` : ""}
+ <div id="copy-message" role="status"></div>
+ <details class="q-extra"><summary>Where do I go next?</summary>
+ <p>Use <kbd>Tab</kbd> in the dev console to find your local addresses. ${api ? "In the API explorer, use HATCH_API_TOKEN from .env for application requests. In Live flow, use PROTOFLOW_OPERATIONS_READ_TOKEN from the same file to follow a recent request." : "Use PROTOFLOW_OPERATIONS_READ_TOKEN from .env in the dashboard. The default worker uses an in-process channel."}</p>
+ <p>Start editing in <code>internal/usecase</code>. See <code>README.md</code> for local settings and tests. The ZIP includes <code>go.sum</code> and a GitHub Actions workflow.</p>
+ <p>Inside a separate Go workspace, add the module to that workspace or use <code>GOWORK=off</code> for standalone commands.</p></details>`,
+  );
+  const commands = () => {
+    const cli = $("installed").checked ? "hatch" : go;
+    $("run-local").textContent = cli + " dev";
+    if (first) $("run-test").textContent = first.replace(/^hatch /, cli + " ");
+  };
+  $("installed").onchange = commands;
+  commands();
+  copyButtons();
+}
+$("licenses").onclick = () => {
+  dialog("Software notices", '<pre id="licenses-text" tabindex="0"></pre>');
+  $("licenses-text").textContent = $("notices").content.textContent;
+};
+onboarding({
+  esc,
+  icon,
+  illustration,
+  dialog,
+  call: render,
+  portable: {
+    help,
+    save,
+    recipe: (plan) => download("hatch.yaml", plan.recipe, "application/yaml"),
+  },
+}).start({ reserved_modules: RESERVED_MODULES });

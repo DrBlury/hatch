@@ -1,3 +1,5 @@
+//go:build !js || !wasm
+
 // Package studio serves Hatch's local project builder. The CLI supplies the
 // install and setup functions used by the terminal so both follow one plan.
 package studio
@@ -68,7 +70,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/", "/studio.css", "/studio.js", "/handoff.js", "/compare.js", "/compare.css", "/hatch.svg":
+	case "/", "/studio.css", "/studio.js", "/handoff.js", "/compare.js", "/compare.css", "/hatch.svg",
+		"/visuals.js", "/onboarding.js", "/onboarding.css", "/blueprint.js", "/js-yaml.js":
 		s.asset(w, r)
 		return
 	case "/api/catalog", "/api/preview", "/api/apply", "/api/import", "/api/bundle", "/api/compare":
@@ -225,8 +228,8 @@ func (s *Server) catalog() map[string]any {
 		}
 	}
 	data := map[string]any{
-		"examples": recipes,
-		"methods":  scaffold.HTTPMethods, "schema_types": scaffold.SchemaTypes,
+		"examples": recipes, "reserved_modules": scaffold.ReservedModules,
+		"methods": scaffold.HTTPMethods, "schema_types": scaffold.SchemaTypes,
 		"starters": scaffold.Starters, "scenarios": scaffold.Scenarios,
 		"profiles": scaffold.Profiles, "transports": serviceconfig.Transports,
 		"databases": scaffold.Databases, "kv": scaffold.KeyValues, "tools": scaffold.DeveloperTools,
@@ -241,12 +244,17 @@ func (s *Server) catalog() map[string]any {
 			if err == nil {
 				data["local"] = map[string]any{"name": p.ProjectName, "revision": revision, "fresh": fresh, "auto": actual.Runtime.AutoPorts,
 					"operations": p.Operations(), "fields": fields(actual), "transport": p.Transport,
+					"links": serviceLinks(actual, fresh), "sample": p.SampleMessage(), "request": p.SampleRequest(), "cgo": p.CGO(),
 					"dependencies": p.Dependencies(), "secrets": p.Secrets(), "module": p.Module}
 			}
 		}
 		if err != nil {
 			data["local_error"] = "Could not load this checkout. Run hatch validate and check hatch.yaml and .env."
 		}
+	} else if info, err := os.Lstat(filepath.Join(s.space.Root, "go.mod")); err == nil && info.Mode().IsRegular() {
+		// Presence alone is enough. Never scan arbitrary source or read the
+		// parent module, private repositories or environment into this session.
+		data["existing_module"] = true
 	}
 	return data
 }

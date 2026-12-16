@@ -3,9 +3,6 @@ package studio
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,7 +70,38 @@ type preview struct {
 	Invalid      string               `json:"invalid,omitempty"`
 	Review       string               `json:"review,omitempty"`
 	Saved        bool                 `json:"saved,omitempty"`
+	Links        *localLinks          `json:"links,omitempty"`
 	CGO          bool                 `json:"cgo,omitempty"`
+}
+
+// Connect only to loopback. Auto-allocated ports are known after installation
+// or local setup, never at preview time. A successful write stays successful
+// even if the user moved the checkout before we could read its local ports.
+type localLinks struct {
+	Explorer  string `json:"explorer,omitempty"`
+	Dashboard string `json:"dashboard,omitempty"`
+	Events    string `json:"events,omitempty"`
+}
+
+func serviceLinks(p scaffold.Project, fresh bool) *localLinks {
+	if fresh || (!p.WithInfraEndpoints && !p.WebUIEnabled) {
+		return nil
+	}
+	base := func(id string) string {
+		return "http://" + scaffold.LoopbackAddress(p.Setting("bind"), p.Port(id))
+	}
+	links := &localLinks{}
+	if p.WithInfraEndpoints {
+		links.Explorer = base("api") + "/info/openapi.html"
+		links.Events = base("api") + "/info/asyncapi.html"
+	}
+	if p.WebUIEnabled {
+		links.Dashboard = base("dashboard") + "/"
+		if p.Operations() != "off" {
+			links.Dashboard += "#stream"
+		}
+	}
+	return links
 }
 
 func fields(p scaffold.Project) []field {
@@ -127,7 +155,7 @@ func (d draft) project() (scaffold.Project, error) {
 	}
 	p.ProjectName, p.Module = d.Name, d.Module
 	if p.Module == "" {
-		p.Module = d.Name
+		p.Module = scaffold.DefaultModule(d.Name)
 	}
 	p.Features, p.Transport, p.KV, p.Tools, p.Runtime = d.Features, d.Transport, d.KV, d.Tools, d.Runtime
 	p.SelectDatabase(d.Database)
@@ -228,61 +256,4 @@ func (d draft) render(ctx context.Context, out *preview) (*render, error) {
 		slices.Sort(out.Files)
 	}
 	return rendered, nil
-}
-
-func (s *Server) build(ctx context.Context, d draft, out *preview) (func() error, error) {
-	rendered, err := d.render(ctx, out)
-	if err != nil {
-		return nil, err
-	}
-	p, files := rendered.project, rendered.files
-	if _, err = os.Lstat(filepath.Join(s.space.Root, p.ProjectName)); !errors.Is(err, os.ErrNotExist) {
-		out.Invalid = "name"
-		return nil, errors.New("that directory already exists or is inaccessible. Choose another service name")
-	}
-	return func() error {
-		if err := s.space.Install(ctx, s.space.Root, p.ProjectName, files, d.Offline); err != nil {
-			// Go tool diagnostics can contain internal proxy addresses. Keep them out
-			// of the page, including any query strings that might carry credentials.
-			if strings.Contains(err.Error(), "go mod tidy") {
-				return errors.New("could not resolve Go dependencies. Check your connection or choose offline generation and run go mod tidy in the new folder later")
-			}
-			return errors.New("could not create this project. Check directory access and choose a new name if it is in use")
-		}
-		return nil
-	}, nil
-}
-
-func (s *Server) configure(d settings, out *preview) (func() error, error) {
-	p, revision, err := s.local()
-	if err != nil {
-		return nil, errors.New("local project unavailable. Start hatch studio inside a generated service")
-	}
-	if d.Revision != revision {
-		return nil, errors.New("files changed since you opened Studio. Reload local settings before continuing")
-	}
-	opts := scaffold.SetupOptions{Ports: d.Ports, Settings: d.Settings, AutoPorts: d.Auto, DryRun: true}
-	result, err := p.Configure(s.space.ProjectDir, opts)
-	if err != nil {
-		// Syntax errors in user-controlled files stay local. Do not copy raw values
-		// or unknown variable names into responses.
-		if !strings.Contains(err.Error(), ".env") && !strings.Contains(err.Error(), "hatch.yaml") {
-			return nil, fmt.Errorf("check local settings: %w", err)
-		}
-		return nil, errors.New("check this checkout with hatch setup --dry-run before saving")
-	}
-	out.Name, out.Dependencies, out.Secrets = p.ProjectName, p.Dependencies(), p.Secrets()
-	out.Changes, out.Fresh, out.Permissions = result.Changed, result.Created, result.Permissions
-	return func() error {
-		if _, now, e := s.local(); e != nil || now != revision {
-			return errors.New("files changed, reload the project before saving")
-		}
-		opts.DryRun = false
-		saved, e := p.Configure(s.space.ProjectDir, opts)
-		if e != nil {
-			return errors.New("could not apply this plan. Reopen local settings and run hatch setup --dry-run")
-		}
-		out.Changes = saved.Changed
-		return nil
-	}, nil
 }

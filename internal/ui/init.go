@@ -204,7 +204,7 @@ func (m *wizard) open() {
 	case name:
 		v, hint = m.project.ProjectName, "my-service"
 	case module:
-		v, hint = m.project.Module, m.project.ProjectName
+		v, hint = m.project.Module, scaffold.DefaultModule(m.project.ProjectName)
 	case starter:
 		id = m.project.Template
 	case scenario:
@@ -471,16 +471,16 @@ func (m *wizard) next() error {
 		if err := scaffold.ValidateName(value); err != nil {
 			return err
 		}
-		if m.project.Module == m.project.ProjectName {
+		if m.project.Module == scaffold.DefaultModule(m.project.ProjectName) {
 			m.project.Module = ""
 			if m.editing {
-				m.project.Module = value
+				m.project.Module = scaffold.DefaultModule(value)
 			}
 		}
 		m.project.ProjectName = value
 		if m.quick && !m.editing {
 			if m.project.Module == "" {
-				m.project.Module = value
+				m.project.Module = scaffold.DefaultModule(value)
 			}
 			m.goTo(len(m.steps) - 1)
 			return nil
@@ -489,7 +489,7 @@ func (m *wizard) next() error {
 		m.chooseStarter(selected.id)
 	case module:
 		if value == "" {
-			value = m.project.ProjectName
+			value = scaffold.DefaultModule(m.project.ProjectName)
 		}
 		if err := scaffold.ValidateModule(value); err != nil {
 			return err

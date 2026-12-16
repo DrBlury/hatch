@@ -57,50 +57,33 @@ func (f Files) set(name string, data []byte) error {
 	return nil
 }
 
-// WriteNew writes only inside a fresh, private staging directory.
-func (f Files) WriteNew(dir string) error {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	// Only materialize credentials at the write boundary. A preview or
-	// reusable generation plan contains the blank example, never local values.
-	if sample, ok := f[".env.example"]; ok && f[Manifest] != nil {
-		p, err := DecodeProject(f[Manifest])
-		if err != nil {
-			return err
-		}
-		local, _, err := p.localEnvironment(sample, nil, SetupOptions{})
-		if err != nil {
-			return err
-		}
-		f = maps.Clone(f)
-		f[".env"] = local
-	}
-	for _, name := range f.Names() {
-		if err = root.MkdirAll(path.Dir(name), 0755); err != nil {
-			return err
-		}
-		mode := fs.FileMode(0644)
-		if name == ".env" {
-			mode = 0600
-		}
-		out, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
-		if err != nil {
-			return err
-		}
-		_, err = out.Write(f[name])
-		if err = errors.Join(err, out.Close()); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 type Change func(Files) error
 
-const readme = "README.md"
+const (
+	readme     = "README.md"
+	eventSetup = "internal/events/events_setup.go"
+)
+
+// These two files contain service-specific first-run instructions. Only use
+// regular files from ordinary directories, even for narrow API edits that
+// skip the rest of the generated Go tree.
+func readOptionalGuide(root *os.Root, name string, before Files, modes map[string]fs.FileMode) {
+	if _, ok := before[name]; ok {
+		return
+	}
+	for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+		if info, err := root.Lstat(dir); err != nil || !info.IsDir() {
+			return
+		}
+	}
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return
+	}
+	if data, err := root.ReadFile(name); err == nil {
+		before[name], modes[name] = data, info.Mode().Perm()
+	}
+}
 
 // Edit opens only the project sources needed by the operation. Refuse symlinks
 // and lost updates, and undo replacements if a later commit fails.
@@ -145,13 +128,8 @@ func Edit(dir string, folders []string, dryRun bool, change Change) ([]string, e
 			return nil, err
 		}
 	}
-	// A starter guide is optional. Leave deleted, linked and large custom
-	// documents alone instead of treating them as required project sources.
-	if info, e := root.Lstat(readme); e == nil && info.Mode().IsRegular() && info.Size() <= 1<<20 {
-		if data, e := root.ReadFile(readme); e == nil {
-			before[readme], modes[readme] = data, info.Mode().Perm()
-		}
-	}
+	readOptionalGuide(root, readme, before, modes)
+	readOptionalGuide(root, eventSetup, before, modes)
 	plan := maps.Clone(before)
 	if err = change(plan); err != nil {
 		return nil, err
@@ -269,8 +247,8 @@ func (f Files) record(edit func(*Project), originals ...originalSource) error {
 		return err
 	}
 	// Reuse the two renders from the event check. The first handler or
-	// collection can also change the runnable examples in the starter guide.
-	for _, src := range append(originals, originalSource{readme, f[readme]}) {
+	// publisher can change the starter commands and dashboard guidance.
+	for _, src := range append(originals, originalSource{readme, f[readme]}, originalSource{eventSetup, f[eventSetup]}) {
 		old, fresh := previous[src.name], next[src.name]
 		if old == nil || fresh == nil || !sameGeneratedText(src.data, old) || sameGeneratedText(old, fresh) {
 			continue

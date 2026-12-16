@@ -2,7 +2,7 @@
 
 [Hatch](../README.md) is a Go CLI. The generated module has its own source, configuration, tests and build files. Developers working on that module need Hatch only when using its generation and diagnostic commands.
 
-Prefer to start with a visual plan? Install the CLI below and open [Hatch Studio](STUDIO.md) with `hatch studio`. For a terminal-only walkthrough, continue here.
+To download a project first, try [Hatch Starter in your browser](STUDIO.md#download-a-source-project). For local setup, install the CLI below and run `hatch studio`. Pick records, a webhook or a message worker and type a name. The [guided setup](STUDIO.md#start-with-your-own-service) can reuse fields from a JSON object, cURL POST or OpenAPI 3 document. For a terminal-only walkthrough, continue here.
 
 ## Install
 
@@ -41,7 +41,7 @@ Start `hatch dev` and open the [API explorer](http://localhost:8080/info/openapi
 
 ![The embedded API explorer after submitting an order](../assets/http.png)
 
-The explorer reads the service's own [OpenAPI document](http://localhost:8080/info/openapi.json). It supports local requests, path parameters, JSON bodies, ETags, response inspection and copying curl, Python and Node.js requests with placeholders. Include actual request data only after reviewing it. No client assets are fetched from a CDN. Changes made from this page affect the running service.
+The explorer reads the service's own [OpenAPI document](http://localhost:8080/info/openapi.json). It supports local requests, path parameters, JSON bodies, ETags, response inspection and copying or saving Go, curl, Python and Node.js requests with placeholders. Include actual request data only after reviewing it. No client assets are fetched from a CDN. Changes made from this page affect the running service.
 
 Press `Tab` in the development console to find the configured local addresses. Save a Go or API file to rebuild. A failed build leaves the previous process running. Use `q` to stop. If you have only Go installed, `go run .` starts the same module.
 
@@ -52,7 +52,7 @@ Run `hatch init` for the [terminal wizard](CHARM_INTEGRATION.md) or use flags fo
 | Flag | Effect |
 | --- | --- |
 | `--template` | `worker` (default), `minimal`, `pipeline`, `api`, `orders`, `catalog` or `cache` |
-| `--module` | Go import path. Defaults to the project name. |
+| `--module` | Go import path. Usually the project name. For a reserved name such as `log` Hatch suggests `example.com/log-service` to avoid an ambiguous import. |
 | `--transport` | Select a queue or broker and the matching local environment. |
 | `--with-api` | Mount an HTTP server with OpenAPI request validation. `minimal --with-api` starts with no sample business routes. |
 | `--with-probes` | Include the API, readiness, health, version, status, OpenAPI and AsyncAPI pages. |

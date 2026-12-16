@@ -46,7 +46,7 @@ jobs:
       - name: Check formatting and module files
         if: matrix.os == 'ubuntu-latest' && matrix.go == '1.26.x'
         run: |
-          test -z "$(gofmt -l cmd commands internal tools/banner)"
+          test -z "$(gofmt -l cmd commands internal tools)"
           go mod tidy -diff
 
   compose:

@@ -114,6 +114,24 @@ To test local checkouts, set `HATCH_TEST_APIWEAVER_DIR` and `HATCH_TEST_PROTOFLO
 
 The default engine is Chromium. CI runs all three engines in the official Playwright image. When upgrading Playwright, update the matching image tag and digest in [ci.yml](.github/workflows/ci.yml) with the lockfile. The suite builds Hatch, generates a storefront and a warehouse, creates a fresh browser context for each screen size, runs dashboard and API interactions and rejects external asset requests. Install a C compiler and enable cgo for the SQLite case. Browser checks include real command submissions, key reuse, conflicts and insufficient stock. On macOS keep the normal login home. The suite skips WebKit when the default user keychain is unavailable.
 
+Start browser coverage with a service the user owns. [The onboarding journeys](tests/browser/onboarding.js) cover an empty directory and an existing module, manual inputs, JSON, OpenAPI in JSON and YAML, undo, validation, local-only samples, optional HTTP delivery and the transition to the full builder. The live case calls the generated sibling with [a separate program](tests/browser/testdata/caller.go). Recheck the original files after the run. Keep these paths independent from the bundled examples.
+
+The browser-side YAML parser is embedded in the binary for offline use. To change it, pin the exact version in `tests/browser`, refresh the lockfile and run `npm run update-yaml` there. Review the parser, its license, schema selection and limits. `npm test` checks the embedded bytes against the installed package and the [shape tests](tests/browser/shape.test.js) check supported field types and rejections. Never forward the source to a converter or fetch remote references.
+
+### Build the standalone page
+
+From the repository root, use Go 1.26+, Node 22+ and a fresh destination file.
+
+```sh
+cd tests/browser
+npm ci --ignore-scripts
+npm run starter -- /tmp/hatch-start.html
+```
+
+[The builder](tests/browser/build-starter.js) compiles [Studio’s source renderer](internal/studio/source.go) to WebAssembly, bundles the matching Go runtime and browser controls, and includes third-party notices. [The preparation step](tools/starter/prepare.go) resolves dependency files only for the three fixed profiles. It needs the Go module cache or network access. No customer data enters that step. Keep `GOOS=js GOARCH=wasm` builds independent of runtime broker clients, filesystem writes, credential generation and port allocation.
+
+When adding a profile, resolve its module files and cover the whole ZIP in [the offline browser tests](tests/browser/starter.js). The tests disable browser networking, download the source and compare each byte to a native `hatch init --from` replay, excluding the private `.env`. Include at least one request from a separate app. Keep cURL parsing literal, discard the host and never execute imported text. Check the first command with Go alone and with Hatch installed. Compare [reserved module names](internal/scaffold/reserved-modules.txt) with top-level packages from `go list std` on toolchain changes.
+
 ### Interfaces and integration boundaries
 
 - In Studio, test the reviewed plan, cancellation, invalidation after edits, keyboard focus and the 320 px layout. Keep creation separate from changes to the local environment. The browser must never receive key values. The test in [studio.js](tests/browser/studio.js) exports a ZIP, imports it under a checksum, creates a service with two HTTP inputs and verifies both downstream topics against a running binary.

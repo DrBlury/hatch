@@ -15,16 +15,28 @@
 
 ## Quick start
 
-Install with Go 1.26 or newer. Put your Go binary directory on `PATH`.
+**[Build a service in your browser](https://csr.sh/hatch)** · Start with a name or the request your app already sends. Hatch Starter runs the Go generator in this tab. Download the source ZIP and [run it with Go](docs/STUDIO.md#download-a-source-project). You can inspect the code before installing Hatch.
+
+For the full local Studio, install with Go 1.26 or newer. Put your Go binary directory on `PATH`.
 
 ```sh
 go install github.com/drblury/hatch/cmd/hatch@main
 hatch studio
 ```
 
-Pick a starting point, choose the infrastructure and review the generated files. **Create service** writes the project. Open the suggested directory and run `hatch dev` for native development or `hatch up` to start the container stack.
+**Start with your own service.** Run Studio in the folder where you want the new module. Pick what your app needs and enter a name. Hatch shows the folder, route and next command before you create anything.
 
-[![Hatch Studio with the warehouse, reconciliation and canary cases and a live service plan](assets/studio-start.png)](docs/STUDIO.md)
+[![Hatch Studio with a webhook selected beside an existing Go module](assets/studio-start.png)](docs/STUDIO.md#start-with-your-own-service)
+
+| If your app needs to… | Choose | What you supply |
+| --- | --- | --- |
+| Keep and edit data | Save and edit records | A name is enough. Rename the suggested `title` field or use your own JSON. |
+| Process a POST in the background | Receive a webhook | Keep the default path or [reuse a request](docs/STUDIO.md#use-a-request-from-your-app) from JSON, a cURL POST or OpenAPI. |
+| Consume and forward events | Process messages | Enter one topic or several separated by commas. Each can receive JSON from a local HTTP client. |
+
+In local Studio choose **Review service** and **Create service**. Start `hatch dev` in the new folder. Studio shows the exact second command to send a request, plus links to the API explorer and Live flow when enabled. The generated folder is independent. A parent Go application stays in place. The handlers log and forward messages until you add your own behavior.
+
+The guide uses in-process events and needs no broker. Records use SQLite by default, which needs CGO and a C compiler. Turn off **Keep records after restart** for a memory-only trial. Choose **Full builder** for a shared transport, another database, multiple routes or local tools.
 
 Prefer the keyboard? Run `hatch` and choose **Quick start**. To script the whole launch, pick one of these profiles.
 

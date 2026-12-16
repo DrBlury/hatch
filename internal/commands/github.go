@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/drblury/hatch/internal/scaffold"
-	"github.com/drblury/hatch/internal/serviceconfig"
 	"github.com/spf13/cobra"
 	"golang.org/x/mod/modfile"
 )
@@ -79,7 +78,7 @@ func githubCmd() *cobra.Command {
 			if err != nil {
 				return errors.New("cannot render hatch.yaml, check the recipe")
 			}
-			baseline, err := githubBaseline(p, files)
+			baseline, err := p.SourceFiles(files)
 			if err != nil {
 				return err
 			}
@@ -115,54 +114,6 @@ func (g githubOptions) preview(cmd *cobra.Command, baseline scaffold.Files) {
 		cmd.Println("  " + name)
 	}
 	cmd.Println("  go.sum (generated with go mod tidy)")
-}
-
-// Build the allowlist from the in-memory render only. A working tree, .gitignore
-// or a locally edited example environment must never be a source of upload bytes.
-func githubBaseline(p scaffold.Project, generated scaffold.Files) (scaffold.Files, error) {
-	sample, err := serviceconfig.ParseEnv(".env.example", bytes.NewReader(generated[".env.example"]))
-	if id, ok := sample["COMPOSE_PROJECT_NAME"]; err != nil || !ok || id != "" {
-		return nil, errors.New("cannot publish an invalid environment template")
-	}
-	for _, credential := range p.Secrets() {
-		if v, ok := sample[credential.Key]; !ok || v != "" {
-			return nil, errors.New("expected blank secret fields in the generated .env.example")
-		}
-	}
-	plan := make(scaffold.Files, len(generated))
-	for name, body := range generated {
-		if name == ".env" {
-			continue
-		}
-		if !allowedGitHubPath(name) {
-			return nil, errors.New("unexpected file in the generated GitHub baseline")
-		}
-		plan[name] = body
-	}
-	return plan, nil
-}
-
-func allowedGitHubPath(name string) bool {
-	if !fs.ValidPath(name) || strings.ContainsAny(name, "\\:\n\r") || strings.Contains(name, "/.") {
-		return false
-	}
-	switch name {
-	case ".dockerignore", ".env.example", ".gitattributes", ".github/workflows/ci.yml",
-		".gitignore", ".pre-commit-config.yaml", "CONTRIBUTING.md", "Dockerfile", "README.md",
-		"CASE.md", "expected.json", "exercise.json", "docker-compose.yml", "go.mod", "main.go",
-		"taskfile.yml", scaffold.Manifest, scaffold.AsyncAPIFile, scaffold.ParcelProtoFile, scaffold.ParcelGoFile,
-		"ops/nats.conf", "ops/prometheus.yml", "ops/grafana/overview.json",
-		"ops/grafana/provisioning/dashboards/hatch.yml", "ops/grafana/provisioning/datasources/prometheus.yml":
-		return true
-	}
-	dir, _, _ := strings.Cut(name, "/")
-	switch dir {
-	case "api":
-		return path.Ext(name) == ".yml" || path.Ext(name) == ".go"
-	case "cmd", "handlers", "internal", "pkg":
-		return path.Ext(name) == ".go"
-	}
-	return false
 }
 
 func sameSource(a, b []byte) bool {

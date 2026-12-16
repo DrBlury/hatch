@@ -1,0 +1,2 @@
+all builtin cmd go std toolchain vendor
+bufio bytes cmp context crypto embed encoding errors expvar flag fmt hash html image io iter log maps math mime net os path plugin reflect regexp runtime slices sort strconv strings structs sync syscall testing time unicode unique unsafe weak
