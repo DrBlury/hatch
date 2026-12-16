@@ -37,7 +37,7 @@ func importedPlan(t *testing.T, s *Server, kind string, payload []byte, pins ...
 
 func TestImportRecipesAndExport(t *testing.T) {
 	paths, err := filepath.Glob("../../examples/*.yaml")
-	if err != nil || len(paths) < 10 {
+	if err != nil || len(paths) < 11 {
 		t.Fatal(paths, err)
 	}
 	for _, path := range paths {

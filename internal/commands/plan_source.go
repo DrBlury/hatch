@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/drblury/hatch/examples"
 	"github.com/drblury/hatch/internal/bundle"
 	"github.com/drblury/hatch/internal/scaffold"
 	"github.com/spf13/cobra"
@@ -20,7 +21,7 @@ type planSource struct {
 
 func (s *planSource) flags(cmd *cobra.Command, help string) {
 	f := cmd.Flags()
-	f.StringVar(&s.path, "from", "", help)
+	f.StringVar(&s.path, "from", "", help+" or use example:NAME from hatch examples")
 	f.StringVar(&s.pin, "sha256", "", "Check the complete --from ZIP against a trusted SHA-256 digest")
 	cmd.PreRunE = func(*cobra.Command, []string) error {
 		switch {
@@ -35,7 +36,18 @@ func (s *planSource) flags(cmd *cobra.Command, help string) {
 	}
 }
 
-func (s planSource) archive() bool { return strings.EqualFold(filepath.Ext(s.path), ".zip") }
+const examplePrefix = "example:"
+
+func (s planSource) recipe() (scaffold.Project, error) {
+	if id, ok := strings.CutPrefix(s.path, examplePrefix); ok {
+		return examples.Project(id)
+	}
+	return scaffold.LoadProject(s.path)
+}
+
+func (s planSource) archive() bool {
+	return !strings.HasPrefix(s.path, examplePrefix) && strings.EqualFold(filepath.Ext(s.path), ".zip")
+}
 
 func (s planSource) open(ctx context.Context) (bundle.Document, error) {
 	return bundle.Open(ctx, s.path, s.pin)
@@ -43,7 +55,7 @@ func (s planSource) open(ctx context.Context) (bundle.Document, error) {
 
 func (s planSource) initProject(cmd *cobra.Command) (scaffold.Project, error) {
 	if !s.archive() {
-		return scaffold.LoadProject(s.path)
+		return s.recipe()
 	}
 	d, err := s.open(cmd.Context())
 	if err != nil {
@@ -64,7 +76,7 @@ func (s planSource) initProject(cmd *cobra.Command) (scaffold.Project, error) {
 // published contract. It requires no checkout and makes no live requests.
 func (s planSource) contracts(ctx context.Context) (contractSet, error) {
 	if !s.archive() {
-		p, err := scaffold.LoadProject(s.path)
+		p, err := s.recipe()
 		if err != nil {
 			return contractSet{}, err
 		}

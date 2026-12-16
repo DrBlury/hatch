@@ -73,7 +73,7 @@ func changeMessage(record eventBody) object {
 	)
 }
 
-func handlerMessage(h Handler, address string) object {
+func (p Project) handlerMessage(h Handler, address string) object {
 	switch h.Type {
 	case "json":
 		return jsonMessage(nil, nil)
@@ -81,9 +81,14 @@ func handlerMessage(h Handler, address string) object {
 		return object{"x-hatch-kind": h.Type, "contentType": "application/octet-stream"}
 	case "proto":
 		// Protoflow uses protojson.Unmarshal and protojson.Marshal on the wire.
-		typ := h.ProtoPackage() + "." + h.Message()
+		binding := h.parcelBinding(p.Module)
+		typ := binding.ProtoPackage() + "." + binding.Message()
 		msg := object{"x-hatch-kind": h.Type, "contentType": "application/json",
 			"x-hatch-encoding": "protojson", "x-hatch-proto-type": typ}
+		if h.ProtoType == ParcelType {
+			msg["x-hatch-proto-message"] = "shipping.v1.ParcelScan"
+			msg["examples"] = []object{{"payload": object{"trackingId": "CX-1050", "depot": "CGN", "pieces": 2, "sequence": 0, "labels": []string{"fragile"}}}}
+		}
 		if typ == "google.golang.org/protobuf/types/known/structpb.Struct" {
 			msg["payload"] = object{"type": "object"}
 			msg["examples"] = []object{{"payload": object{"id": "demo", "message": "hello"}}}

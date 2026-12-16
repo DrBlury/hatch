@@ -22,6 +22,7 @@ import (
 	"sync"
 
 	"github.com/drblury/apiweaver/jsonutil"
+	"github.com/drblury/hatch/examples"
 	"github.com/drblury/hatch/internal/scaffold"
 	"github.com/drblury/hatch/internal/serviceconfig"
 )
@@ -212,8 +213,16 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request, in request, apply b
 }
 
 func (s *Server) catalog() map[string]any {
+	recipes := examples.List()
+	for i, item := range recipes {
+		raw, err := examples.Read(item.ID)
+		if err == nil {
+			recipes[i].YAML = string(raw)
+		}
+	}
 	data := map[string]any{
-		"methods": scaffold.HTTPMethods, "schema_types": scaffold.SchemaTypes,
+		"examples": recipes,
+		"methods":  scaffold.HTTPMethods, "schema_types": scaffold.SchemaTypes,
 		"starters": scaffold.Starters, "scenarios": scaffold.Scenarios,
 		"profiles": scaffold.Profiles, "transports": serviceconfig.Transports,
 		"databases": scaffold.Databases, "kv": scaffold.KeyValues, "tools": scaffold.DeveloperTools,

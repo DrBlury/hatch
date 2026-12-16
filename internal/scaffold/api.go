@@ -47,8 +47,6 @@ type Endpoint struct {
 	Publish     string `yaml:"publish,omitempty" json:"publish,omitempty"`
 }
 
-var exampleValues = object{"string": "example", "integer": 1, "number": 1.5, "boolean": true, "object": object{}, "array": []string{"example"}}
-
 func (s Schema) Add(f Files) error {
 	if s.Type == "" {
 		s.Type = "types"
@@ -78,31 +76,20 @@ func (s Schema) generate(f Files) (object, error) {
 	if s.Properties != "" {
 		for _, field := range strings.Split(s.Properties, ",") {
 			parts := strings.Split(strings.TrimSpace(field), ":")
-			if len(parts) < 2 || len(parts) > 3 || !identifier.MatchString(parts[0]) {
-				return nil, fmt.Errorf("invalid property %q, use name:type[:required]", field)
+			if len(parts) < 2 || !identifier.MatchString(parts[0]) {
+				return nil, fmt.Errorf("invalid property %q, use name:type[:required][:min=N][:max=N]", field)
 			}
-			name, kind := parts[0], parts[1]
+			name := parts[0]
 			if _, exists := properties[name]; exists {
 				return nil, fmt.Errorf("duplicate property %s", name)
 			}
-			example, ok := exampleValues[kind]
-			if !ok {
-				return nil, fmt.Errorf("unsupported property type %q", kind)
+			property, example, needed, err := propertySpec(parts)
+			if err != nil {
+				return nil, fmt.Errorf("property %s: %w", name, err)
 			}
-			sample[name] = example
-			property := object{"type": kind}
-			if kind == "array" {
-				property["items"] = object{"type": "string"}
-			}
-			properties[name] = property
-			if len(parts) == 3 {
-				switch parts[2] {
-				case "required", "true":
-					required = append(required, name)
-				case "optional", "false":
-				default:
-					return nil, fmt.Errorf("invalid required flag in %q", field)
-				}
+			properties[name], sample[name] = property, example
+			if needed {
+				required = append(required, name)
 			}
 		}
 	}

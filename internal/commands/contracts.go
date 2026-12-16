@@ -46,7 +46,7 @@ func apiDocument(ctx context.Context, from planSource) (*openapi3.T, error) {
 		}
 		return indexedAPI(ctx, dir)
 	}
-	p, err := scaffold.LoadProject(from.path)
+	p, err := from.recipe()
 	if err != nil {
 		return nil, err
 	}

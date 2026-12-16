@@ -2,6 +2,10 @@ package handlers
 
 import (
 	"context"
+	{{if .Parcel}}
+	"fmt"
+	"unicode/utf8"
+	{{end}}
 
 	pb "{{.ProtoPackage}}"
 	"github.com/drblury/protoflow"
@@ -22,6 +26,13 @@ func handle{{.Name}}({{if .Routed}}ctx{{else}}_{{end}} context.Context, evt prot
 	if err := proto.CheckInitialized(evt.Payload); err != nil {
 		return nil, err
 	}
+	{{if .Parcel}}
+	// Brokers can also receive scans from producers outside the HTTP API.
+	scan:=evt.Payload
+	if id:=utf8.RuneCountInString(scan.GetTrackingId()); id==0 || id>64 || utf8.RuneCountInString(scan.GetDepot())!=3 || scan.GetPieces()<1 || len(scan.GetLabels())>8 {
+		return nil,fmt.Errorf("%w: invalid parcel scan",protoflow.ErrUnprocessable)
+	}
+	{{end}}
 	evt.Logger.Info("Processed {{.Name}}", protoflow.LogFields{ {{if .Routed}}"topic": protoflow.InputTopic(ctx), {{end}}"bytes": proto.Size(evt.Payload)})
 	{{if .Publish}}
 	return []protoflow.ProtoMessageOutput{

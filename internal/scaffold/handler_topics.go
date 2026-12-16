@@ -29,9 +29,12 @@ func (h Handler) Routed() bool {
 	return strings.Contains(h.Consume, ",") || strings.Contains(h.Publish, ",")
 }
 
-// EditSources includes the module pin only when adding Register*Routes calls.
+// EditSources reads go.mod for the route API pin or the local Protobuf import.
 // Existing single-topic handlers continue to use the original Protoflow API.
 func (h Handler) EditSources() []string {
+	if h.ProtoType == ParcelType {
+		return []string{"handlers", "go.mod", ParcelProtoFile, ParcelGoFile}
+	}
 	if h.Routed() {
 		return []string{"handlers", "go.mod"}
 	}
@@ -161,7 +164,7 @@ func literalTopics(expr ast.Expr) (string, bool) {
 	return strings.Join(names, ","), true
 }
 
-func routeRegistration(call *ast.CallExpr, file string) (registeredHandler, bool) {
+func routeRegistration(call *ast.CallExpr, file string, src *ast.File) (registeredHandler, bool) {
 	if len(call.Args) != 3 {
 		return registeredHandler{}, false
 	}
@@ -179,7 +182,7 @@ func routeRegistration(call *ast.CallExpr, file string) (registeredHandler, bool
 	if !ok {
 		return registeredHandler{}, false
 	}
-	reg := registeredHandler{file: file, kind: kind}
+	reg := registeredHandler{file: file, kind: kind, protoType: registeredProtoType(cfg.Type, src)}
 	for _, elem := range routes.Elts {
 		if pair, ok := elem.(*ast.KeyValueExpr); ok {
 			names, literal := literalTopics(pair.Value)

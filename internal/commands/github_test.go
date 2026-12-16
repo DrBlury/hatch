@@ -82,7 +82,7 @@ func TestGitHubPreview(t *testing.T) {
 }
 
 func TestGitHubAllowlist(t *testing.T) {
-	for _, name := range []string{".env", ".env.local", "data.db", "../hatch.yaml", "internal/.git/config.go", "credentials.txt", "handlers/key.pem", ".github/workflows/other.yml"} {
+	for _, name := range []string{".env", ".env.local", "data.db", "../hatch.yaml", "internal/.git/config.go", "credentials.txt", "handlers/key.pem", ".github/workflows/other.yml", "contracts/shipping/v1/other.proto", "contracts/shipping/v1/other.go"} {
 		if allowedGitHubPath(name) {
 			t.Errorf("accepted %s", name)
 		}

@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package shipping.v1;
+
+// Physical scan at a pickup point or a drop-off counter. The incoming HTTP
+// request uses ProtoJSON names, including trackingId for tracking_id.
+message ParcelScan {
+  string tracking_id = 1;
+  string depot = 2;
+  int32 pieces = 3;
+  optional uint32 sequence = 4;
+  repeated string labels = 5;
+}

@@ -93,6 +93,11 @@ func (a *AppLogic) Ready(ctx context.Context) error {
 
 func (a *AppLogic) Publish(ctx context.Context,topic string,value any) error {
  if err:=a.Await(ctx);err!=nil{return err}
+ // Match the exact bytes to local typed consumers before accepting a request.
+ // External publishers can keep implementing the original JSONProducer.
+ if checked,ok:=a.Producer.(protoflow.CheckedJSONProducer);ok{
+  return checked.PublishCheckedJSON(ctx,topic,value,nil)
+ }
  return a.Producer.PublishJSON(ctx,topic,value,nil)
 }
 

@@ -142,7 +142,7 @@ func (d draft) project() (scaffold.Project, error) {
 	// catalog. The preset supplies initial values, never hidden extra rows.
 	p.Handlers, p.Resources = slices.Clone(d.Routes), slices.Clone(d.Resources)
 	for _, h := range d.Routes {
-		if h.ProtoType != "" {
+		if h.ProtoType != "" && h.ProtoType != scaffold.ParcelType {
 			return p, errors.New("use hatch add --proto-type in the terminal for an external message type")
 		}
 		if len(h.Inputs()) > 64 || len(h.Outputs()) > 64 {

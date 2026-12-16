@@ -49,9 +49,13 @@ func TestOrdersEndToEnd(t *testing.T) {
 	addCatalog(t)
 	runCLI(t, "add", "Ticket", "--type", "json", "--consume", "tickets.in", "--publish", "tickets.saved")
 	runCLI(t, "add", "Receipt", "--type", "raw", "--consume", "tickets.saved")
-	runCLI(t, "api", "generate-schema", "Ticket", "--properties", "id:string:required,count:integer")
+	runCLI(t, "api", "generate-schema", "Ticket", "--properties", "id:string:required:min=1:max=8,count:integer:min=0:max=42,pieces:int32,sequence:uint32,labels:array:max=2")
 	runCLI(t, "api", "add-endpoint", "Ticket", "--path", "/tickets", "--method", "post", "--request", "Ticket", "--publish", "tickets.in")
 	runCLI(t, "api", "add-endpoint", "Ticket", "--path", "/tickets/{id}")
+	// An intentionally permissive HTTP object still has to decode as a
+	// ParcelScan before the local handler receives it.
+	runCLI(t, "add", "CheckScan", "--consume", "legacy.in", "--type", "proto", "--proto-type", "ParcelScan")
+	runCLI(t, "api", "add-endpoint", "Legacy", "--path", "/legacy", "--method", "post", "--request-body", "--publish", "legacy.in")
 	runCLI(t, "api", "regenerate-indexes")
 	runCLI(t, "doctor")
 	binary := buildGeneratedService(t)
@@ -176,8 +180,20 @@ func TestOrdersEndToEnd(t *testing.T) {
 	if !bytes.Contains(receipt, []byte(`"total_cents":3897`)) || !bytes.Contains(receipt, []byte(`"correlation_id":`)) {
 		t.Fatalf("receipt: %s", receipt)
 	}
+	for _, data := range []string{`{"pieces":2147483648}`, `{"sequence":-1}`, `{"privateField":"sensitive"}`, `{"labels":[42]}`} {
+		request(base(0)+"/legacy", data, 400)
+	}
 	request(base(0)+"/tickets", `{"wrong":1}`, 400)
-	request(base(0)+"/tickets", `{"id":"one","count":42}`, 202)
+	for _, invalid := range []string{`{"id":""}`, `{"id":"123456789"}`, `{"id":"one","count":-1}`, `{"id":"one","count":43}`, `{"id":"one","labels":["x","y","z"]}`} {
+		request(base(0)+"/tickets", invalid, 400)
+	}
+	for _, field := range []string{
+		`"pieces":-2147483649`, `"pieces":2147483648`, `"pieces":0.5`,
+		`"sequence":-1`, `"sequence":4294967296`,
+	} {
+		request(base(0)+"/tickets", `{"id":"one",`+field+"}", 400)
+	}
+	request(base(0)+"/tickets", `{"id":"one","count":42,"pieces":-2147483648,"sequence":4294967295}`, 202)
 	if body := request(base(0)+"/tickets/one", "", 200); !bytes.Contains(body, []byte(`"id":"one"`)) {
 		t.Fatalf("path param: %s", body)
 	}

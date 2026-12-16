@@ -111,11 +111,19 @@ export function handoffs({ icon, esc, btn, dialog, call, load, code }) {
      <div class="digest" role="status"></div>
     </div>`;
   }
-  function open() {
+  function open(samples) {
+    const title = samples ? "Built-in examples" : "Open a shared service";
     dialog(
-      "Open a shared service",
+      title,
       `<div id="handoffDialog">
-    <div id="importSource"><div class="import-scroll">
+    <div id="importSource">
+      <label id="sampleFilter" ${samples ? "" : "hidden"}>
+        <span class="label">Search examples <span id="sampleCount" role="status"></span></span>
+        <input type="search" id="sampleQuery" autocomplete="off" placeholder="Protobuf, Redis, orders…">
+      </label>
+      <div class="import-scroll">
+      <div id="sampleList" ${samples ? "" : "hidden"}></div>
+      <div ${samples ? "hidden" : ""}>
       <p>Check a recipe or a contract ZIP locally. You can review it before replacing your draft.</p>
       <div class="segment">
         <button id="fileChoice" aria-pressed="true">Open file</button><button id="pasteChoice" aria-pressed="false">Paste YAML</button>
@@ -135,9 +143,10 @@ export function handoffs({ icon, esc, btn, dialog, call, load, code }) {
        <textarea id="pasteRecipe" placeholder="name: parcels&#10;template: orders" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
       </label>
       <p class="hint">${icon("lock")} Keep .env files and private credentials out of this form. Only the local Hatch process receives the contents.</p>
+      </div>
       <div id="importIssue" role="alert" class="callout" hidden></div>
       </div>
-      <button id="checkSource" class="primary" disabled>Check service ${icon("right")}</button>
+      <button id="checkSource" class="primary" ${samples ? "hidden" : ""} disabled>Check service ${icon("right")}</button>
     </div>
     <div id="importReview" hidden></div>
    </div>`,
@@ -157,7 +166,8 @@ export function handoffs({ icon, esc, btn, dialog, call, load, code }) {
     close.innerHTML = icon("x");
     modal.scrollTop = 0;
     let file = null,
-      mode = "file",
+      mode = samples ? "sample" : "file",
+      selected,
       request;
     const isZip = () => mode === "file" && /\.zip$/i.test(file?.name);
     function error(message) {
@@ -170,7 +180,12 @@ export function handoffs({ icon, esc, btn, dialog, call, load, code }) {
       request = null;
       error("");
       check.innerHTML = "Check service " + icon("right");
-      check.disabled = mode === "file" ? !file : !paste.value.trim();
+      check.disabled =
+        mode === "file"
+          ? !file
+          : mode === "sample"
+            ? !selected
+            : !paste.value.trim();
       $("pinLine").hidden = !isZip();
     }
     function switchMode(next) {
@@ -258,10 +273,13 @@ export function handoffs({ icon, esc, btn, dialog, call, load, code }) {
       $("importBack").onclick = () => {
         source.hidden = false;
         review.hidden = true;
-        $("modalHeading").textContent = "Open a shared service";
+        $("modalHeading").textContent = title;
         review.replaceChildren();
         refresh();
-        check.focus();
+        if (samples) {
+          const row = main.querySelector('[data-sample="' + selected.id + '"]');
+          (row || $("sampleQuery")).focus();
+        } else check.focus();
       };
       $("useRecipe").onclick = () => {
         modal.close();
@@ -281,7 +299,10 @@ export function handoffs({ icon, esc, btn, dialog, call, load, code }) {
         pin.focus();
         return;
       }
-      const payload = mode === "file" ? file : new Blob([paste.value]);
+      const payload =
+        mode === "file"
+          ? file
+          : new Blob([samples ? selected.yaml : paste.value]);
       if (!payload || !payload.size) return;
       if (!isZip() && payload.size > 256 * 1024) {
         error("The recipe exceeds 256 KiB.");
@@ -306,6 +327,61 @@ export function handoffs({ icon, esc, btn, dialog, call, load, code }) {
         }
       }
     };
+    if (samples) {
+      const field = $("sampleQuery"),
+        list = $("sampleList");
+      const filter = () => {
+        selected = null;
+        refresh();
+        const words = field.value.trim().toLowerCase().split(/\s+/);
+        const matches = samples.filter((r) => {
+          const text = [r.title, r.id, r.stack, r.summary]
+            .join(" ")
+            .toLowerCase();
+          return words.every((word) => text.includes(word));
+        });
+        $("sampleCount").textContent = matches.length + " of " + samples.length;
+        list.innerHTML =
+          matches
+            .map(
+              (
+                r,
+              ) => `<button type="button" class="sample" data-sample="${esc(r.id)}">
+          <span><b>${esc(r.title)}</b><small>${esc(r.summary)}</small>
+          <code>${esc(r.stack)}</code></span>${icon("right")}</button>`,
+            )
+            .join("") ||
+          '<p class="hint">No examples match. Try a stack or a shorter name.</p>';
+        list.parentElement.scrollTop = 0;
+      };
+      field.oninput = filter;
+      field.onkeydown = (e) => {
+        if (e.isComposing || (e.key !== "ArrowDown" && e.key !== "Enter"))
+          return;
+        e.preventDefault();
+        const first = list.querySelector("button");
+        if (e.key === "ArrowDown") first?.focus();
+        else first?.click();
+      };
+      list.onkeydown = (e) => {
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        e.preventDefault();
+        const next =
+          e.key === "ArrowDown"
+            ? e.target.nextElementSibling
+            : e.target.previousElementSibling;
+        (next || field).focus();
+      };
+      list.onclick = (e) => {
+        const row = e.target.closest("button[data-sample]");
+        if (!row) return;
+        selected = samples.find((r) => r.id === row.dataset.sample);
+        refresh();
+        check.click();
+      };
+      filter();
+      field.focus();
+    }
     modal.addEventListener(
       "close",
       () => {

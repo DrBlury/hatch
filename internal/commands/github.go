@@ -150,7 +150,7 @@ func allowedGitHubPath(name string) bool {
 	case ".dockerignore", ".env.example", ".gitattributes", ".github/workflows/ci.yml",
 		".gitignore", ".pre-commit-config.yaml", "CONTRIBUTING.md", "Dockerfile", "README.md",
 		"CASE.md", "expected.json", "exercise.json", "docker-compose.yml", "go.mod", "main.go",
-		"taskfile.yml", scaffold.Manifest, scaffold.AsyncAPIFile,
+		"taskfile.yml", scaffold.Manifest, scaffold.AsyncAPIFile, scaffold.ParcelProtoFile, scaffold.ParcelGoFile,
 		"ops/nats.conf", "ops/prometheus.yml", "ops/grafana/overview.json",
 		"ops/grafana/provisioning/dashboards/hatch.yml", "ops/grafana/provisioning/datasources/prometheus.yml":
 		return true

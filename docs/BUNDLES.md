@@ -35,10 +35,11 @@ An empty or mismatched pin fails. Verification runs without a checkout and extra
 | `manifest.json` | Format `hatch.bundle.v1`, project, module, transport, HTTP routes, event topics and the byte count and SHA-256 of every other file |
 | `hatch.yaml` | Normalized recipe with runtime choices and custom secret names. YAML comments are removed. |
 | `asyncapi.json` | AsyncAPI 3 channels, messages and operations |
+| `contracts/shipping/v1/parcel.proto` | Included only when a handler uses the [built-in ParcelScan type](PROTOBUF.md) |
 | `openapi.json` | Checked OpenAPI definition with local references internalized |
 | `hatch.postman_collection.json` | Postman v2.1 requests for the documented HTTP operations |
 
-Services without HTTP omit the last two files. The archive excludes source files, application state, logs and `.env`. Generated credentials stay local, including the operator read and replay tokens. Review what you wrote into public contract fields, schema examples and recipe settings before sharing. They travel with the contract.
+Services without HTTP omit the last two files. The ParcelScan schema comes from the generator. Hatch checks that the local schema and Go binding still match it before exporting. Other Protobuf schemas stay in their own repositories. The archive excludes Go code, application state, logs and `.env`. Generated credentials stay local, including the operator read and replay tokens. Review what you wrote into public contract fields, schema examples and recipe settings before sharing. They travel with the contract.
 
 ## Use a bundle without extracting it
 
@@ -70,13 +71,13 @@ Replay uses the recipe and this version of the templates. It generates independe
 A producer with only a reviewed YAML file can render the contracts in memory. From the Hatch checkout, try
 
 ```sh
-hatch bundle fulfillment.zip --from examples/fulfillment.yaml --json
+hatch bundle fulfillment.zip --from example:fulfillment --json
 hatch contracts --from fulfillment.zip
 hatch api routes shipments.in --from fulfillment.zip
 hatch events --from fulfillment.zip --json > fulfillment-asyncapi.json
 ```
 
-This creates a fresh design. Give `--from` a regular YAML file up to 256 KiB. Hatch reads it once. Use `hatch bundle` inside the actual service when you need to include its edited API descriptions or check its Go registrations. Keep the Hatch version fixed across jobs and publish the archive hash through a trusted channel. Review the first-party examples and settings in a recipe before distributing the resulting file.
+This creates a fresh design. Choose a name from `hatch examples` with `--from example:NAME` or give `--from` a regular YAML file up to 256 KiB. Hatch reads it once. Use `hatch bundle` inside the actual service when you need to include its edited API descriptions or check its Go registrations. Keep the Hatch version fixed across jobs and publish the archive hash through a trusted channel. Review the first-party examples and settings in a recipe before distributing the resulting file.
 
 ## Use the client collection
 

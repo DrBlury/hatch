@@ -48,6 +48,9 @@ func (f Files) applyEvents(plan Files) error {
 // A Go registration can compile and still listen on the wrong topic.
 func CheckEvents(dir string, plan Files) error {
 	folders := []string{"handlers"}
+	if plan[ParcelProtoFile] != nil {
+		folders = append(folders, ParcelProtoFile, ParcelGoFile)
+	}
 	if plan[apiHandlers+"/api.go"] != nil {
 		folders = append(folders, apiHandlers)
 	}
@@ -58,6 +61,11 @@ func CheckEvents(dir string, plan Files) error {
 		folders = append(folders, "internal/simulator")
 	}
 	_, err := Edit(dir, folders, true, func(f Files) error {
+		for _, name := range []string{ParcelProtoFile, ParcelGoFile} {
+			if plan[name] != nil && !sameGeneratedText(f[name], plan[name]) {
+				return fmt.Errorf("%s differs from the built-in ParcelScan contract. Restore the sample or set proto_type to your own qualified Go type in hatch.yaml, then run hatch events --write", name)
+			}
+		}
 		if f[eventEmbed] == nil && f[AsyncAPIFile] == nil {
 			if bytes.Contains(f[apiHandlers+"/api.go"], []byte("eventcontract.JSON")) {
 				return fmt.Errorf("HTTP routes depend on missing %s, run hatch events --write", eventDir)
@@ -80,8 +88,11 @@ func CheckEvents(dir string, plan Files) error {
 		}
 		for _, h := range want {
 			if !slices.ContainsFunc(got, func(actual registeredHandler) bool {
-				return h.name == actual.name && h.consume == actual.consume && h.publish == actual.publish && h.kind == actual.kind
+				return h.name == actual.name && h.consume == actual.consume && h.publish == actual.publish && h.kind == actual.kind && h.protoType == actual.protoType
 			}) {
+				if h.protoType != "" {
+					return fmt.Errorf("handler %q differs from %s, expected %s with message %s, input %q and output %q", h.name, Manifest, h.kind, h.protoType, h.consume, h.publish)
+				}
 				return fmt.Errorf("handler %q differs from %s, expected %s with input %q and output %q", h.name, Manifest, h.kind, h.consume, h.publish)
 			}
 		}

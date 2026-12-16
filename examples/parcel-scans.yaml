@@ -1,0 +1,53 @@
+version: 1
+name: parcel-scans
+module: parcel-scans
+template: minimal
+transport: sqlite
+runtime:
+  operations: replay
+  auth: bearer
+  auto_ports: true
+features:
+  examples: false
+  simulator: false
+  api: true
+  probes: true
+  database: false
+  otel: false
+  metrics: true
+  dashboard: true
+handlers:
+  - name: Sort
+    type: proto
+    consume: scans.drop, scans.pickup
+    publish: scans.tracking, scans.audit
+    proto_type: ParcelScan
+  - name: Track
+    type: proto
+    consume: scans.tracking
+    proto_type: ParcelScan
+  - name: RecordScan
+    type: proto
+    consume: scans.audit
+    proto_type: ParcelScan
+schemas:
+  - name: ParcelScan
+    type: requests
+    properties: trackingId:string:required:min=1:max=64,depot:string:required:min=3:max=3,pieces:int32:required:min=1,sequence:uint32,labels:array:max=8
+endpoints:
+  - name: Drop
+    method: post
+    path: /scans/drop
+    summary: Record a counter scan
+    operation_id: postDrop
+    request_body: true
+    request: ParcelScan
+    publish: scans.drop
+  - name: Pickup
+    method: post
+    path: /scans/pickup
+    summary: Record a pickup scan
+    operation_id: postPickup
+    request_body: true
+    request: ParcelScan
+    publish: scans.pickup

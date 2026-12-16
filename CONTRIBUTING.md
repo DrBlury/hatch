@@ -45,7 +45,8 @@ Read the [case guide](docs/SCENARIOS.md) and start in [templates/scenarios](inte
 - Recheck maximum command sizes and topic reservations. Review the [transport size test](internal/scaffold/scenario_limits_test.go) when adding fields.
 - Generate a native service, run `hatch exercise --scope trial` and check the same scope after a restart. Verify a changed rejected command fails history verification.
 - The Studio parcel walkthrough downloads [parcel-desk.yaml](examples/parcel-desk.yaml) in the browser tests. If the flow changes, review the downloaded recipe and update the walkthrough, screenshot and fixture together.
-- Add a shareable recipe without credentials under [examples](examples) and keep the catalog, CLI, terminal description and tests consistent.
+- Add a shareable recipe without credentials under [examples](examples). Register it in both the explicit embed list and the metadata in [catalog.go](examples/catalog.go). Review the generated name, stack, individual flags and browser summary. Verify `hatch examples NAME`, `hatch init --from example:NAME`, the terminal review and a Studio ZIP round trip.
+- For typed handlers, compare the emitted [Protobuf schema](internal/scaffold/templates/parcel/parcel.proto) to the binding. Exercise the same invalid message through HTTP and directly through a consumer. Check presence, range and repeated fields. Keep transport decoding separate from application validation.
 - For visual changes, see [the renderer](tools/banner/README.md). Check a narrow terminal, a wide terminal, both background palettes, `--no-motion` and `--no-color`.
 
 ## Test local library changes

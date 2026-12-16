@@ -35,6 +35,33 @@ func TestMultiTopicHandlerWizard(t *testing.T) {
 	}
 }
 
+func TestParcelHandlerWizard(t *testing.T) {
+	m := &wizard{steps: handlerSteps, handler: scaffold.Handler{Type: "json"}, width: 90, height: 24}
+	m.open()
+	typeText(m, "Scan")
+	key(m, tea.KeyEnter)
+	for range scaffold.HandlerKinds {
+		key(m, tea.KeyDown)
+	}
+	key(m, tea.KeyEnter)
+	if m.current() != consume || m.handler.Type != "proto" || m.handler.ProtoType != scaffold.ParcelType {
+		t.Fatal(m.View())
+	}
+	key(m, tea.KeyShiftTab)
+	key(m, tea.KeyEnter)
+	if m.handler.ProtoType != scaffold.ParcelType {
+		t.Fatal("going back dropped the local binding")
+	}
+	key(m, tea.KeyShiftTab)
+	for range 3 {
+		key(m, tea.KeyUp)
+	}
+	key(m, tea.KeyEnter)
+	if m.current() != consume || m.handler.Type != "proto" || m.handler.ProtoType != "" {
+		t.Fatal("plain proto must select Struct")
+	}
+}
+
 func TestFollowHandlerTopics(t *testing.T) {
 	p, _ := scaffold.Preset("minimal")
 	p.ProjectName, p.Module = "demo", "demo"

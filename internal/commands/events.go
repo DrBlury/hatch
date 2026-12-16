@@ -47,7 +47,7 @@ func eventsCmd() *cobra.Command {
 				p, raw = d.Project, d.AsyncAPI
 			} else {
 				var err error
-				p, err = scaffold.LoadProject(from.path)
+				p, err = from.recipe()
 				if err != nil {
 					return err
 				}

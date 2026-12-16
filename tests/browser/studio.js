@@ -76,7 +76,7 @@ async function capture(p, tag, when) {
   await p.screenshot({
     path: join(captures, tag + "-" + when + ".png"),
     caret: "initial",
-    fullPage: !(await p.locator("dialog[open]").count()),
+    fullPage: when !== "protobuf" && !(await p.locator("dialog[open]").count()),
   });
 }
 const bearer = (token) => ({ Authorization: "Bearer " + token });
@@ -364,6 +364,34 @@ async function editContract(p, click, ready, tag) {
   const l = (selector) => p.locator(selector);
   await l("#openRecipe").click();
   await l("#sourceFile").setInputFiles(
+    fileURLToPath(new URL("../../examples/parcel-scans.yaml", import.meta.url)),
+  );
+  await l("#checkSource").click();
+  await l("#useRecipe").click();
+  await ready();
+  await click("step:2");
+  const kind = l("#routes-0-type");
+  const binding = l("#routes-0-proto_type");
+  assert.equal(await kind.inputValue(), "proto");
+  assert.equal(await binding.inputValue(), "ParcelScan");
+  await binding.scrollIntoViewIfNeeded();
+  await capture(p, tag, "protobuf");
+  await kind.selectOption("json");
+  assert.equal(await binding.count(), 0);
+  await kind.selectOption("proto");
+  assert.equal(await binding.inputValue(), "");
+  await binding.selectOption("ParcelScan");
+  await ready();
+  await click("step:4");
+  assert.match(
+    await l("#form .code pre").textContent(),
+    /proto_type: ParcelScan/,
+  );
+  await click("step:0");
+  await click("undo");
+  await ready();
+  await l("#openRecipe").click();
+  await l("#sourceFile").setInputFiles(
     fileURLToPath(new URL("../../examples/fulfillment.yaml", import.meta.url)),
   );
   await l("#checkSource").click();
@@ -474,6 +502,26 @@ export async function testStudio(t, browser, hatch, name, width) {
   await p.locator("#dialog").waitFor();
   await p.keyboard.press("Escape");
   await checkStudioChoices(p, click, ready);
+  await click("library");
+  const search = p.locator("#sampleQuery");
+  assert.ok((await p.locator("#sampleList button").count()) >= 11);
+  await capture(p, tag, "examples");
+  await search.fill("missing-term");
+  assert.equal(await p.locator("#sampleList button").count(), 0);
+  await search.fill("sqlite proto");
+  assert.equal(await p.locator("#sampleList button").count(), 1);
+  await search.press("Enter");
+  await p
+    .locator("#serviceLabel")
+    .filter({ hasText: "parcel-scans" })
+    .waitFor();
+  await p.locator("#importBack").click();
+  await p.locator('button[data-sample="parcel-scans"]:focus').press("Enter");
+  await p.locator("#useRecipe").click();
+  await ready();
+  assert.equal(await p.locator("#name").inputValue(), "parcel-scans");
+  await click("undo");
+  await ready();
   await editContract(p, click, ready, tag);
   await p.locator("#name").fill("../oops");
   await click("next");

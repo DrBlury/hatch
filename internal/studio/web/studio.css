@@ -1426,6 +1426,68 @@ dialog #close {
 html:has(dialog[open]) {
   overflow: hidden;
 }
+.sample-invite {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 0 6px;
+  font-size: 14px;
+  color: var(--quiet);
+}
+#sampleFilter {
+  flex: none;
+  margin: 6px 0 10px;
+}
+#sampleCount {
+  font: 500 12px var(--mono);
+  color: var(--quiet);
+  margin-left: auto;
+}
+#sampleList {
+  display: grid;
+  gap: 10px;
+  padding: 5px 0;
+}
+#sampleList .sample {
+  display: flex;
+  text-align: left;
+  justify-content: space-between;
+  align-items: center;
+  white-space: normal;
+  gap: 14px;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--stroke);
+  border-radius: 14px;
+  padding: 17px;
+  background: var(--field);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.sample small,
+.sample code {
+  display: block;
+  line-height: 1.55;
+  font-size: 13px;
+  font-weight: 500;
+  margin-top: 5px;
+  color: var(--quiet);
+}
+.sample code {
+  margin-top: 10px;
+  color: var(--good);
+  font-size: 12px;
+}
+.sample .i {
+  flex: none;
+  color: var(--accent);
+}
+#sampleList .sample:is(:hover, :focus-visible) {
+  border-color: var(--selectline);
+  background: var(--active);
+}
 .handoff-dialog {
   width: min(565px, 94vw);
   padding: 26px;

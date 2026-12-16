@@ -235,6 +235,12 @@ func assemble(ctx context.Context, p scaffold.Project, api, events []byte) (file
 		return nil, m, err
 	}
 	content := files{recipeName: recipe, eventsName: events}
+	if p.ParcelContract() {
+		content[scaffold.ParcelProtoFile], err = scaffold.ParcelSchema()
+		if err != nil {
+			return nil, m, err
+		}
+	}
 	if err = m.addTopics(events); err != nil {
 		return nil, m, err
 	}

@@ -8,6 +8,9 @@ import (
 	"errors"
 	{{end}}
 	"net/http"
+	{{if .Endpoint.Publish}}
+	"github.com/drblury/protoflow"
+	{{end}}
 )
 
 func (h *APIHandler) {{.Method}}(w http.ResponseWriter, r *http.Request) {
@@ -22,6 +25,11 @@ func (h *APIHandler) {{.Method}}(w http.ResponseWriter, r *http.Request) {
 	}
 	{{if .Endpoint.Publish}}
 	if err := h.AppLogic.Publish(r.Context(), "{{.Endpoint.Publish}}", input); err != nil {
+		var mismatch *protoflow.DecodeError
+		if errors.As(err, &mismatch) {
+			h.HandleAPIError(w,r,http.StatusBadRequest,errors.New("request does not match the event type"))
+			return
+		}
 		h.HandleAPIError(w, r, http.StatusServiceUnavailable, errors.New("event service unavailable"))
 		return
 	}

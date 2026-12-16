@@ -42,7 +42,7 @@ func (h Handler) Validate() error {
 	if err := h.validateTopics(); err != nil {
 		return err
 	}
-	if h.ProtoType != "" {
+	if h.ProtoType != "" && (h.ProtoType != ParcelType || h.Type != "proto") {
 		i := strings.LastIndex(h.ProtoType, ".")
 		if h.Type != "proto" || i < 1 || module.CheckImportPath(h.ProtoType[:i]) != nil || !token.IsExported(h.ProtoType[i+1:]) || ValidateIdentifier(h.ProtoType[i+1:]) != nil {
 			return fmt.Errorf("use --proto-type with a protobuf handler and a qualified message like example.com/orders/gen.Order")
@@ -52,12 +52,18 @@ func (h Handler) Validate() error {
 }
 func (h Handler) Lower() string { return strings.ToLower(h.Name) }
 func (h Handler) ProtoPackage() string {
+	if h.ProtoType == ParcelType {
+		return parcelPackage
+	}
 	if h.ProtoType == "" {
 		return "google.golang.org/protobuf/types/known/structpb"
 	}
 	return h.ProtoType[:strings.LastIndex(h.ProtoType, ".")]
 }
 func (h Handler) Message() string {
+	if h.ProtoType == ParcelType {
+		return ParcelType
+	}
 	if h.ProtoType == "" {
 		return "Struct"
 	}
@@ -112,7 +118,7 @@ func cloudOutput(fn ast.Expr) string {
 }
 
 type registeredHandler struct {
-	name, consume, publish, file, kind string
+	name, consume, publish, file, kind, protoType string
 }
 
 func registrationKind(expr ast.Expr) string {
@@ -125,6 +131,38 @@ func registrationKind(expr ast.Expr) string {
 		return typ.Sel.Name
 	case *ast.Ident:
 		return typ.Name
+	}
+	return ""
+}
+
+// Compare the import path and message, independent of the local import
+// alias. Generated registrations use ProtoHandlerRegistration[*pkg.Type].
+func registeredProtoType(expr ast.Expr, file *ast.File) string {
+	arg, ok := expr.(*ast.IndexExpr)
+	if !ok || registrationKind(arg.X) != "ProtoHandlerRegistration" {
+		return ""
+	}
+	ptr, ok := arg.Index.(*ast.StarExpr)
+	if !ok {
+		return ""
+	}
+	sel, ok := ptr.X.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	for _, imp := range file.Imports {
+		source := literalString(imp.Path)
+		alias := path.Base(source)
+		if imp.Name != nil {
+			alias = imp.Name.Name
+		}
+		if alias == pkg.Name {
+			return source + "." + sel.Sel.Name
+		}
 	}
 	return ""
 }
@@ -151,7 +189,7 @@ func (f Files) registeredHandlers(reserved string) ([]registeredHandler, error) 
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			if call, ok := n.(*ast.CallExpr); ok {
-				if route, routed := routeRegistration(call, name); routed {
+				if route, routed := routeRegistration(call, name, file); routed {
 					found = append(found, route)
 					return false
 				}
@@ -188,7 +226,7 @@ func (f Files) registeredHandlers(reserved string) ([]registeredHandler, error) 
 				if cloud {
 					out = cloudOutput(handler)
 				}
-				found = append(found, registeredHandler{id, in, out, name, registrationKind(lit.Type)})
+				found = append(found, registeredHandler{name: id, consume: in, publish: out, file: name, kind: registrationKind(lit.Type), protoType: registeredProtoType(lit.Type, file)})
 			}
 			return true
 		})
@@ -221,7 +259,19 @@ func (h Handler) Add(f Files) error {
 	if err != nil {
 		return err
 	}
-	if err = f.render("handlers/"+goFile(h.Name, "handler"), tmpl, h); err != nil {
+	binding := h
+	if h.ProtoType == ParcelType {
+		module, e := f.parcelInputs()
+		if e != nil {
+			return e
+		}
+		binding = h.parcelBinding(module)
+	}
+	args := struct {
+		Handler
+		Parcel bool
+	}{binding, h.ProtoType == ParcelType}
+	if err = f.render("handlers/"+goFile(h.Name, "handler"), tmpl, args); err != nil {
 		return err
 	}
 	if err = f.insertBeforeReturn(registry, "RegisterAll", func(fn *ast.FuncDecl) (string, error) {

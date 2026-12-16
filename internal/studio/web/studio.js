@@ -123,7 +123,7 @@ import { handoffs } from "./handoff.js";
     bearer: "Bearer token",
     none: "None",
     json: "JSON",
-    proto: "Protobuf · Struct",
+    proto: "Protobuf JSON",
     raw: "Raw bytes",
     cloudevents: "CloudEvents",
     worker: "Queue worker",
@@ -247,7 +247,7 @@ import { handoffs } from "./handoff.js";
       "Studio guide",
       `<p>Build a Go service in a new directory, or run <code>hatch studio</code> from an existing service to adjust its local environment. The browser only talks to this Hatch process.</p>
  <p><strong>Work with a teammate</strong></p><p>Open a recipe or a Hatch ZIP in Service. Review the routes and check a ZIP’s SHA-256 against a value from your teammate. Download a new checked ZIP in Review. Changes to source files belong in Git.</p>
- <p><strong>Try an event route</strong></p><p>Choose Routes and add the parcel example. Two HTTP inputs feed one handler, which forwards each parcel to two subscribers. Review the recipe or export it to use <code>hatch init --from hatch.yaml</code> later.</p>
+ <p><strong>Try an event route</strong></p><p>Choose Browse examples in Service to try typed Protobuf scans, issue tracking or invoice reconciliation. Or choose Routes and add the parcel example. Two HTTP inputs feed one handler, which forwards each parcel to two subscribers. Review the recipe or export it to use <code>hatch init --from hatch.yaml</code> later.</p>
  <p><strong>Access and storage</strong></p><p>Hatch generates independent credentials in the private <code>.env</code> on disk. Live flow uses its own key. To work through dead letters, choose SQLite or PostgreSQL as the message transport and enable replay.</p>
  <p><strong>Keyboard</strong></p><p><kbd>Tab</kbd> moves between controls. <kbd>Alt</kbd> + <kbd>1</kbd> … <kbd>5</kbd> switches steps. Press <kbd>/</kbd> in Routes to find a handler, path or schema. <kbd>Esc</kbd> closes a dialog.</p>
  <p>Keep this session link private. Refreshing clears the draft and the browser’s session key. Reopen the link printed by Hatch to reconnect. Press Ctrl+C in the terminal to stop Studio.</p>`,
@@ -334,7 +334,7 @@ import { handoffs } from "./handoff.js";
     load: loadRecipe,
     code,
   });
-  $("openRecipe").onclick = sharing.open;
+  $("openRecipe").onclick = () => sharing.open();
   $("openRecipe").innerHTML = icon("folder") + "Open recipe or ZIP";
   function loadRecipe(incoming) {
     previous = { draft, tab, profile };
@@ -368,6 +368,7 @@ import { handoffs } from "./handoff.js";
  ${text("name", "Service name", draft.name, "parcel-desk", { max: 63 })}
  ${text("module", "Go module", draft.module, draft.name || "Defaults to service name", { optional: true })}
  </div>
+ <div class="sample-invite"><span>Want a complete service to explore?</span>${btn("library", icon("stack") + "Browse examples", "link")}</div>
  <div class="row group-title"><h2>Starting point</h2><div class="segment">${btn("tab:cases", "Business cases", "", "aria-pressed=" + (tab === "cases"))}${btn("tab:templates", "Templates", "", "aria-pressed=" + (tab === "templates"))}</div></div>
  <div class="collection ${tab === "templates" ? "compact" : ""}">
  ${(tab === "cases" ? catalog.scenarios : catalog.starters).map((x) => card("starter:" + x.name, x.name, x.description, x.name === draft.starter, { inventory: "warehouse", rollout: "rollout", reconciliation: "receipt" }[x.name] || "box", x.title)).join("")}</div>
@@ -495,6 +496,20 @@ import { handoffs } from "./handoff.js";
  ${
    handler
      ? select(id + "type", "Format", r.type, catalog.formats) +
+       (r.type === "proto"
+         ? select(
+             id + "proto_type",
+             "Protobuf message",
+             r.proto_type || "",
+             [
+               { id: "", name: "Struct · flexible JSON" },
+               { id: "ParcelScan", name: "ParcelScan · shipping.v1" },
+             ],
+             r.proto_type === "ParcelScan"
+               ? "Includes parcel.proto and the Go binding. Uses ProtoJSON."
+               : "Accepts a JSON object with arbitrary fields.",
+           )
+         : "") +
        text(
          id + "consume",
          "Consume from",
@@ -522,7 +537,7 @@ import { handoffs } from "./handoff.js";
          "sku:string:required,quantity:integer",
          {
            full: true,
-           hint: "Comma-separated field:type entries. Add :required to reject missing fields.",
+           hint: "Separate fields with commas. Try units:int32:required:min=1 or title:string:max=80.",
          },
        ) +
        text(
@@ -563,7 +578,7 @@ import { handoffs } from "./handoff.js";
        s.type || "types",
        catalog.schema_types.map((v) => ({ id: v, name: pretty(v) })),
      )}
-     ${text(id + "properties", "Fields", s.properties, "sku:string:required,quantity:integer", { full: true, optional: true, area: true, hint: "Use name:type entries separated by commas. Choose string, integer, number, boolean, array of strings (array) or object. Add :required for required fields." })}
+     ${text(id + "properties", "Fields", s.properties, "sku:string:required,quantity:integer", { full: true, optional: true, area: true, hint: "Choose string, integer, int32, uint32, number, boolean, array of strings (array) or object. Add :required, :min=1 or :max=80 for presence, value or size." })}
      </div></section>`;
   }
   function endpointRow(e, i) {
@@ -637,7 +652,7 @@ import { handoffs } from "./handoff.js";
         const route = [path || item.consume, item.publish]
           .filter(Boolean)
           .join(" → ");
-        const meta = [route, item.operation_id || item.type]
+        const meta = [route, item.operation_id || item.proto_type || item.type]
           .filter(Boolean)
           .join(" · ");
         return {
@@ -724,7 +739,9 @@ import { handoffs } from "./handoff.js";
       ? `POST /${scenario.collection}/{scope}/commands → ${d.starter}.commands`
       : d.starter === "catalog"
         ? "Edit the product collection and inventory handler below. Removed rows stay out of the generated service."
-        : catalog.starters.find((x) => x.name === d.starter).flow;
+        : d.starter === "minimal" && active
+          ? "Each input triggers a separate delivery. A handler can forward its result to every output topic."
+          : catalog.starters.find((x) => x.name === d.starter).flow;
     const canDemo = d.features.api && !active;
     return `<section class="panel">${heading(starterName(), "stack")}<p class="sub">${esc(flow)}</p>
  ${
@@ -1303,7 +1320,11 @@ import { handoffs } from "./handoff.js";
     if (mode === "new") {
       if (index === 1 || path === "runtime.operations") reconcile(path);
       if (index === 2) updateEndpoint(path);
-      if (index === 1) render(false, el.id);
+      if (path.startsWith("routes.") && /\.(type|proto_type)$/.test(path)) {
+        const route = draft.routes[path.split(".")[1]];
+        if (route.type !== "proto") delete route.proto_type;
+        render(false, el.id);
+      } else if (index === 1) render(false, el.id);
     }
     schedule(true);
   });
@@ -1390,6 +1411,7 @@ import { handoffs } from "./handoff.js";
     if (act === "local" && mode === "edit" && !saved) return;
     if (act === "again" || act === "new") return start();
     if (act === "local" || act === "reload") return reload();
+    if (act === "library") return sharing.open(catalog.examples);
     if (act === "apply") return apply();
     if (act === "undo" && previous) {
       ({ draft, profile, tab } = previous);

@@ -15,7 +15,13 @@ hatch dev{{if .HasServices}} --deps{{end}}
 
 Prefer containers for the whole stack? Run `hatch up` in place of `hatch dev{{if .HasServices}} --deps{{end}}`. Use `hatch status --wait 30s` to check listeners{{if .WithInfraEndpoints}} and readiness{{end}}.
 
-### Your local environment
+{{if .ParcelContract}}### Work with a typed scan
+
+Open [parcel.proto](contracts/shipping/v1/parcel.proto) in [Protobuf VSC](https://github.com/DrBlury/protobuf-vsc-extension). The generated Go binding is included. Each scan travels as **ProtoJSON**. The Go field for the optional sequence distinguishes zero from an absent value.
+
+Use [the Protobuf walkthrough](https://github.com/DrBlury/hatch/blob/main/docs/PROTOBUF.md) to regenerate the binding after a contract change. Review the HTTP schemas too. A change to one file does not update the others automatically.
+
+{{end}}### Your local environment
 
 `hatch config` prints the current ports and addresses. Open [Hatch Studio](https://github.com/DrBlury/hatch/blob/main/docs/STUDIO.md) with `hatch studio` to review local changes in a browser. Use `hatch setup -i` to change this machine’s settings in a terminal or `hatch setup --set level=debug{{if .WithAPIWeaver}} --port api=8210{{end}}` for a script. Restart containers with `hatch up` after a change. Process variables override [.env.example](.env.example) defaults and local `.env` values when running with Go.
 

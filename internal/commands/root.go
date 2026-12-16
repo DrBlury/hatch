@@ -46,7 +46,7 @@ func Root(version string) *cobra.Command {
 		}
 		root.AddCommand(commands...)
 	}
-	group("create", "Get started", tuiCmd(), studioCmd(), NewInitCmd(), profilesCmd(), templatesCmd(), scenariosCmd(), integrationsCmd())
+	group("create", "Get started", tuiCmd(), studioCmd(), NewInitCmd(), examplesCmd(), profilesCmd(), templatesCmd(), scenariosCmd(), integrationsCmd())
 	group("setup", "Configure a service", setupCmd(), configCmd(), secretsCmd(), NewValidateCmd(), contractsCmd(), bundleCmd(), diffCmd())
 	group("develop", "Develop locally", devCmd(), stackShortcut("up"), stackShortcut("down"), stackCmd(), statusCmd(), inspectCmd(), tryCmd(), requestCmd(), receiptCmd(), traceCmd(), exerciseCmd(), smokeCmd(), doctorCmd())
 	group("extend", "Extend a service", NewHandlerCmd(), handlers, NewAPICmd(), eventsCmd(), githubCmd())

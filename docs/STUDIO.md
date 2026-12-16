@@ -11,6 +11,14 @@ Run this from the directory where you want the new folder. Use **Hatch Studio** 
 
 ![Hatch Studio showing the three business cases and a preview of the service](../assets/studio-start.png)
 
+## Browse the included recipes
+
+Choose **Browse examples** in **Service**. Search by use case, name or technology, for instance `SQLite proto`. Press `Enter` to review the first result or use the arrow keys to reach another recipe. **Back** returns to the filtered list. **Use recipe** loads the service into your draft. **Undo import** restores the previous draft.
+
+[![Searchable Hatch example library with Protobuf parcel scans, parcel dispatch, warehouse reservations, reconciliation and canary releases](../assets/studio-examples.png)](PROTOBUF.md)
+
+Try **Protobuf parcel scans** for a [typed, two-input service](PROTOBUF.md) or **Parcel dispatch** for the warehouse example below. The same recipes are available from the terminal with `hatch examples`. You can review a local recipe before downloading dependencies.
+
 ## Follow a parcel from two storefronts
 
 To run the example immediately, open [parcel-desk.yaml](../examples/parcel-desk.yaml) with **Open recipe or ZIP** and skip to **Review**. To build it yourself, follow the five steps below.
@@ -67,7 +75,7 @@ In **Service**, choose **Open recipe or ZIP**. Drop a `.yaml`, `.yml` or Hatch `
 1. For a ZIP, paste the expected SHA-256 if the sender gave you one separately. **Check service** sends the selected bytes to the local Hatch process. No checkout or Go module download is needed.
 2. Check the service name and stack. Expand the routes and topics, then search for a path, handler, access level or destination. In the example below, `audit` matches the audit consumer and both inputs to Dispatch.
 3. **Use recipe** replaces your draft. **Undo import** on the Service step restores the preceding draft. A directory with the original name can stay in place. Choose a new name before creating the copy.
-4. In **Review**, check the changes. Choose **Contract ZIP** to hand the design to someone else without creating it. The download includes the recipe, events and a manifest. HTTP services also include OpenAPI and a Postman collection. Studio displays the SHA-256 after checking the download. Send it through a separate trusted channel.
+4. In **Review**, check the changes. Choose **Contract ZIP** to hand the design to someone else without creating it. The download includes the recipe, events and a manifest. HTTP services also include OpenAPI and a Postman collection. A ParcelScan service includes its Protobuf schema. Studio displays the SHA-256 after checking the download. Send it through a separate trusted channel.
 
 ![A verified parcel service with 15 HTTP routes and five topics, filtered to show the three connections to audit](../assets/studio-handoff.png)
 

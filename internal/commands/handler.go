@@ -42,9 +42,10 @@ func NewHandlerCmd() *cobra.Command {
 	f.StringVarP(&h.Type, "type", "t", "proto", "Handler type ("+strings.Join(scaffold.HandlerKinds, ", ")+")")
 	f.StringArrayVarP(&inputs, "consume", "c", nil, "Incoming topics or CloudEvents types, separated by commas")
 	f.StringArrayVarP(&outputs, "publish", "p", nil, "Output topics in publication order, separated by commas")
-	f.StringVar(&h.ProtoType, "proto-type", "", "Qualified Go message type (defaults to structpb.Struct)")
+	f.StringVar(&h.ProtoType, "proto-type", "", "ParcelScan for the bundled contract or a qualified Go message type (defaults to structpb.Struct)")
 	f.BoolVarP(&interactive, "interactive", "i", false, "Open the handler wizard")
 	f.BoolVar(&dry, "dry-run", false, "Preview changes without writing")
 	complete(cmd, "type", scaffold.HandlerKinds)
+	complete(cmd, "proto-type", []string{scaffold.ParcelType})
 	return cmd
 }

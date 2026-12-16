@@ -59,6 +59,19 @@ func TestPublishedRecipes(t *testing.T) {
 			if !strings.Contains(out, "Handled locally") {
 				t.Fatal(out)
 			}
+			if p.ParcelContract() {
+				if _, err := execute(t, "try", "scans.drop", "--data", `{"trackingId":"CX-1050","depot":"CGN","pieces":-1}`); err == nil {
+					t.Error("broker-only delivery accepted negative pieces")
+				}
+				for _, input := range []string{"scans.drop", "scans.pickup"} {
+					trace := runCLI(t, "try", input, "--example")
+					for _, want := range []string{"scans.tracking", "scans.audit", "trackingId"} {
+						if !strings.Contains(trace, want) {
+							t.Fatalf("missing %s: %s", want, trace)
+						}
+					}
+				}
+			}
 			if p.ProjectName == "relay" && !strings.Contains(out, "outbound.events") {
 				t.Fatal(out)
 			}

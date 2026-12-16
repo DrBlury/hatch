@@ -2,6 +2,7 @@ package commands
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/drblury/hatch/internal/bundle"
 	"github.com/drblury/hatch/internal/scaffold"
@@ -32,7 +33,11 @@ func bundleCmd() *cobra.Command {
 				if from == "" {
 					return errors.New("pass a YAML recipe path to --from")
 				}
-				p, err = bundle.ReadRecipe(from)
+				if strings.HasPrefix(from, examplePrefix) {
+					p, err = (planSource{path: from}).recipe()
+				} else {
+					p, err = bundle.ReadRecipe(from)
+				}
 			} else {
 				dir, err = findProjectRoot()
 				if err == nil {
@@ -68,7 +73,7 @@ func bundleCmd() *cobra.Command {
 			return report(cmd, "BUNDLE VERIFIED", result)
 		},
 	}
-	cmd.Flags().StringVar(&from, "from", "", "Build from a YAML recipe without creating a checkout")
+	cmd.Flags().StringVar(&from, "from", "", "Build from a YAML recipe or example:NAME without creating a checkout")
 	cmd.PersistentFlags().BoolVar(&machine, "json", false, "Print the archive digest and counts as JSON")
 	verify.Flags().StringVar(&expected, "sha256", "", "Check the complete ZIP against a trusted SHA-256 digest")
 	cmd.AddCommand(verify)

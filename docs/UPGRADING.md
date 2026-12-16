@@ -11,6 +11,14 @@ Generated Go code stays at the versions you installed. To compare a project with
 - For native SQL queues, drain and upgrade every worker on that queue. Mixing worker versions prevents reliable lease ownership checks on long deliveries. Review [Protoflow’s recovery notes](https://github.com/DrBlury/protoflow/blob/main/docs/operations.md#slow-workers-and-restarts).
 - Before adding a [multi-topic route](EVENTS.md), make sure the dependency supports `Register*Routes`. Test every source, partial delivery and duplicate processing in each destination. Compare embedded contracts with `hatch contracts --live` after a restart.
 
+## Adopt typed publishing
+
+New HTTP endpoints that publish messages check the local receiver types through `protoflow.CheckedJSONProducer`. Keep the generated `internal/usecase` code, HTTP handlers, tests and Protoflow module pin together. A publisher that implements only `JSONProducer` continues to publish without that local check. Earlier generated services keep their existing behavior.
+
+For [ParcelScan](PROTOBUF.md), check the Go import, the message selected in the registration, the schema and the Go binding. The CLI verifies the built-in pair before exporting it. Custom bindings belong in source control and use a fully qualified `proto_type`. Rebuild the HTTP and event documents if you narrow a field range. Verify both old and new clients against boundary values.
+
+The minimal template now keeps the OpenAPI description stable as routes are added. Older projects can show a description change in `hatch diff`. Keep a custom description if it better explains your API.
+
 ## Upgrading a scenario
 
 Identify the case with `hatch inspect --json` or the `scenario` field in `hatch.yaml`. Keep the API, worker, domain rules, command validation route and command history schema in the same change. The new exercise checks command digests, including old rows, and expects the matching APIWeaver and Protoflow versions. Preserve the journal and the original fixtures when reviewing a change.

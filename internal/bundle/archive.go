@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/drblury/hatch/internal/scaffold"
 )
 
 const (
@@ -25,6 +27,8 @@ func limit(name string) int {
 	switch name {
 	case recipeName:
 		return MaxRecipe
+	case scaffold.ParcelProtoFile:
+		return 4096
 	case manifestName, httpName, eventsName, collectionName:
 		return maxFile
 	default:
@@ -69,8 +73,8 @@ func pack(content files) ([]byte, error) {
 // Never extract an archive, follow a member path or inflate member data.
 func unpack(data []byte) (files, error) {
 	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil || len(r.File) != 3 && len(r.File) != 5 {
-		return nil, errors.New("expected a Hatch bundle ZIP with three or five entries")
+	if err != nil || len(r.File) < 3 || len(r.File) > 6 {
+		return nil, errors.New("expected a Hatch bundle ZIP with three to six entries")
 	}
 	content := files{}
 	for _, entry := range r.File {

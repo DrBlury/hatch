@@ -12,6 +12,7 @@ Use Go 1.26 or newer. A working C compiler is also needed for native SQLite buil
 go install github.com/drblury/hatch/cmd/hatch@main
 hatch --version
 hatch profiles
+hatch examples
 hatch templates
 hatch integrations
 ```
@@ -117,7 +118,7 @@ hatch add Notice --type cloudevents --consume device.online --publish device.see
 hatch try device.online --cloudevent --data '{"device":"lobby"}'
 ```
 
-For generated Protobuf code, pass a qualified type such as `--proto-type example.com/storefront/gen.Order`. The package must exist and implement the Protobuf Go API. Run `go mod tidy` after adding a new dependency. Protobuf handlers use Protobuf JSON. Pipe binary payloads to raw handlers on standard input. The local runner accepts up to 1 MiB.
+For the [complete scan example](PROTOBUF.md), use `hatch init --from example:parcel-scans`. To add just its message and a handler, use `hatch add Scan --type proto --proto-type ParcelScan --consume scans.in`. For your own generated Protobuf code, pass a qualified type such as `--proto-type example.com/storefront/gen.Order`. The package must exist and implement the Protobuf Go API. Run `go mod tidy` after adding a new dependency. Protobuf handlers use Protobuf JSON. Pipe binary payloads to raw handlers on standard input. The local runner accepts up to 1 MiB.
 
 A generated subscription has one consumer per topic. Use a new topic for the next processing stage. Hatch rejects duplicate consumers, duplicate registration names and routing loops it can identify in the generated code. Keep the `logic.Expect` call when editing `handlers/registry.go` by hand.
 
@@ -178,7 +179,15 @@ hatch api add-endpoint Dispatch --method post --path /shipments \
 hatch doctor
 ```
 
-Property types include `string`, `integer`, `number`, `boolean`, `object` and `array` of strings. Mark a field `required` or omit that suffix for an optional field. Add richer constraints directly in the YAML schema.
+Property types include `string`, `integer`, `int32`, `uint32`, `number`, `boolean`, `object` and `array` of strings. Mark a field `required` or omit that suffix for an optional field. Add richer constraints directly in the YAML schema.
+
+Use `:min=` and `:max=` with `--properties` for an inclusive range. For example, `sku:string:required:min=1:max=64,units:uint32:required:min=1,labels:array:max=8` checks a SKU length, a positive unit count and up to eight labels. These rules also apply to collection input and the Studio fields editor. Generated examples are chosen inside the range.
+
+- For `string` the limits count Unicode code points. For `array` they count strings. Keep the minimum at or below 1,024 characters or 64 items so Hatch can construct a bounded example. Size limits are whole numbers from zero through 2,147,483,647.
+- For `integer` set whole-number bounds within ±9,007,199,254,740,991. For `number` use finite JSON numbers. Boolean and object properties take no bounds.
+- A bound alone leaves a field optional. Add `:required` for presence. A required string can still be empty unless you specify `:min=1`.
+
+For a Protobuf consumer, match the request to its ProtoJSON field names and types. Use `pieces:int32:required` for a signed 32-bit quantity or `sequence:uint32` for an unsigned one. Hatch adds explicit minimum and maximum values to the HTTP schema and to the corresponding event payload. A bare `integer` has no 32-bit limit. For example, `2147483648` fits a `uint32` but would fail in an `int32` consumer. Match the rest of the message too, including optional fields and nested objects.
 
 A standalone `add-endpoint` creates an editable Go handler. A JSON input can be echoed, while a distinct `--response` schema supplies an example response until you implement the data source. A parameterized GET without a response schema reports its operation and path values. Use `add-resource` for stored records. Use `--operation-id` when multiple operations would share an identifier.
 
@@ -213,7 +222,7 @@ The generated application reads single-line `KEY=value` entries from `.env` when
 
 - `hatch validate --verbose` checks settings without opening broker or database connections. Supply an explicit path to require a particular file.
 - `hatch contracts` checks local wiring and both contracts without compiling a project. `hatch contracts --live` compares them with the running API. `hatch smoke` makes one test write. [See the differences](WORKFLOW.md#choose-a-check).
-- `hatch api routes`, `hatch api export`, `hatch events --json` and `hatch contracts` accept `--from path/to/recipe.yaml` to preview a new service. Use `hatch diff` to [review an existing one](UPGRADING.md).
+- `hatch api routes`, `hatch api export`, `hatch events --json` and `hatch contracts` accept `--from example:parcel-scans` or `--from path/to/recipe.yaml` to preview a new service. Use `hatch diff` to [review an existing one](UPGRADING.md).
 - `hatch inspect --json` prints the saved recipe. `hatch doctor --skip-tests` checks the module, registrations, configuration and OpenAPI indexes. On current projects it also validates linked message schemas. The default `hatch doctor` also executes the module's Go tests.
 - `APP_SERVER_PORT`, `WEBUI_PORT` and `METRICS_PORT` default to 8080, 8081 and 9090. Set distinct free ports. `WEBUI_ENABLED` and `METRICS_ENABLED` control the two monitoring listeners.
 - `PROTOFLOW_RETRY_MAX_RETRIES` defaults to 5. The initial interval is 1 second and the maximum is 16 seconds. Set retries to 0 to disable the retry middleware. Configure `POISON_QUEUE` for failed messages.

@@ -62,10 +62,10 @@ func (p Project) renderEvents(out Files) ([]byte, error) {
 			channel := topics.channel(address)
 			channel.consumer = h.name
 			channel.forward = outputs
-			channel.input = handlerMessage(custom[h.name], address)
+			channel.input = p.handlerMessage(custom[h.name], address)
 		}
 		for _, address := range outputs {
-			msg := handlerMessage(custom[h.name], address)
+			msg := p.handlerMessage(custom[h.name], address)
 			if len(inputs) > 1 || len(outputs) > 1 {
 				msg["x-hatch-inputs"] = inputs
 			}
@@ -153,6 +153,10 @@ func (p Project) renderEvents(out Files) ([]byte, error) {
 			op["x-hatch-kind"] = ch.input["x-hatch-kind"]
 			if typ, ok := ch.input["x-hatch-proto-type"]; ok {
 				op["x-hatch-proto-type"] = typ
+			}
+			if message, ok := ch.input["x-hatch-proto-message"]; ok {
+				op["x-hatch-proto-message"] = message
+				op["x-hatch-encoding"] = ch.input["x-hatch-encoding"]
 			}
 		}
 	}

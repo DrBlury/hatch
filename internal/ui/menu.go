@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/drblury/hatch/examples"
 	"github.com/drblury/hatch/internal/scaffold"
 	"github.com/drblury/hatch/internal/serviceconfig"
 )
@@ -104,6 +105,7 @@ func homeItems(p *scaffold.Project) []item {
 	add("scenarios", "Business scenarios", "Build a warehouse inventory, invoice reconciliation or canary rollout service.")
 	add("studio", "Hatch Studio", "Open the local browser to design a service or edit this checkout’s settings.")
 	add("browse", "Explore templates", "Pick a working service and customize it.")
+	add("examples", "Browse examples", "Start from a complete recipe with preconfigured handlers and infrastructure.")
 	add("discover", "Browse integrations", "Choose a broker, database, key-value store or tool.")
 	add("quit", "Exit", "Return to the terminal.")
 	return rows
@@ -165,6 +167,10 @@ func (m *wizard) items() []item {
 		}
 	case environment:
 		return m.environmentItems()
+	case recipes:
+		for _, ex := range examples.List() {
+			rows = append(rows, item{id: ex.ID, label: ex.Title, note: ex.Stack, detail: ex.Summary + "  •  hatch init --from example:" + ex.ID})
+		}
 	case starter, browse:
 		for _, s := range scaffold.Starters {
 			rows = append(rows, item{id: s.Name, label: s.Name, note: s.Description, detail: s.Flow})
@@ -200,6 +206,7 @@ func (m *wizard) items() []item {
 		for _, v := range scaffold.HandlerKinds {
 			rows = append(rows, item{id: v, label: v, note: descriptions[v]})
 		}
+		rows = append(rows, item{id: scaffold.ParcelType, label: "ParcelScan · Protobuf", note: "Include the shipping.v1 schema and Go code."})
 	case event:
 		return m.topicRows(true)
 	case contracts, topicActions:
@@ -364,6 +371,9 @@ func (m *wizard) value(s step) string {
 	case handlerName:
 		return m.handler.Name
 	case kind:
+		if m.handler.ProtoType != "" {
+			return "proto · " + m.handler.ProtoType
+		}
 		return m.handler.Type
 	case consume:
 		return m.handler.Consume

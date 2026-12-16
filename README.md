@@ -11,7 +11,7 @@
 
 **Build a Go service you can follow from the first HTTP request to the last worker.** Start in a local browser, in the terminal or from a recipe. Hatch generates Go source, [APIWeaver](https://github.com/DrBlury/apiweaver) routes, [Protoflow](https://github.com/DrBlury/protoflow) handlers, storage, Compose infrastructure, contracts and tests. The service runs independently of the generator.
 
-[Quick start](#quick-start) · [Studio](docs/STUDIO.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Scenarios](#run-a-business-scenario) · [Live flow](docs/TRACE.md) · [Operations](docs/SETUP.md#follow-messages-and-handle-dead-letters) · [Team handoff](#share-with-a-team) · [Brand kit](assets/brand/README.md)
+[Quick start](#quick-start) · [Studio](docs/STUDIO.md) · [Protobuf](docs/PROTOBUF.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Scenarios](#run-a-business-scenario) · [Live flow](docs/TRACE.md) · [Operations](docs/SETUP.md#follow-messages-and-handle-dead-letters) · [Team handoff](#share-with-a-team) · [Brand kit](assets/brand/README.md)
 
 ## Quick start
 
@@ -36,9 +36,25 @@ Prefer the keyboard? Run `hatch` and choose **Quick start**. To script the whole
 
 With the default starter, the profiles include an orders API with bearer authentication, health probes, metrics and a dashboard with read access to recent events. Hatch generates independent credentials and checks local ports when preparing the installation. Native SQLite needs a C compiler. The container stacks need Docker Compose v2.
 
+## Try a complete service
+
+Choose **Browse examples** in Studio or the terminal. The recipes ship in the binary. Search for `Protobuf` to open a service with two HTTP inputs, typed messages, SQLite delivery and a dashboard. The Go binding is included.
+
+```sh
+hatch examples
+hatch init --from example:parcel-scans
+cd parcel-scans
+hatch try scans.drop --example
+hatch dev
+```
+
+[![One typed parcel scan travels to the tracking and audit handlers](assets/parcel-routing.svg)](docs/PROTOBUF.md)
+
+The [walkthrough](docs/PROTOBUF.md) follows a scan from APIWeaver through Protoflow, tests a rejected payload and opens the generated schema in Protobuf VSC.
+
 ## Connect two inputs and two outputs
 
-A parcel can arrive from the website or the shop. Both should notify stock and audit. In [Studio](docs/STUDIO.md), choose **Add parcel example** under **Routes** to generate both HTTP endpoints, a dispatch handler and the two consumers. To run the complete walkthrough directly, open [parcel-desk.yaml](examples/parcel-desk.yaml) in Studio or run `hatch init --from examples/parcel-desk.yaml --dev` from the repository root.
+A parcel can arrive from the website or the shop. Both should notify stock and audit. In [Studio](docs/STUDIO.md), choose **Add parcel example** under **Routes** to generate both HTTP endpoints, a dispatch handler and the two consumers. To run the complete walkthrough directly, open [parcel-desk.yaml](examples/parcel-desk.yaml) in Studio or run `hatch init --from example:parcel-desk --dev` in an empty directory.
 
 [![POST to the web or shop path, dispatch an order and forward to stock and audit](assets/brand/workflow.svg)](docs/STUDIO.md)
 
@@ -150,7 +166,7 @@ hatch events --from ../storefront.zip
 hatch init wholesale --from ../storefront.zip --dry-run
 ```
 
-The [bundle](docs/BUNDLES.md#use-a-bundle-without-extracting-it) contains the recipe, AsyncAPI, a manifest and, for HTTP services, OpenAPI and a Postman collection. It excludes `.env` and source code. Review schema examples and use `--sha256` with a digest from a trusted source when exchanging files.
+The [bundle](docs/BUNDLES.md#use-a-bundle-without-extracting-it) contains the recipe, AsyncAPI, a manifest and, for HTTP services, OpenAPI and a Postman collection. The [typed parcel example](docs/PROTOBUF.md) adds its `.proto` schema. It excludes `.env` and Go source code. Review schema examples and use `--sha256` with a digest from a trusted source when exchanging files.
 
 To start a new GitHub repository, preview the initial commit in a fresh generated project with `hatch github owner/repo`. Publishing requires `--publish`. To create and push in one command, pass `--github owner/repo` to `hatch init`. The repository defaults to private. Hatch checks the generated baseline and refuses existing repositories. [Review permissions, scope and recovery](docs/GITHUB.md).
 

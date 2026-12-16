@@ -8,6 +8,12 @@ Run `hatch` in an empty directory to create a Go service. Inside a generated mod
 
 Select **Quick start**, choose [local, backend or full](SETUP.md) and enter a project name. Review the service, then press `Enter` to confirm. Local defaults to creating files. Backend and full offer to start the stack with Docker Compose. Change **After creation** under **Setup** for live Go development, dependencies only, or files only.
 
+## Browse examples
+
+Choose **Browse examples** and press `/` to filter by name, technology or description. Choose **Protobuf parcel scans** for the [typed flow](PROTOBUF.md). Accept the proposed name or type a new one. Review includes the complete configured service. Choosing an example leaves the launch action at files only until you change it.
+
+For a script, list the same recipes with `hatch examples --json`. Run `hatch examples parcel-scans` to print the original YAML or `hatch examples parcel-scans --json` to see the resolved configuration.
+
 ## Business scenarios
 
 Choose **Business scenarios** on the home screen. Select the workflow, select the infrastructure and name the service. In review, press `f` to see the file list. Change the scenario or profile from the review screen before committing. The inventory, reconciliation and rollout cases come with a command API and a test sequence.

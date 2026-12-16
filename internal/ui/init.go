@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/term"
+	"github.com/drblury/hatch/examples"
 	"github.com/drblury/hatch/internal/scaffold"
 )
 
@@ -32,6 +33,7 @@ const (
 	profiles     step = "Quick start"
 	environment  step = "Local setup"
 	browse       step = "Explore templates"
+	recipes      step = "Built-in examples"
 	discover     step = "Integrations"
 	name         step = "Service name"
 	starter      step = "Choose a template"
@@ -222,6 +224,9 @@ func (m *wizard) open() {
 		v, hint = m.handler.Name, "OrderCreated"
 	case kind:
 		id = m.handler.Type
+		if m.handler.ProtoType == scaffold.ParcelType {
+			id = scaffold.ParcelType
+		}
 	case consume:
 		v, hint = m.handler.Consume, "orders.web, orders.shop"
 		m.input.CharLimit = 2048
@@ -295,6 +300,8 @@ func (m *wizard) chooseHome(id string) error {
 		m.begin(id, []step{profiles})
 	case "scenarios":
 		m.openScenarios()
+	case "examples":
+		m.begin(id, []step{recipes})
 	case "init", "browse", "discover":
 		m.project, _ = scaffold.Preset("worker")
 		switch id {
@@ -438,6 +445,21 @@ func (m *wizard) next() error {
 		if err := m.project.Validate(); err != nil {
 			return err
 		}
+	case recipes:
+		p, err := examples.Project(selected.id)
+		if err != nil {
+			return err
+		}
+		// Keep the full recipe intact on the fast path. Selecting a project
+		// never starts Compose. All settings remain editable in Review.
+		m.project, m.quick, m.operation = p, true, ""
+		steps := projectSteps
+		if p.Scenario != "" {
+			m.profile, steps = profileFor(p), scenarioSteps
+		}
+		m.syncSettings()
+		m.begin("init", steps)
+		return nil
 	case browse:
 		m.chooseStarter(selected.id)
 		m.begin("init", projectSteps)
@@ -499,7 +521,9 @@ func (m *wizard) next() error {
 		m.handler.Name = value
 	case kind:
 		m.handler.Type = selected.id
-		if m.handler.Type != "proto" {
+		if selected.id == scaffold.ParcelType {
+			m.handler.Type, m.handler.ProtoType = "proto", scaffold.ParcelType
+		} else if m.handler.Type != "proto" || m.handler.ProtoType == scaffold.ParcelType {
 			m.handler.ProtoType = ""
 		}
 	case consume:

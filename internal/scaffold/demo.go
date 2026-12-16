@@ -20,6 +20,9 @@ func (p Project) SampleMessage() string {
 		return `hatch try simulator.input --data '{"id":"one","sequence":1}'`
 	}
 	for _, h := range p.Handlers {
+		if h.ProtoType == ParcelType && h.Consume != "" {
+			return fmt.Sprintf(`hatch try %s --data '{"trackingId":"CX-1050","depot":"CGN","pieces":2}'`, h.Inputs()[0])
+		}
 		if h.ProtoType != "" || h.Consume == "" {
 			continue
 		}

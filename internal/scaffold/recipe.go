@@ -112,6 +112,16 @@ func (p Project) Worker() bool      { return p.Template == "worker" }
 func (p Project) Broker() bool {
 	return slices.Contains([]string{"nats", "nats-jetstream", "kafka", "rabbitmq", "postgres", "aws"}, p.Transport)
 }
+
+// The generated OpenAPI root stays stable as handlers and routes are
+// added. The README can describe the particular handlers in the recipe.
+func (p Project) APIDescription() string {
+	if p.Template == "minimal" && p.Scenario == "" {
+		return "HTTP API for " + p.ProjectName
+	}
+	return p.Description()
+}
+
 func (p Project) Description() string {
 	if p.Template == "catalog" {
 		if !p.CatalogProducts() {
@@ -123,6 +133,16 @@ func (p Project) Description() string {
 	}
 	if p.Scenario != "" {
 		return p.ScenarioInfo().Description
+	}
+	if p.Template == "minimal" {
+		switch {
+		case p.ParcelContract():
+			return "Process parcel scans with a typed Protobuf handler"
+		case len(p.Handlers) > 0:
+			return "Process messages with custom handlers"
+		case len(p.Endpoints)+len(p.Resources) > 0:
+			return "Serve custom HTTP routes"
+		}
 	}
 	for _, s := range Starters {
 		if s.Name == p.Template {

@@ -105,7 +105,7 @@ func (m *wizard) mode() string {
 	if m.action == "smoke" {
 		return "Live smoke test"
 	}
-	return map[string]string{"configure": "Local setup", "quick": "Quick start", "init": "New service", "add": "Add handler", "resource": "New collection", "try": "Try an event", "stack": "Docker Compose", "browse": "Templates", "discover": "Integrations"}[m.action]
+	return map[string]string{"configure": "Local setup", "quick": "Quick start", "init": "New service", "add": "Add handler", "resource": "New collection", "try": "Try an event", "stack": "Docker Compose", "browse": "Templates", "discover": "Integrations", "examples": "Examples"}[m.action]
 }
 
 func (m *wizard) header(w int) string {
@@ -310,6 +310,7 @@ func (m *wizard) subtitle() string {
 		fields:       "List the fields or press Enter to start with a title and status.",
 		change:       "Leave empty to skip change notifications.",
 		browse:       "Pick a starter or press s for business scenarios.",
+		recipes:      "Pick a complete recipe. Press / to find a stack or use case.",
 		discover:     "Pick an integration to start a new service with it enabled.",
 		receiptID:    "Use the ID or Location from your original submission.",
 		submissionID: "Optional. Match the receipt to the original POST.",
@@ -344,7 +345,7 @@ func (m *wizard) contextNote() string {
 	case route:
 		return "Use a static path such as /tickets. The item route adds /{id}."
 	case fields:
-		return "Separate fields with commas. Use name:type or name:type:required. Types include string, number, integer, boolean, object and array."
+		return "Separate fields with commas. Try units:int32:required:min=1 or title:string:max=80. Also supports uint32, integer, number, boolean, object and array."
 	case change:
 		return "For example, tickets.changed includes the action, record ID, revision and data."
 	case receiptID:
@@ -621,7 +622,7 @@ func (m *wizard) list(w, h int) []string {
 				}
 			case profiles, scenarioProfile:
 				label = "INCLUDED"
-			case scenario:
+			case scenario, recipes:
 				label = "WHAT IT DOES"
 			case environment:
 				label = "LOCAL SETUP"
