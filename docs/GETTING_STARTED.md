@@ -232,7 +232,7 @@ If Docker Hub resets or times out while resolving an image, `hatch stack up` and
 | `nats` | `NATS_URL`, `NATS_CONSUMER_GROUP` | Core NATS on port 4222. |
 | `nats-jetstream` | `NATS_URL`, `NATS_CONSUMER_GROUP`, `NATS_STREAM_NAME`, `NATS_ACK_WAIT`, `NATS_MAX_DELIVER` | Persistent stream with a named consumer group. |
 | `kafka` | `KAFKA_BROKERS`, `KAFKA_CONSUMER_GROUP`, `KAFKA_CLIENT_ID`, `KAFKA_INITIAL_OFFSET` | KRaft broker on port 9092. Fresh groups default to the oldest available offset. |
-| `rabbitmq` | `RABBITMQ_URL` | AMQP on port 5672. |
+| `rabbitmq` | `RABBITMQ_URL` | Compose waits for the broker’s AMQP listener on internal port 5672. Use the allocated host port for a local client. |
 | `aws` | `AWS_REGION`, `AWS_ACCOUNT_ID`, `AWS_ENDPOINT_URL` | Moto on port 5000 emulates SNS/SQS with dummy credentials. Keep the emulator endpoint set for local use. |
 
 SNS/SQS physical names encode `_` as `__` and `.` as `_d`. The registry and dashboard use the original logical topics. Clearing `AWS_ENDPOINT_URL` selects the real AWS adapter, which requires an intentional account, credentials, permissions and infrastructure setup. Cloud usage can incur charges.

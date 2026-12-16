@@ -72,6 +72,7 @@ This creates a separate project and **new** local credentials. Leave its environ
 | Area | Merge and verify |
 | --- | --- |
 | Go modules | Review `hatch diff --file go.mod` for the tested library pair. Update the two required versions in the application, retain unrelated dependencies and run `go mod tidy`. |
+| RabbitMQ | Check `hatch diff --file docker-compose.yml`. For the standard container, use `["CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", "5672"]` as the broker health test, keeping `service_healthy` on its dependent service. Match a custom AMQP listener’s internal port. A node can answer a ping before it accepts AMQP. See the [RabbitMQ diagnostics guide](https://www.rabbitmq.com/docs/4.1/man/rabbitmq-diagnostics.8). |
 | Worker lifecycle | Review `internal/app`, `internal/events` and `main.go` together. The host owns process signals. The worker reports readiness and remains available to requests already admitted during HTTP draining. |
 | HTTP | Compare `internal/server`, `api/spec.go` and `internal/apicontract`. Preserve custom routes and allowed origins. Migrate authentication to the router options and register both explorers when using probes. |
 | Event links | Compare `api/resources` and `api/schemas`. Merge the two AsyncAPI documentation routes, `x-hatch-publish` and receipt metadata. Check all custom producers and retain your own operation IDs where they are declared in the recipe. |

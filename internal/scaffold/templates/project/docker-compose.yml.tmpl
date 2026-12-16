@@ -137,7 +137,8 @@ services:
     ports:
       - "127.0.0.1:${HATCH_AMQP_PORT:-5672}:5672"
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      # The Erlang node can answer ping before the service can connect.
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", "5672"]
     {{- else if eq .Transport "postgres"}}
     image: postgres:16-alpine
     environment:

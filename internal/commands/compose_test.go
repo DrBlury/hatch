@@ -238,6 +238,9 @@ func checkStack(t *testing.T, transport, db, kv string, tools bool) {
 			t.Fatalf("expected outgoing messages, got %q", count)
 		}
 	}
+	if transport == "rabbitmq" {
+		checkRabbitReadiness(t, run, docker)
+	}
 	if tools {
 		checkDeveloperTools(t, client, filepath.Join(dir, "shop"), run)
 	}
@@ -260,6 +263,34 @@ func checkStack(t *testing.T, transport, db, kv string, tools bool) {
 		}
 		finish()
 	}
+}
+
+// RabbitMQ's Erlang VM can answer ping before its AMQP listener exists.
+// Recreate that state deterministically on the temporary Compose project.
+func checkRabbitReadiness(t *testing.T, run func(...string) string, docker func(context.Context, ...string) (string, error)) {
+	t.Helper()
+	var config struct {
+		Services map[string]struct {
+			Healthcheck struct{ Test []string }
+		}
+	}
+	if err := json.Unmarshal([]byte(run("config", "--format", "json")), &config); err != nil {
+		t.Fatal(err)
+	}
+	check := config.Services["broker"].Healthcheck.Test
+	if len(check) < 2 || check[0] != "CMD" {
+		t.Fatal("expected an executable broker health check")
+	}
+	probe := append([]string{"exec", "-T", "broker"}, check[1:]...)
+	run(probe...)
+	run("stop", "service")
+	run("exec", "-T", "broker", "rabbitmqctl", "stop_app")
+	run("exec", "-T", "broker", "rabbitmq-diagnostics", "-q", "ping")
+	if _, err := docker(t.Context(), probe...); err == nil {
+		t.Fatal("broker health check passed with the AMQP application stopped")
+	}
+	run("exec", "-T", "broker", "rabbitmqctl", "start_app")
+	run(probe...)
 }
 
 func awaitReadiness(t *testing.T, api *localAPI, want int) {

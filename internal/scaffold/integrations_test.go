@@ -14,6 +14,31 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestRabbitMQStartupWaitsForAMQP(t *testing.T) {
+	p := project(t, "orders")
+	p.Transport = "rabbitmq"
+	files, err := p.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stack struct {
+		Services map[string]struct {
+			Healthcheck struct{ Test []string }
+			DependsOn   map[string]struct{ Condition string } `yaml:"depends_on"`
+		}
+	}
+	if err := yaml.Unmarshal(files["docker-compose.yml"], &stack); err != nil {
+		t.Fatal(err)
+	}
+	if got := stack.Services["service"].DependsOn["broker"].Condition; got != "service_healthy" {
+		t.Fatalf("service starts before the broker is ready: %q", got)
+	}
+	want := []string{"CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", "5672"}
+	if got := stack.Services["broker"].Healthcheck.Test; !slices.Equal(got, want) {
+		t.Fatalf("expected a check of the internal AMQP port, got %q", got)
+	}
+}
+
 func TestDatabaseAndKeyValueCombinations(t *testing.T) {
 	for _, database := range Databases {
 		for _, kv := range KeyValues {

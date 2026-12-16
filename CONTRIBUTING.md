@@ -101,7 +101,7 @@ task stores STORES=sqlite,postgres
 task stores
 ```
 
-The equivalent Go command for the full matrix is `HATCH_TEST_COMPOSE=all go test -count=1 -timeout=30m -run '^Test(ComposeStacks|BackendProfile|ScenarioBackend)$' -v ./internal/commands`. The JetStream selection also queues a complete warehouse exercise during outages, verifies the same receipts after live reconnect and cold restart, and tests concurrent demand for the final unit. The SQLite transport case starts MongoDB, tests concurrent updates and verifies persistence through a service restart.
+The equivalent Go command for the full matrix is `HATCH_TEST_COMPOSE=all go test -count=1 -timeout=30m -run '^Test(ComposeStacks|BackendProfile|ScenarioBackend)$' -v ./internal/commands`. The JetStream selection also queues a complete warehouse exercise during outages, verifies the same receipts after live reconnect and cold restart, and tests concurrent demand for the final unit. The SQLite transport case starts MongoDB, tests concurrent updates and verifies persistence through a service restart. The RabbitMQ test checks the generated health probe while the broker application is running, stopped and started again. Its isolated test node continues to answer a ping during the outage. Run this case alone with `task integration TRANSPORTS=rabbitmq`.
 
 `HATCH_TEST_STORES=all go test -count=1 -timeout=40m -run '^TestStorageStacks$' -v ./internal/commands` runs the [storage and tools](docs/INTEGRATIONS.md) tests. Choose a subset with a comma-separated list of `sqlite`, `postgres`, `mysql`, `mariadb`, `cockroachdb`, `mongodb` and `tools`. Each database is paired with a key-value adapter. The tools case exercises local mail, object storage, traces, metrics and web interfaces.
 
