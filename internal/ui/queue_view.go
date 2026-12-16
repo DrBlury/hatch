@@ -104,6 +104,9 @@ func (m *queueScreen) headline(w int) (string, string) {
 	case queueDelivery:
 		return "Delivery #" + m.row.ID, pos
 	case queueSearch:
+		if m.query.Topic == "" {
+			return "Find across topics", ""
+		}
 		return "Find a delivery", trim(m.query.Topic, w/2)
 	case queueConfirm:
 		return "Replay #" + m.row.ID, pos
@@ -120,7 +123,7 @@ func (m *queueScreen) keys(w int) (string, string) {
 	if w < 66 {
 		switch m.view {
 		case queueTopics:
-			return "↑↓ move   enter open   q quit", "space pause/resume   g refresh"
+			return "↑↓ move   ↵ open   / find  x clear", "space pause  g refresh  q quit"
 		case queueRows:
 			return "↑↓ move  ↵ open  ←→ page  / find", "x clear  g sync  space  esc back"
 		case queueSearch:
@@ -146,11 +149,11 @@ func (m *queueScreen) keys(w int) (string, string) {
 	}
 	switch m.view {
 	case queueTopics:
-		return "↑↓ move    enter inspect topic    " + refresh + "    g refresh", "q quit    Counts include every registered input on this transport."
+		return "↑↓ move    enter inspect    / find across topics    x clear", refresh + "    g refresh    q quit"
 	case queueRows:
 		return "↑↓ move    enter inspect    ←→ page    / find    x clear filter", refresh + "    g refresh    esc topics    q quit"
 	case queueSearch:
-		return "tab change field    ctrl+u clear    enter apply    esc cancel", "Search the entire topic using one exact identifier."
+		return "tab change field    ctrl+u clear    enter apply    esc cancel", "Search using one complete identifier. IDs are case-sensitive."
 	case queueDelivery:
 		lines := []string{"↑↓ scroll"}
 		if m.remote.CanTrace(m.row.CorrelationID) {
@@ -212,7 +215,11 @@ func (m *queueScreen) inputs(w, h int) []string {
 	if len(m.summary.Items) == 0 {
 		return m.empty("No registered inputs.")
 	}
-	lines := []string{muted.Render(pair("    TOPIC", "WAITING  ", w))}
+	label := "WAITING  "
+	if m.scope.Key != "" {
+		label = "MATCHES  "
+	}
+	lines := []string{muted.Render(pair("    TOPIC", label, w))}
 	count := len(m.summary.Items)
 	a, b := window(count, m.cursor, h-1)
 	high := int64(1)
@@ -245,7 +252,11 @@ func (m *queueScreen) inputs(w, h int) []string {
 			lines = append(lines, "     "+s)
 		}
 		if len(lines)+2 <= h {
-			lines = append(lines, "", muted.Render("  Choose a topic to search its failed deliveries."))
+			if m.scope.Key != "" {
+				lines = append(lines, "", muted.Render("  Enter opens this topic with the same filter."))
+			} else {
+				lines = append(lines, "", muted.Render("  Press / to find a delivery across all input topics."))
+			}
 		}
 	}
 	return lines
@@ -309,7 +320,7 @@ func (m *queueScreen) deliveries(w, h int) []string {
 		lines = append(lines, "", muted.Render("  ╰─ DELIVERY ")+strong.Render("#"+e.ID),
 			muted.Render("     Message       ")+e.MessageID,
 			muted.Render("     Correlation   ")+e.CorrelationID,
-			muted.Render("     Failed        ")+e.FailedAt.UTC().Format(time.RFC3339Nano)+muted.Render(fmt.Sprintf("   ·   %d retries", e.RetryCount)))
+			muted.Render("     Failed        ")+e.FailedAt.UTC().Format(time.RFC3339Nano)+muted.Render(fmt.Sprintf("   ·   Retries  %d", e.RetryCount)))
 	}
 	return lines
 }

@@ -115,7 +115,7 @@ For **Dead letters**, choose a subscribed SQL topic. The read key can inspect th
 The read key can inspect native SQL dead letters. A configured poison topic receives forwarded messages separately. Set `poison-queue=off` for native failure handling.
 {{end}}
 {{if .SQLTransport}}
-Run `hatch dlq` for counts or `hatch dlq -i` for the terminal console. Choose an input and press `/` to search by correlation, message or queue ID. Press `t` on a delivery to follow the request.{{if eq .Operations "replay"}} After checking for partial writes, press `r` to review one replay. The shell command `hatch dlq replay <topic> <queue-id>` is a preview until you supply the reviewed revision with `--confirm`.{{end}} See the [queue guide](https://github.com/DrBlury/hatch/blob/main/docs/QUEUES.md).
+Run `hatch dlq` for counts or `hatch dlq -i` for the terminal console. Press `/` on the topic list to search every registered queue by correlation, message or queue ID. Press `Enter` to open a topic with that filter. Use `hatch dlq --correlation-id "$REQUEST_ID" --json` for matching counts. Press `t` on a delivery to follow the request.{{if eq .Operations "replay"}} After checking for partial writes, press `r` to review one replay. The shell command `hatch dlq replay <topic> <queue-id>` is a preview until you supply the reviewed revision with `--confirm`.{{end}} See the [queue guide](https://github.com/DrBlury/hatch/blob/main/docs/QUEUES.md).
 {{end}}
 Run `hatch trace <correlation-id>` here to see the same events in a terminal. Add `--follow --timeout 15s` to keep watching or `--json` to export a snapshot.{{if or .Submissions .Scenario}} Use the saved receipt’s `correlation_id` to find the original submission.{{end}} Review identifiers before sharing a trace.
 

@@ -36,6 +36,7 @@ type queueScreen struct {
 	ticket                                       uint64
 	cancel                                       context.CancelFunc
 	summary                                      queues.Summary
+	scope                                        queues.Lookup
 	page                                         queues.Page
 	query                                        queues.Query
 	row                                          queues.Entry
@@ -58,13 +59,13 @@ type queueFrame uint64
 
 // QueueConsole keeps credentials in the dashboard client and uses the
 // alternate screen so identifiers do not become part of the shell transcript.
-func QueueConsole(parent context.Context, remote queues.Service, still bool) error {
+func QueueConsole(parent context.Context, remote queues.Service, still bool, scope queues.Lookup) error {
 	if !Interactive() {
 		return errors.New("open a terminal to use --interactive, or run hatch dlq --json")
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	m := &queueScreen{ctx: ctx, remote: remote, width: 80, height: 24, still: still || os.Getenv("HATCH_NO_MOTION") != ""}
+	m := &queueScreen{ctx: ctx, remote: remote, scope: scope, width: 80, height: 24, still: still || os.Getenv("HATCH_NO_MOTION") != ""}
 	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithAltScreen(), tea.WithOutput(os.Stderr), tea.WithInput(os.Stdin)).Run()
 	if err != nil && m.sending {
 		return queues.ErrUnconfirmed
@@ -98,13 +99,13 @@ func (m *queueScreen) load() tea.Cmd {
 	m.loading = true
 	ctx, cancel := context.WithTimeout(m.ctx, 6*time.Second)
 	m.cancel = cancel
-	remote, screen, query, row, ticket := m.remote, m.view, m.query, m.row, m.ticket
+	remote, screen, query, row, ticket, scope := m.remote, m.view, m.query, m.row, m.ticket, m.scope
 	return tea.Batch(m.frame(), func() tea.Msg {
 		defer cancel()
 		msg := queueReply{ticket: ticket}
 		switch screen {
 		case queueTopics:
-			msg.summary, msg.err = remote.Summary(ctx)
+			msg.summary, msg.err = remote.Summary(ctx, scope)
 		case queueRows:
 			msg.page, msg.err = remote.List(ctx, query)
 		case queueFlow:
@@ -314,21 +315,30 @@ func (m *queueScreen) move(k string) {
 }
 
 func (m *queueScreen) browse(k string) tea.Cmd {
+	switch k {
+	case "/":
+		m.invalidate()
+		lookup := m.scope
+		if m.view == queueRows {
+			lookup = queues.Lookup{Key: m.query.Key, Value: m.query.Value}
+		}
+		m.view, m.input, m.problem = queueSearch, lookup.Value, nil
+		m.field = 0
+		for i, name := range lookupKeys {
+			if name == lookup.Key {
+				m.field = i
+			}
+		}
+		return nil
+	case "x":
+		if m.view == queueTopics {
+			return m.openTopics(queues.Lookup{})
+		}
+		m.query.Key, m.query.Value, m.query.Offset = "", "", 0
+		return m.openPage()
+	}
 	if m.view == queueRows {
 		switch k {
-		case "/":
-			m.invalidate()
-			m.view, m.input, m.problem = queueSearch, m.query.Value, nil
-			m.field = 0
-			for i, name := range lookupKeys {
-				if name == m.query.Key {
-					m.field = i
-				}
-			}
-			return nil
-		case "x":
-			m.query.Key, m.query.Value, m.query.Offset = "", "", 0
-			return m.openPage()
 		case "left", "h":
 			if m.query.Offset > 0 {
 				m.query.Offset -= m.query.Limit
@@ -351,13 +361,21 @@ func (m *queueScreen) browse(k string) tea.Cmd {
 	}
 	if m.view == queueTopics {
 		m.source = m.cursor
-		m.query = queues.Query{Topic: m.selected(), Limit: 20}
+		m.query = queues.Query{Topic: m.selected(), Limit: 20, Key: m.scope.Key, Value: m.scope.Value}
 		return m.openPage()
 	}
 	m.invalidate()
 	m.view, m.row = queueDelivery, m.page.Items[m.cursor]
 	m.submitted, m.scroll, m.notice, m.outcome = false, 0, "", nil
 	return nil
+}
+
+// A new search may select the first topic with a match. Refreshes and
+// returning from a page keep the operator's selected topic instead.
+func (m *queueScreen) openTopics(scope queues.Lookup) tea.Cmd {
+	m.scope, m.view, m.summary, m.cursor = scope, queueTopics, queues.Summary{}, 0
+	m.query, m.input, m.notice, m.problem = queues.Query{}, "", "", nil
+	return m.load()
 }
 
 func (m *queueScreen) openPage() tea.Cmd {
@@ -390,16 +408,18 @@ func (m *queueScreen) edit(key tea.KeyMsg) tea.Cmd {
 		}
 	case "enter":
 		if m.view == queueSearch {
-			q := m.query
-			q.Offset, q.Value, q.Key = 0, m.input, lookupKeys[m.field]
-			if q.Value == "" {
-				q.Key = ""
+			lookup := queues.Lookup{Value: m.input}
+			if lookup.Value != "" {
+				lookup.Key = lookupKeys[m.field]
 			}
-			if err := q.Validate(); err != nil {
+			if err := lookup.Validate(); err != nil {
 				m.problem = err
 				return nil
 			}
-			m.query = q
+			if m.query.Topic == "" {
+				return m.openTopics(lookup)
+			}
+			m.query.Offset, m.query.Value, m.query.Key = 0, lookup.Value, lookup.Key
 			return m.openPage()
 		}
 		if m.input != m.row.ID || !m.canSubmit() {
@@ -443,6 +463,10 @@ func (m *queueScreen) back() tea.Cmd {
 		m.invalidate()
 		return tea.Quit
 	case queueDelivery, queueSearch:
+		if m.query.Topic == "" {
+			m.view = queueTopics
+			return m.load()
+		}
 		m.view, m.notice = queueRows, ""
 		if m.submitted {
 			m.page = queues.Page{}
@@ -460,6 +484,22 @@ func (m *queueScreen) back() tea.Cmd {
 	return nil
 }
 
+func (m *queueScreen) matches(total int64, key, value string) string {
+	noun := "matches"
+	if total == 1 {
+		noun = "match"
+	}
+	if m.width >= 66 {
+		for i, k := range lookupKeys {
+			if k == key {
+				value = lookupNames[i] + "  " + value
+				break
+			}
+		}
+	}
+	return fmt.Sprintf("%d %s  ·  %s", total, noun, value)
+}
+
 func (m *queueScreen) subtitle() string {
 	if m.problem != nil {
 		return m.problem.Error()
@@ -469,13 +509,22 @@ func (m *queueScreen) subtitle() string {
 	}
 	switch m.view {
 	case queueTopics:
+		if m.scope.Key != "" {
+			return m.matches(m.summary.Total, m.scope.Key, m.scope.Value)
+		}
+		if len(m.summary.Items) == 1 {
+			return fmt.Sprintf("%d waiting  ·  1 input", m.summary.Total)
+		}
 		return fmt.Sprintf("%d waiting  ·  %d inputs", m.summary.Total, len(m.summary.Items))
 	case queueRows:
 		if m.query.Key != "" {
-			return fmt.Sprintf("%d matching  ·  %s", m.page.Total, m.query.Value)
+			return m.matches(m.page.Total, m.query.Key, m.query.Value)
 		}
 		return fmt.Sprintf("%d waiting  ·  newest first", m.page.Total)
 	case queueSearch:
+		if m.query.Topic == "" {
+			return "Search every registered input. Leave empty to clear."
+		}
 		return "Exact match on this topic. Leave empty to clear."
 	case queueDelivery:
 		if m.canSubmit() {
@@ -494,6 +543,9 @@ func (m *queueScreen) subtitle() string {
 		}
 		return "Side effects may repeat. Check partial work first."
 	case queueFlow:
+		if len(m.steps) == 1 {
+			return "1 recent observation"
+		}
 		return fmt.Sprintf("%d recent observations  ·  newest first", len(m.steps))
 	}
 	return ""

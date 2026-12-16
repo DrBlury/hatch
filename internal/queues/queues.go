@@ -15,7 +15,7 @@ import (
 // Service is a local Protoflow dashboard session. A false CanReplay is final
 // even if the running service allows another user to replay.
 type Service interface {
-	Summary(context.Context) (Summary, error)
+	Summary(context.Context, Lookup) (Summary, error)
 	List(context.Context, Query) (Page, error)
 	Replay(context.Context, string, Entry) error
 	CanReplay() bool
@@ -30,9 +30,12 @@ type Count struct {
 	Count int64  `json:"count"`
 }
 
+// Summary keeps every subscribed input, including topics with zero matches.
+// An unfiltered response keeps the original wire format.
 type Summary struct {
-	Items []Count `json:"items"`
-	Total int64   `json:"total"`
+	Filter map[string]string `json:"filter,omitempty"`
+	Items  []Count           `json:"items"`
+	Total  int64             `json:"total"`
 }
 
 // Step records a completed action on one physical topic. Keep the display
@@ -50,6 +53,12 @@ type Entry struct {
 	FailedAt      time.Time `json:"failed_at"`
 	RetryCount    int       `json:"retry_count"`
 	Revision      string    `json:"revision,omitempty"`
+}
+
+// Lookup describes a single exact identifier across all subscribed topics.
+type Lookup struct {
+	Key   string
+	Value string
 }
 
 type Query struct {
@@ -97,6 +106,10 @@ func (q Query) Validate() error {
 	if q.Limit < 1 || q.Limit > 100 || q.Offset < 0 || q.Offset > 1_000_000 {
 		return errors.New("use --limit 1–100 and --offset 0–1000000")
 	}
+	return (Lookup{Key: q.Key, Value: q.Value}).Validate()
+}
+
+func (q Lookup) Validate() error {
 	switch q.Key {
 	case "":
 		if q.Value == "" {

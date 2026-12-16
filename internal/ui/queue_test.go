@@ -30,8 +30,14 @@ func (*sampleInbox) CanTrace(v string) bool { return v != "" }
 func (*sampleInbox) SafeLookup(v string) bool {
 	return v != "private" && (pftransport.DeadLetterFilter{MessageID: v}).Valid()
 }
-func (s *sampleInbox) Summary(context.Context) (queues.Summary, error) {
-	n := int64(len(s.rows))
+func (s *sampleInbox) Summary(_ context.Context, scope queues.Lookup) (queues.Summary, error) {
+	q := queues.Query{Key: scope.Key, Value: scope.Value}
+	var n int64
+	for _, r := range s.rows {
+		if q.Matches(r) {
+			n++
+		}
+	}
 	return queues.Summary{Total: n, Items: []queues.Count{{Topic: "audit"}, {Topic: "stock", Count: n}}}, nil
 }
 
@@ -94,6 +100,69 @@ func queueResult(t *testing.T, m *queueScreen, cmd tea.Cmd) {
 }
 func typeQueueText(m *queueScreen, s string) tea.Cmd {
 	return m.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)})
+}
+
+func TestQueueCrossTopicLookup(t *testing.T) {
+	m, s := openInbox(t, true)
+	enter, esc := tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyEsc}
+	queueResult(t, m, m.key(esc))
+	// Start at a topic with no work, type a request and check the matching topic opens.
+	m.key(tea.KeyMsg{Type: tea.KeyHome})
+	pending := typeQueueText(m, "g")
+	typeQueueText(m, "/")
+	if m.view != queueSearch || !strings.Contains(m.View(), "Find across topics") {
+		t.Fatal("missing topic search")
+	}
+	typeQueueText(m, "private")
+	if m.input != "" || m.problem == nil || strings.Contains(m.View(), "private") {
+		t.Fatal("accepted credential")
+	}
+	typeQueueText(m, "q19")
+	queueResult(t, m, m.key(enter))
+	queueResult(t, m, pending)
+	if m.selected() != "stock" || m.view != queueTopics || m.scope.Key != "correlation_id" || m.summary.Total != 1 || !strings.Contains(m.View(), "1 match") || !strings.Contains(m.View(), "Correlation ID  q19") {
+		t.Fatal("late unfiltered result replaced the matching topics")
+	}
+	queueResult(t, m, m.key(enter))
+	if m.selected() != "19" || m.page.Total != 1 || s.last.Topic != "stock" || s.last.Value != "q19" {
+		t.Fatal("lost filter on opening queue")
+	}
+	queueResult(t, m, typeQueueText(m, "x"))
+	if m.page.Total != 27 {
+		t.Fatal("could not clear the local filter")
+	}
+	queueResult(t, m, m.key(esc))
+	if m.scope.Value != "q19" || m.summary.Total != 1 {
+		t.Fatal("topic search lost after returning from the page")
+	}
+	typeQueueText(m, "/")
+	m.key(tea.KeyMsg{Type: tea.KeyTab})
+	m.key(tea.KeyMsg{Type: tea.KeyCtrlU})
+	typeQueueText(m, "m-q2")
+	queueResult(t, m, m.key(enter))
+	if m.scope.Key != "message_id" || m.summary.Total != 1 {
+		t.Fatal("message lookup")
+	}
+	m.key(tea.KeyMsg{Type: tea.KeyHome})
+	queueResult(t, m, typeQueueText(m, "g"))
+	if m.selected() != "audit" {
+		t.Fatal("polling changed the current topic")
+	}
+	typeQueueText(m, "/")
+	m.key(tea.KeyMsg{Type: tea.KeyTab})
+	m.key(tea.KeyMsg{Type: tea.KeyCtrlU})
+	typeQueueText(m, "04")
+	if m.key(enter) != nil || m.problem == nil {
+		t.Fatal("accepted malformed row ID")
+	}
+	queueResult(t, m, m.key(esc))
+	if m.view != queueTopics || m.scope.Value != "m-q2" {
+		t.Fatal("cancel lost search")
+	}
+	queueResult(t, m, typeQueueText(m, "x"))
+	if m.summary.Total != 27 || m.scope.Key != "" || len(s.calls) != 0 {
+		t.Fatal("unexpected change or replay")
+	}
 }
 
 func TestQueueBrowseAndFind(t *testing.T) {

@@ -66,7 +66,7 @@ Use [the recovery lab](RECOVERY.md) to compare a trace with the same delivery af
 
 ## Find a failed delivery
 
-If the service uses SQLite or PostgreSQL as its message transport, open [`hatch dlq -i`](QUEUES.md) and choose an input topic. Press `/` and enter the correlation ID. You can also select **Find in dead letters** from an eligible failed event in the dashboard. A failure can still be retrying or may have gone to a poison topic. Check the queue before attempting recovery.
+If the service uses SQLite or PostgreSQL as its message transport, run [`hatch dlq --correlation-id "$REQUEST_ID"`](QUEUES.md#find-every-queue-for-a-request) even after a restart. In `hatch dlq -i` press `/` on the topic list and enter the correlation ID. In the dashboard choose **Check all queues** from the request timeline or **Find in dead letters** from an eligible failed event. A failure can still be retrying or may have gone to a poison topic. Check the queue before attempting recovery.
 
 ## When a trace is missing
 

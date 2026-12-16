@@ -90,7 +90,7 @@ Use `/diff` in any project to compare generated files and the Protoflow and APIW
 
 ## Review failed deliveries
 
-In a generated service with a SQLite or PostgreSQL message transport and dashboard operations enabled, choose **Dead letters**. You can also run `hatch dlq -i`. Pick the input, use `/` to find a delivery by request, message or queue ID, then press `Enter`. Press `t` to follow the request. The **Reader** role can inspect events and queues. An operator can press `r` and confirm one reviewed delivery by typing its queue ID.
+In a generated service with a SQLite or PostgreSQL message transport and dashboard operations enabled, choose **Dead letters**. You can also run `hatch dlq -i`. Press `/` on the input list to find a request across subscribed queues. Press `Enter` to open one matching topic, then `Enter` to review a delivery. Use `/` inside a topic to search that queue only. Press `t` to follow the request. The **Reader** role can inspect events and queues. An operator can press `r` and confirm one reviewed delivery by typing its queue ID.
 
 [See all queue controls and replay outcomes](QUEUES.md). The [recovery lab](RECOVERY.md) creates a partial failure you can try safely in a disposable directory.
 

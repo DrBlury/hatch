@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/drblury/hatch/internal/queues"
@@ -10,19 +11,50 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type queueLookupFlags struct {
+	id, message, correlation string
+}
+
+func (l *queueLookupFlags) bind(cmd *cobra.Command) {
+	f := cmd.Flags()
+	f.StringVar(&l.id, "id", "", "Exact decimal queue row ID")
+	f.StringVar(&l.message, "message-id", "", "Exact message ID")
+	f.StringVar(&l.correlation, "correlation-id", "", "Exact request correlation ID")
+	cmd.MarkFlagsMutuallyExclusive("id", "message-id", "correlation-id")
+}
+
+func (l *queueLookupFlags) selection(cmd *cobra.Command) queues.Lookup {
+	switch {
+	case cmd.Flags().Changed("id"):
+		return queues.Lookup{Key: "id", Value: l.id}
+	case cmd.Flags().Changed("message-id"):
+		return queues.Lookup{Key: "message_id", Value: l.message}
+	case cmd.Flags().Changed("correlation-id"):
+		return queues.Lookup{Key: "correlation_id", Value: l.correlation}
+	default:
+		return queues.Lookup{}
+	}
+}
+
 func dlqCmd() *cobra.Command {
+	var search queueLookupFlags
 	var machine, interactive bool
 	cmd := &cobra.Command{
 		Use: "dlq", Short: "Inspect native dead-letter queues and review one delivery",
 		Long: `Read the local Protoflow dashboard for a SQLite or PostgreSQL message
-transport. List counts for the registered inputs. Use --interactive for
+transport. Check all registered inputs with one exact ID. Use --interactive for
 a terminal console or --json for tooling. Payloads and raw errors stay private.`,
 		Example: `  hatch dlq
+  hatch dlq --correlation-id parcel-1001
   hatch dlq --interactive
   hatch dlq list labels.print --correlation-id parcel-1001 --json
   hatch dlq replay labels.print 42`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			lookup := search.selection(cmd)
+			if err := lookup.Validate(); err != nil {
+				return err
+			}
 			if interactive && machine {
 				return errors.New("choose --interactive or --json")
 			}
@@ -31,9 +63,12 @@ a terminal console or --json for tooling. Payloads and raw errors stay private.`
 				return err
 			}
 			if interactive {
-				return ui.QueueConsole(cmd.Context(), c, terminalOptions(cmd, false).NoMotion)
+				if lookup.Key != "" && !c.SafeLookup(lookup.Value) {
+					return errors.New("use only non-secret identifiers to look up a delivery")
+				}
+				return ui.QueueConsole(cmd.Context(), c, terminalOptions(cmd, false).NoMotion, lookup)
 			}
-			result, err := c.Summary(cmd.Context())
+			result, err := c.Summary(cmd.Context(), lookup)
 			if err != nil {
 				return err
 			}
@@ -41,14 +76,31 @@ a terminal console or --json for tooling. Payloads and raw errors stay private.`
 				return printJSON(cmd, result)
 			}
 			cmd.Println(ui.Heading("DEAD LETTERS"))
-			cmd.Printf("  %d waiting   ·   %d input topics\n\n", result.Total, len(result.Items))
+			inputs := "input topics"
+			if len(result.Items) == 1 {
+				inputs = "input topic"
+			}
+			if lookup.Key != "" {
+				noun := "matches"
+				if result.Total == 1 {
+					noun = "match"
+				}
+				cmd.Printf("  %d %s   ·   %d %s   ·   %s = %s\n\n", result.Total, noun, len(result.Items), inputs, lookup.Key, lookup.Value)
+			} else {
+				cmd.Printf("  %d waiting   ·   %d %s\n\n", result.Total, len(result.Items), inputs)
+			}
 			for _, q := range result.Items {
 				cmd.Printf("  %7d   %s\n", q.Count, q.Topic)
 			}
-			cmd.Println("\n  hatch dlq list <topic>   ·   hatch dlq -i")
+			if lookup.Key == "" {
+				cmd.Println("\n  hatch dlq list <topic>   ·   hatch dlq -i")
+			} else {
+				cmd.Printf("\n  hatch dlq list <topic> --%s <value>   ·   hatch dlq -i\n", strings.ReplaceAll(lookup.Key, "_", "-"))
+			}
 			return nil
 		},
 	}
+	search.bind(cmd)
 	cmd.Flags().BoolVarP(&interactive, "interactive", "i", false, "Open the terminal queue console")
 	cmd.PersistentFlags().BoolVar(&machine, "json", false, "Print metadata as JSON")
 	cmd.AddCommand(dlqListCmd(&machine), dlqReplayCmd(&machine))
@@ -56,7 +108,7 @@ a terminal console or --json for tooling. Payloads and raw errors stay private.`
 }
 
 func dlqListCmd(machine *bool) *cobra.Command {
-	var id, message, correlation string
+	var search queueLookupFlags
 	var limit, offset int
 	cmd := &cobra.Command{
 		Use: "list <topic>", Short: "Read the newest failed deliveries, optionally matching one identifier",
@@ -65,15 +117,8 @@ func dlqListCmd(machine *bool) *cobra.Command {
   hatch dlq list labels.print --id 42 --json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			query := queues.Query{Topic: args[0], Limit: limit, Offset: offset}
-			switch {
-			case cmd.Flags().Changed("id"):
-				query.Key, query.Value = "id", id
-			case cmd.Flags().Changed("message-id"):
-				query.Key, query.Value = "message_id", message
-			case cmd.Flags().Changed("correlation-id"):
-				query.Key, query.Value = "correlation_id", correlation
-			}
+			lookup := search.selection(cmd)
+			query := queues.Query{Topic: args[0], Limit: limit, Offset: offset, Key: lookup.Key, Value: lookup.Value}
 			if err := query.Validate(); err != nil {
 				return err
 			}
@@ -105,10 +150,7 @@ func dlqListCmd(machine *bool) *cobra.Command {
 	f := cmd.Flags()
 	f.IntVar(&limit, "limit", 20, "Entries per page (1–100)")
 	f.IntVar(&offset, "offset", 0, "Matching entries to skip (0–1000000)")
-	f.StringVar(&id, "id", "", "Exact decimal queue row ID")
-	f.StringVar(&message, "message-id", "", "Exact message ID")
-	f.StringVar(&correlation, "correlation-id", "", "Exact request correlation ID")
-	cmd.MarkFlagsMutuallyExclusive("id", "message-id", "correlation-id")
+	search.bind(cmd)
 	return cmd
 }
 

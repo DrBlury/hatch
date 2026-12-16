@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -78,21 +79,39 @@ func (c *traceClient) getQueue(ctx context.Context, path string, reply any) erro
 	}
 }
 
-func (c *traceClient) Summary(ctx context.Context) (queues.Summary, error) {
+func (c *traceClient) Summary(ctx context.Context, lookup queues.Lookup) (queues.Summary, error) {
+	if err := lookup.Validate(); err != nil {
+		return queues.Summary{}, err
+	}
+	path := "/api/dlq/summary"
+	var expected map[string]string
+	if lookup.Key != "" {
+		if !c.SafeLookup(lookup.Value) {
+			return queues.Summary{}, errors.New("use only non-secret identifiers to look up a delivery")
+		}
+		expected = map[string]string{lookup.Key: lookup.Value}
+		path += "?" + (url.Values{lookup.Key: {lookup.Value}}).Encode()
+	}
 	var raw struct {
-		Items []struct {
+		Filter map[string]string
+		Items  []struct {
 			Topic string
 			Count *int64
 		}
 		Total *int64
 	}
-	if err := c.getQueue(ctx, "/api/dlq/summary", &raw); err != nil {
+	if err := c.getQueue(ctx, path, &raw); err != nil {
+		if lookup.Key != "" && errors.Is(err, errQueueUnavailable) {
+			return queues.Summary{}, errors.New("cross-topic search requires an updated Protoflow SQL service, try hatch dlq list <topic> instead")
+		}
 		return queues.Summary{}, err
 	}
-	if raw.Items == nil || raw.Total == nil {
+	// A previous dashboard or stale response must never turn a failed
+	// search into an apparently successful unfiltered result.
+	if raw.Items == nil || raw.Total == nil || !maps.Equal(expected, raw.Filter) {
 		return queues.Summary{}, errQueueResponse
 	}
-	out := queues.Summary{Items: make([]queues.Count, 0, len(raw.Items))}
+	out := queues.Summary{Filter: expected, Items: make([]queues.Count, 0, len(raw.Items))}
 	seen := make(map[string]bool, len(raw.Items))
 	for _, item := range raw.Items {
 		if !queues.Topic(item.Topic) || c.sensitive(item.Topic) || seen[item.Topic] || item.Count == nil || *item.Count < 0 || *item.Count > math.MaxInt64-out.Total {

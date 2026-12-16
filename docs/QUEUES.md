@@ -12,6 +12,28 @@ This command works with **SQLite and PostgreSQL as the message transport**. Appl
 
 The application bearer token cannot unlock operations. The two operations credentials must be distinct. Hatch reads the private `.env` and honors environment overrides. In replay mode a missing reader key allows the operator key to read. A rejected reader is never retried with the operator key. To give someone read-only access, provide just the reader key and a checkout without operator credentials. Do not copy the full service environment.
 
+## Find every queue for a request
+
+Start with the correlation ID returned by the API. This search works even if the worker has restarted and its recent trace is empty. The service must still subscribe to the relevant topics and use the same persistent SQL queue database.
+
+```sh
+hatch dlq --correlation-id "$REQUEST_ID"
+hatch dlq --correlation-id "$REQUEST_ID" --json
+hatch dlq -i --correlation-id "$REQUEST_ID"
+```
+
+One read returns the number of matching deliveries per registered input, including zeros. In JSON, `filter` confirms the exact identifier, `total` counts all matches and `items` contains the counts by topic. The response excludes queue bodies. With no filter, `hatch dlq` returns all waiting counts.
+
+Use **one** of `--correlation-id`, `--message-id` or `--id`. A request can have failures in several queues. A zero match count only says that no waiting entry matched this lookup. Each selected topic loads separately, so a count can change before you open it. Resolve and review each failure individually.
+
+In this exercise a shop order reached three handlers. Audit finished. Label printing and stock reservation both failed. After a restart, the trace was empty. A lookup found the two waiting branches and zero matches on the other four inputs.
+
+[![One correlation ID matches labels.print and stock.reserve across six subscribed inputs](../assets/terminal-matches.png)](../assets/terminal-matches.png)
+
+To try the same topology, make a copy of the [parcel desk recipe](../examples/parcel-desk.yaml). Add `labels.print` to Dispatch’s `publish` list and register a JSON handler named `Labels` that consumes it. Generate a fresh service and apply the [failure exercise](RECOVERY.md#2-simulate-an-unavailable-stock-service) to both `Stock` and `Labels` using separate readiness files. Use the parcel desk path `POST /parcels/shop`. Check each dependency before replay. A successful move on one topic should leave the other queue row unchanged.
+
+For an older service, check the [Protoflow operations guide](https://github.com/DrBlury/protoflow/blob/main/docs/operations.md#find-one-delivery). Cross-topic search requires `dlq_search: true` in the authenticated events response. With only `dlq_review`, use `hatch dlq list <topic>` with a filter. Upgrading the CLI alone leaves the service’s transport and dashboard unchanged.
+
 ## Open the terminal console
 
 Run `hatch dlq -i` or choose **Dead letters** in `hatch`. Use `--no-motion` for a still loading indicator. The console uses the alternate screen. Keep recordings private. Identifiers may identify a customer or a transaction.
@@ -23,13 +45,15 @@ Run `hatch dlq -i` or choose **Dead letters** in `hatch`. Use `--no-motion` for 
 | `↑` `↓` or `k` `j` | Move between topics or rows. In details, scroll long identifiers. |
 | `Enter` | Open the selected topic, then freeze one delivery for review. |
 | `←` `→` | Page through 20 deliveries at a time, newest failures first. |
-| `/` then `Tab` | Look up an exact correlation ID, message ID or decimal queue ID across the entire topic. |
+| `/` then `Tab` | Search by correlation ID, message ID or decimal queue ID. On **Input topics** search all queues. Inside a topic search its full list. |
 | `Ctrl+U` or `x` | Clear the search input or remove the applied filter from the list. |
 | `t` | Open recent events for this request if its correlation ID can be traced. |
 | `d` | Expand trace details for precise timestamps and full identifiers. |
 | `Space` or `g` | Pause or resume automatic reads, or refresh immediately. |
 | `r` | Review one eligible replay. Type the displayed queue ID and press `Enter` to submit. |
 | `Esc` or `q` | Go back or quit. `Esc` cancels an unsubmitted review. |
+
+A new search on **Input topics** selects the first queue with matches. Press `Enter` to open a matching queue with the same filter. You can change or clear the filter inside that queue. `Esc` returns to the original search. Press `x` on **Input topics** to restore all counts.
 
 Topic counts and queue pages refresh every five seconds. The trace refreshes every second, newest first. Opening an entry freezes the reviewed metadata. A refresh never replaces the row under confirmation. An in-flight replay waits for the bounded response. Hatch makes no automatic second attempt.
 

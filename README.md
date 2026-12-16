@@ -150,7 +150,7 @@ Use `hatch config` to find the explorers and dashboard. **Copy trace command** i
 
 ### Recover one branch from the terminal
 
-Open [`hatch dlq -i`](docs/QUEUES.md) inside a running SQL queue service. Search by correlation ID, inspect the failed delivery and press `t` to follow its path. A reader can inspect metadata. An operator can confirm one replay after fixing the cause. The shell command `hatch dlq replay <topic> <queue-id>` prints a preview until you supply a reviewed revision.
+Open [`hatch dlq -i`](docs/QUEUES.md) inside a running SQL queue service. Press `/` on the topic list to find a request across every subscribed queue. You can also run `hatch dlq --correlation-id "$REQUEST_ID" --json` after a restart. Inspect one delivery and press `t` to follow its recent path. A reader can inspect metadata. An operator can confirm one replay after fixing the cause. The shell command `hatch dlq replay <topic> <queue-id>` prints a preview until you supply a reviewed revision.
 
 [Set a delivery limit](docs/SETUP.md#choose-how-often-work-can-run) before rollout. One handler retry on each of two SQL deliveries can run a failing handler four times. Hatch Studio and `hatch config` show how these settings combine.
 

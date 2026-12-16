@@ -110,6 +110,7 @@ The [terminal queue tools](QUEUES.md) work without a browser. In terminal B run 
 
 ```sh
 hatch dlq
+hatch dlq --correlation-id "$web_id"
 hatch dlq list stock.reserve --correlation-id "$web_id" --json
 hatch dlq -i
 ```
@@ -165,7 +166,7 @@ hatch status --wait 30s
 hatch trace "$shop_id" --json
 ```
 
-Expect an empty `items` array and a nonzero exit from the trace command. Each process keeps its last 512 observations in memory. Run `hatch dlq list stock.reserve --correlation-id "$shop_id"` or refresh the dashboard and unlock again. SQLite still holds the failed row, including its original message and correlation IDs.
+Expect an empty `items` array and a nonzero exit from the trace command. Each process keeps its last 512 observations in memory. Run `hatch dlq --correlation-id "$shop_id"` to find the waiting branch. Inspect it with `hatch dlq list stock.reserve --correlation-id "$shop_id"` or search across topics in the dashboard. SQLite still holds the failed row, including its original message and correlation IDs.
 
 ```sh
 mv stock.paused stock.ready

@@ -136,6 +136,9 @@ func TestDLQReadReviewAndConfirmedReplay(t *testing.T) {
 func TestDLQBadInputMakesNoRequest(t *testing.T) {
 	traceProject(t, "replay", func(http.ResponseWriter, *http.Request) { t.Error("invalid input reached the dashboard") })
 	for _, args := range [][]string{
+		{"--id", ""}, {"--id", "0"}, {"--id", "012"}, {"--id", "9223372036854775808"},
+		{"--message-id", ""}, {"--message-id", strings.Repeat("x", 257)}, {"--id", "19", "--message-id", "Y"},
+		{"--correlation-id", "white space"}, {"--correlation-id", traceTestAPI}, {"--message-id", traceTestOperator}, {"--correlation-id", "a" + traceTestReader},
 		{"-i", "--json"}, {"list", "bad&topic"}, {"list", queueTopic, "--offset", "1000001"}, {"list", queueTopic, "--limit", "0"}, {"list", queueTopic, "--limit", "101"},
 		{"list", queueTopic, "--message-id", ""}, {"list", queueTopic, "--correlation-id", " \n"}, {"list", queueTopic, "--message-id", strings.Repeat("x", 257)},
 		{"list", queueTopic, "--message-id", "aa", "--id", "1"}, {"list", queueTopic, "--correlation-id", traceTestAPI}, {"list", queueTopic, "--message-id", "prefix" + traceTestOperator},
@@ -147,6 +150,39 @@ func TestDLQBadInputMakesNoRequest(t *testing.T) {
 		if err == nil {
 			t.Errorf("accepted invalid %s command", args[0])
 		}
+	}
+}
+
+func TestDLQSearchAcrossTopics(t *testing.T) {
+	entry := reviewedDelivery()
+	values := map[string]string{"id": queueID, "message_id": entry.MessageID, "correlation_id": traceTestID}
+	var reads atomic.Int32
+	traceProject(t, "replay", func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		query := r.URL.Query()
+		if r.Method != "GET" || r.URL.Path != "/api/dlq/summary" || len(query) != 1 || r.Header.Get("Authorization") != "Bearer "+traceTestReader {
+			t.Error("expected one grouped read with a reader credential")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		for name, value := range query {
+			if len(value) != 1 || values[name] != value[0] {
+				t.Error("wrong identifier")
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"filter":{%q:%q},"total":1,"items":[{"topic":"audit.orders","count":0},{"topic":"stock.reserve","count":1,"body":"private-value"}],"secret":"private-value"}`, name, value[0])
+		}
+	})
+	for key, value := range values {
+		out := runCLI(t, "dlq", "--"+strings.ReplaceAll(key, "_", "-"), value, "--json")
+		traceSafe(t, out, nil)
+		var summary queues.Summary
+		if err := json.Unmarshal([]byte(out), &summary); err != nil || len(summary.Filter) != 1 || summary.Filter[key] != value || len(summary.Items) != 2 || summary.Total != 1 || summary.Items[1].Count != 1 {
+			t.Fatal("invalid grouped response")
+		}
+	}
+	out := runCLI(t, "dlq", "--correlation-id", traceTestID)
+	if !strings.Contains(out, "1 match") || !strings.Contains(out, "--correlation-id <value>") || !strings.Contains(out, queueTopic) || !strings.Contains(out, traceTestID) || reads.Load() != 4 {
+		t.Fatal("missing filter or redundant calls")
 	}
 }
 
@@ -256,9 +292,25 @@ func TestDLQRejectsWrongPagesAndUnreviewableRows(t *testing.T) {
 		`{"items":[],"total":1,"total":0}`,
 	} {
 		body.Store(reply)
-		if _, err := c.Summary(t.Context()); !errors.Is(err, errQueueResponse) {
+		if _, err := c.Summary(t.Context(), queues.Lookup{}); !errors.Is(err, errQueueResponse) {
 			t.Error("accepted a malformed summary")
 		}
+	}
+	for _, reply := range []string{
+		`{"items":[],"total":0}`,
+		`{"items":[],"total":0,"filter":{"id":"3"}}`,
+		`{"items":[],"total":0,"filter":{"id":"2","message_id":"x"}}`,
+		`{"items":[],"total":0,"filter":{"id":2}}`,
+		`{"items":[],"total":0,"filter":{"id":"2","id":"2"}}`,
+	} {
+		body.Store(reply)
+		if _, err := c.Summary(t.Context(), queues.Lookup{Key: "id", Value: "2"}); !errors.Is(err, errQueueResponse) {
+			t.Fatal("accepted a response without the exact confirmed filter")
+		}
+	}
+	body.Store(`{"items":[],"total":0,"filter":{"id":"2"}}`)
+	if _, err := c.Summary(t.Context(), queues.Lookup{}); !errors.Is(err, errQueueResponse) {
+		t.Fatal("unexpected filtered result on a plain summary")
 	}
 	e := reviewedDelivery()
 	b, _ := json.Marshal(e)

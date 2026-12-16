@@ -120,6 +120,32 @@ func TestDLQGeneratedParcelRecovery(t *testing.T) {
 	}
 	until(func() bool { return page().Total == 1 })
 	row := page().Items[0]
+	checkSearch := func(flag, value string, expect int64) {
+		t.Helper()
+		raw := inspect("dlq", flag, value, "--json")
+		var summary queues.Summary
+		if err := json.Unmarshal([]byte(raw), &summary); err != nil || len(summary.Filter) != 1 || summary.Total != expect || len(summary.Items) < 4 {
+			t.Fatal("grouped search returned an invalid summary")
+		}
+		sawTopic := false
+		for _, q := range summary.Items {
+			if q.Topic == queueTopic {
+				sawTopic = true
+				if q.Count != expect {
+					t.Fatal("wrong number of stock hits")
+				}
+			} else if q.Count != 0 {
+				t.Fatal("a completed branch appeared in the search")
+			}
+		}
+		if !sawTopic {
+			t.Fatal("missing subscribed stock queue")
+		}
+	}
+	checkSearch("--correlation-id", id, 1)
+	checkSearch("--message-id", row.MessageID, 1)
+	checkSearch("--id", row.ID, 1)
+	checkSearch("--correlation-id", id+"-unrelated", 0)
 	// Two handler calls inside each of two native deliveries. Only native
 	// redeliveries increase the row counter.
 	calls, err := os.ReadFile("stock.calls")
@@ -143,6 +169,7 @@ func TestDLQGeneratedParcelRecovery(t *testing.T) {
 	if _, err := execute(t, args...); !errors.Is(err, queues.ErrMissing) {
 		t.Fatal("repeat must fail")
 	}
+	checkSearch("--correlation-id", id, 0)
 	var events traceSnapshot
 	until(func() bool {
 		raw := inspect("trace", id, "--json")
