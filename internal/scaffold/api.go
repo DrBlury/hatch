@@ -441,6 +441,10 @@ func Reindex(f Files) error {
 	if _, ok := f["api/api.yml"]; !ok {
 		return fmt.Errorf("missing api/api.yml, generate a project with --with-api")
 	}
+	transactional, err := transactionalAPI(f)
+	if err != nil {
+		return err
+	}
 	paths := map[string]map[string]string{}
 	types := map[string]map[string]string{}
 	old := map[string]map[string]string{}
@@ -497,6 +501,7 @@ func Reindex(f Files) error {
 			return err
 		}
 		paths[route] = map[string]string{"$ref": "./" + strings.TrimPrefix(file, resources)}
+		changed := false
 		for _, verb := range HTTPMethods {
 			op, exists := doc[verb]
 			if !exists {
@@ -508,9 +513,23 @@ func Reindex(f Files) error {
 				return fmt.Errorf("missing or duplicate operationId %q in %s", id, file)
 			}
 			ids[id] = true
+			if transactional {
+				updated, e := describeWrite(file, verb, operation)
+				if e != nil {
+					return e
+				}
+				changed = changed || updated
+			}
 			if err := checkRoute(mux, strings.ToUpper(verb)+" "+route); err != nil {
 				return err
 			}
+		}
+		if changed {
+			encoded, e := yaml.Marshal(doc)
+			if e != nil {
+				return e
+			}
+			f[file] = encoded
 		}
 	}
 	for folder, index := range map[string]map[string]map[string]string{resources: paths, schemas: types} {

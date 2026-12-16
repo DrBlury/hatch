@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,9 +20,10 @@ import (
 // localAPI only contacts the current project on loopback. URLs in a server
 // response, proxy settings and redirects never choose where credentials go.
 type localAPI struct {
-	address, token string
-	commandBase    string
-	client         http.Client
+	transactional, kv bool
+	address, token    string
+	commandBase       string
+	client            http.Client
 }
 
 type localResponse struct {
@@ -44,7 +46,7 @@ func projectAPI(ctx context.Context, dir string, p scaffold.Project) (*localAPI,
 		return nil, errors.New("set a fixed API port with hatch setup --port api=8080")
 	}
 	cfg = publishedConfig(ctx, dir, cfg)
-	api := &localAPI{address: scaffold.LoopbackAddress(cfg.Protoflow.HTTPBindHost, cfg.ServerPort), commandBase: p.ScenarioPath(),
+	api := &localAPI{transactional: p.Distributed(), kv: p.WithKVAPI, address: scaffold.LoopbackAddress(cfg.Protoflow.HTTPBindHost, cfg.ServerPort), commandBase: p.ScenarioPath(),
 		client: http.Client{
 			Timeout:   cfg.ServerTimeout + time.Second,
 			Transport: &http.Transport{DisableKeepAlives: true},
@@ -84,6 +86,30 @@ func commandScope(base, path string) string {
 	return scope
 }
 
+func writeMethod(method string) bool {
+	switch method {
+	case "POST", "PUT", "DELETE", "PATCH":
+		return true
+	}
+	return false
+}
+
+func transactionalWrite(kv bool, scenario, method, path string) bool {
+	if !writeMethod(method) {
+		return false
+	}
+	target, _, _ := strings.Cut(path, "?")
+	if kv && (method == "PUT" || method == "DELETE") {
+		if key, ok := strings.CutPrefix(target, "/kv/"); ok && key != "" && !strings.Contains(key, "/") {
+			return false
+		}
+	}
+	if method == "POST" && strings.HasSuffix(target, "/validate") && commandScope(scenario, strings.TrimSuffix(target, "/validate")) != "" {
+		return false
+	}
+	return true
+}
+
 func (a *localAPI) callWithKey(ctx context.Context, method, path string, body io.Reader, match, key string) (localResponse, error) {
 	var result localResponse
 	u, err := localPath(path)
@@ -105,6 +131,16 @@ func (a *localAPI) callWithKey(ctx context.Context, method, path string, body io
 		}
 		// net/http treats a rewindable Idempotency-Key POST as replayable.
 		// Send once, even when NewRequest recognized a strings.Reader.
+		req.GetBody = nil
+		req.Close = true
+		req.Header.Set("Idempotency-Key", key)
+	} else if a.transactional && transactionalWrite(a.kv, a.commandBase, method, path) {
+		if key == "" {
+			key = rand.Text()
+		}
+		if !scaffold.ValidRequestID(key) {
+			return result, errors.New("use a 1–128 character key starting with a letter or digit")
+		}
 		req.GetBody = nil
 		req.Close = true
 		req.Header.Set("Idempotency-Key", key)

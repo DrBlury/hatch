@@ -1,0 +1,7 @@
+apiVersion: v2
+name: hatch-service
+description: Shared PostgreSQL service with replaceable workers
+type: application
+version: 0.1.0
+appVersion: "1.0"
+kubeVersion: '>=1.26.0-0'

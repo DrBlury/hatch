@@ -1,0 +1,45 @@
+# Set a repository and release tag or sha256 digest at install time.
+image:
+  repository: ""
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Supply credentials outside Helm. See ../README.md for the required keys.
+existingSecret: hatch-service
+# Optional ConfigMap containing ca.crt. Refer to /etc/hatch/db/ca.crt in DATABASE_URL.
+databaseCA: ""
+
+# Maximum PostgreSQL connections per pod. Reserve extra slots for surge and administration.
+connections:
+  application: 3
+  queue: 5
+
+api:
+  # Name of a kubernetes.io/tls Secret. Enables HTTPS on the internal API port.
+  tlsSecret: ""
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 96Mi }
+    limits: { cpu: 1000m, memory: 384Mi }
+worker:
+  # Optional inputs for internal/delivery. Does not enable automatic sending.
+  deliverySecret: ""
+  deliveryCA: ""
+  replicas: 3
+  resources:
+    requests: { cpu: 100m, memory: 96Mi }
+    limits: { cpu: 1000m, memory: 384Mi }
+  scaling:
+    # fixed needs no operator. queue keeps one worker warm. idle can reach zero.
+    mode: [[.ScaleMode]]
+    existingSecret: hatch-scaler
+    maxReplicas: 8
+    messagesPerWorker: 50
+    pollingSeconds: 10
+    cooldownSeconds: 120
+networkPolicy:
+  # Permit API and probe/metrics traffic within the namespace. No dashboard service.
+  enabled: true
+  allowNamespaces: []

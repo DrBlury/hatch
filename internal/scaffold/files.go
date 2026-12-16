@@ -62,9 +62,10 @@ type Change func(Files) error
 const (
 	readme     = "README.md"
 	eventSetup = "internal/events/events_setup.go"
+	serviceCI  = ".github/workflows/ci.yml"
 )
 
-// These two files contain service-specific first-run instructions. Only use
+// These files contain first-run instructions, deployment checks and the scaler query. Only use
 // regular files from ordinary directories, even for narrow API edits that
 // skip the rest of the generated Go tree.
 func readOptionalGuide(root *os.Root, name string, before Files, modes map[string]fs.FileMode) {
@@ -102,7 +103,7 @@ func Edit(dir string, folders []string, dryRun bool, change Change) ([]string, e
 	for _, folder := range append(inputs, folders...) {
 		err = fs.WalkDir(root.FS(), folder, func(name string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
-				if (name == Manifest || name == eventDir || name == ParcelProtoFile || name == ParcelGoFile) && errors.Is(walkErr, fs.ErrNotExist) {
+				if (name == Manifest || name == eventDir || name == ParcelProtoFile || name == ParcelGoFile || name == "internal/delivery/http.go") && errors.Is(walkErr, fs.ErrNotExist) {
 					return nil
 				}
 				return walkErr
@@ -130,6 +131,9 @@ func Edit(dir string, folders []string, dryRun bool, change Change) ([]string, e
 	}
 	readOptionalGuide(root, readme, before, modes)
 	readOptionalGuide(root, eventSetup, before, modes)
+	readOptionalGuide(root, helmInputs, before, modes)
+	readOptionalGuide(root, deployGuide, before, modes)
+	readOptionalGuide(root, serviceCI, before, modes)
 	plan := maps.Clone(before)
 	if err = change(plan); err != nil {
 		return nil, err
@@ -248,7 +252,7 @@ func (f Files) record(edit func(*Project), originals ...originalSource) error {
 	}
 	// Reuse the two renders from the event check. The first handler or
 	// publisher can change the starter commands and dashboard guidance.
-	for _, src := range append(originals, originalSource{readme, f[readme]}, originalSource{eventSetup, f[eventSetup]}) {
+	for _, src := range append(originals, originalSource{readme, f[readme]}, originalSource{eventSetup, f[eventSetup]}, originalSource{helmInputs, f[helmInputs]}, originalSource{deployGuide, f[deployGuide]}, originalSource{serviceCI, f[serviceCI]}) {
 		old, fresh := previous[src.name], next[src.name]
 		if old == nil || fresh == nil || !sameGeneratedText(src.data, old) || sameGeneratedText(old, fresh) {
 			continue

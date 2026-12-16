@@ -68,7 +68,7 @@ func (p Project) SQLTransport() bool {
 func (p Project) defaultPoisonQueue() string {
 	// The poison middleware acknowledges the original on a successful forward.
 	// Let the SQL subscriber see the negative acknowledgement for native replay.
-	if p.Operations() == "replay" {
+	if p.Distributed() || p.Operations() == "replay" {
 		return ""
 	}
 	return "messages-poison"
@@ -101,7 +101,9 @@ func (p Project) Bindings() []Binding {
 	case "rabbitmq":
 		add("broker", "HATCH_AMQP_PORT", 5672)
 	case "postgres":
-		add("broker", "HATCH_POSTGRES_PORT", 5432)
+		if !p.Distributed() {
+			add("broker", "HATCH_POSTGRES_PORT", 5432)
+		}
 	case "nats", "nats-jetstream":
 		add("broker", "HATCH_NATS_PORT", 4222)
 	case "kafka":
@@ -176,10 +178,14 @@ func (p Project) LocalSettings(sample map[string]string) Project {
 }
 
 func (p Project) Options() []Setting {
+	retries := "5"
+	if p.Distributed() {
+		retries = "0"
+	}
 	s := []Setting{
 		{"log", "LOGGER", "json"}, {"level", "LOGGER_LEVEL", "info"},
 		{"poison-queue", "POISON_QUEUE", p.defaultPoisonQueue()},
-		{"retries", "PROTOFLOW_RETRY_MAX_RETRIES", "5"}, {"retry-initial", "PROTOFLOW_RETRY_INITIAL_INTERVAL", "1s"}, {"retry-max", "PROTOFLOW_RETRY_MAX_INTERVAL", "16s"},
+		{"retries", "PROTOFLOW_RETRY_MAX_RETRIES", retries}, {"retry-initial", "PROTOFLOW_RETRY_INITIAL_INTERVAL", "1s"}, {"retry-max", "PROTOFLOW_RETRY_MAX_INTERVAL", "16s"},
 	}
 	if p.WithAPIWeaver || p.WebUIEnabled {
 		s = append(s, Setting{"bind", "APP_BIND_HOST", "127.0.0.1"})
@@ -429,7 +435,7 @@ func (p Project) Secrets() []Secret {
 	if p.MySQL() {
 		secrets = append(secrets, Secret{"HATCH_DB_ROOT_PASSWORD", "Database administrator", false})
 	}
-	if slices.Contains([]string{"postgres", "rabbitmq", "nats", "nats-jetstream"}, p.Transport) {
+	if !p.Distributed() && slices.Contains([]string{"postgres", "rabbitmq", "nats", "nats-jetstream"}, p.Transport) {
 		secrets = append(secrets, Secret{"HATCH_BROKER_PASSWORD", "Event broker", false})
 	}
 	if p.Redis() || p.KV == "nats" {

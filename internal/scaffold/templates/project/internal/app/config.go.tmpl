@@ -12,7 +12,8 @@ type Info struct {
 
 func LoadConfig() (*serviceconfig.Config, error) {
 	return serviceconfig.Load(".env", serviceconfig.Defaults{
-		Name: "{{.ProjectName}}", Transport: "{{.Transport}}",
+		{{if .Distributed}}Distributed:true,{{end}}
+  Name: "{{.ProjectName}}", Transport: "{{.Transport}}",
 		{{if .Scenario}}CommandTopic: "{{.ScenarioTopic}}", MinHTTPMessageBytes: {{.MinHTTPMessageBytes}},{{end}}
 		Auth: {{.Bearer}}, Operations: "{{.Operations}}", Secrets: []string{ {{range .Runtime.Secrets}}"{{.}}",{{end}} },
         API: {{.WithAPIWeaver}}, Metrics: {{.MetricsEnabled}}, Dashboard: {{.WebUIEnabled}},

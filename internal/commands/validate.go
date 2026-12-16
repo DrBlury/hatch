@@ -47,8 +47,15 @@ func NewValidateCmd() *cobra.Command {
 				if p.WebUIEnabled {
 					cmd.Printf("  Dashboard     :%d\n", p.WebUIPort)
 				}
-				if c.ServerPort != 0 {
+				if c.ServerPort != 0 && c.Role != "worker" {
 					cmd.Printf("  HTTP API      :%d\n", c.ServerPort)
+				}
+				if c.Role != "" {
+					cmd.Printf("  Process       %s  ·  transactional PostgreSQL\n", c.Role)
+					cmd.Printf("  Connections   %d application + %d queue per process\n", c.AppPool, p.PostgresMaxOpenConns)
+					if c.Role != "worker" && c.ServerPort > 0 {
+						cmd.Println("  Write retries   keep Idempotency-Key and the request body unchanged")
+					}
 				}
 				cmd.Printf("  Database      %s\n  Key-value     %s\n", c.DB, c.KV)
 				cmd.Printf("  MongoDB       %t\n  OTLP          traces=%t metrics=%t logs=%t\n", c.MongoURL != "", c.Tracing, c.OTelMetrics, c.OTelLogs)

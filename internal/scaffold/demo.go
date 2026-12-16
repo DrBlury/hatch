@@ -128,6 +128,9 @@ func (p Project) SampleRequest() string {
 	if r.WaitsForReceipt {
 		cmd += " --wait"
 	}
+	if p.Distributed() && !(p.WithKVAPI && r.Method == "PUT" && r.Path == "/kv/greeting") {
+		cmd += " --key demo-1"
+	}
 	cmd += r.flags
 	if len(r.Body) > inlineExampleLimit {
 		return cmd + " --sample"

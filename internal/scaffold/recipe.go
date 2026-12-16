@@ -21,6 +21,8 @@ const Manifest = "hatch.yaml"
 
 // Project records the inputs to generation. No .env values or credentials belong here.
 type Project struct {
+	Target  string `yaml:"target,omitempty" json:"target,omitempty"`
+	Scaling string `yaml:"scaling,omitempty" json:"scaling,omitempty"`
 	// This flag applies only to configuration of an existing checkout.
 	// Regenerating a recipe always uses the current set of controls.
 	legacySQL bool
@@ -115,6 +117,9 @@ func (p Project) Examples() bool    { return p.WithExamples }
 func (p Project) Submissions() bool { return p.WithAPIWeaver && (p.Orders() || p.Examples()) }
 func (p Project) Worker() bool      { return p.Template == "worker" }
 func (p Project) Broker() bool {
+	if p.Distributed() {
+		return false
+	}
 	return slices.Contains([]string{"nats", "nats-jetstream", "kafka", "rabbitmq", "postgres", "aws"}, p.Transport)
 }
 
@@ -191,6 +196,9 @@ func (p Project) Validate() error {
 	if _, err := Preset(p.Template); err != nil {
 		return err
 	}
+	if err := p.validateTarget(); err != nil {
+		return err
+	}
 	if err := p.validateScenario(); err != nil {
 		return err
 	}
@@ -215,7 +223,9 @@ func (p Project) Validate() error {
 // DecodeProject starts with the preset so short, hand-written recipes work too.
 func DecodeProject(data []byte) (Project, error) {
 	var key struct {
-		Template string `yaml:"template"`
+		Target   string   `yaml:"target"`
+		Template string   `yaml:"template"`
+		Features Features `yaml:"features"`
 	}
 	if err := yaml.Unmarshal(data, &key); err != nil {
 		return Project{}, err
@@ -224,6 +234,16 @@ func DecodeProject(data []byte) (Project, error) {
 	if err != nil {
 		return p, err
 	}
+	if key.Target != "" {
+		// Know whether a short recipe adds an API before selecting its
+		// authentication and probe defaults. Explicit fields are decoded next.
+		p.WithAPIWeaver = p.WithAPIWeaver || key.Features.WithAPIWeaver || key.Features.WithKVAPI
+		if err = p.ApplyTarget(key.Target); err != nil {
+			return p, err
+		}
+		// Existing manifests omit auto_ports when a user pinned the ports.
+		p.Runtime.AutoPorts = false
+	}
 	d := yaml.NewDecoder(bytes.NewReader(data))
 	d.KnownFields(true)
 	if err = d.Decode(&p); err != nil {
@@ -231,6 +251,9 @@ func DecodeProject(data []byte) (Project, error) {
 	}
 	if err = d.Decode(new(any)); err != io.EOF {
 		return p, errors.New("expected a single YAML project")
+	}
+	if p.Target == "k8s" {
+		p.Target = "kubernetes"
 	}
 	if p.Module == "" {
 		p.Module = DefaultModule(p.ProjectName)
@@ -246,6 +269,10 @@ func LoadProject(path string) (Project, error) {
 	return DecodeProject(data)
 }
 func (p Project) Encode() ([]byte, error) {
+	// Keep an explicit opt-out from being replaced by the target's read access.
+	if p.Distributed() && p.Runtime.Operations == "" {
+		p.Runtime.Operations = "off"
+	}
 	var b bytes.Buffer
 	enc := yaml.NewEncoder(&b)
 	enc.SetIndent(2)

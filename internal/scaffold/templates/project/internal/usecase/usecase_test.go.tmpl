@@ -25,7 +25,8 @@ func TestReceiptWindow(t *testing.T) {
  }
 }
 
-type testProducer struct { err error; topic, correlation string }
+type testProducer struct { err error; topic, correlation string{{if .Distributed}}; queueErr error{{end}} }
+{{if .Distributed}}func(p *testProducer) PostgresWritable(context.Context) error {return p.queueErr}{{end}}
 func (p *testProducer) Ready(context.Context) error {return p.err}
 func (p *testProducer) WaitReady(context.Context) error {return p.err}
 func (p *testProducer) PublishJSON(ctx context.Context,topic string,_ any,_ protoflow.Metadata)error{
@@ -43,6 +44,11 @@ func TestReadiness(t *testing.T) {
  logic.Producer=p
  if logic.Ready(ctx)==nil || logic.Publish(ctx,"first",1)==nil || p.topic!="" {t.Fatal("published too early")}
  p.err=nil
+ {{if .Distributed}}
+ p.queueErr=errors.New("queue is read-only")
+ if !errors.Is(logic.Ready(ctx),p.queueErr){t.Fatal("ready with a read-only queue")}
+ p.queueErr=nil
+ {{end}}
  if err:=logic.Ready(ctx);err!=nil {t.Fatal(err)}
  if err:=logic.Publish(ctx,"first",1);err!=nil||p.topic!="first"||p.correlation!="request-7" {t.Fatalf("publish: %+v, %v",p,err)}
  p.err=errors.New("draining")

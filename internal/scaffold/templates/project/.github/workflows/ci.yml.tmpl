@@ -31,3 +31,16 @@ jobs:
       - name: Test application and embedded contracts
         run: go test -mod=readonly -race -count=1 -timeout=3m ./...
       - run: go build -mod=readonly -o bin/service .
+{{- if and .Kubernetes (or .WithAPIWeaver .ConsumerTopics)}}
+      - name: Validate deployment templates
+        run: |
+          helm lint deploy/helm --strict --set image.repository=example.org/test,image.tag=v1,worker.scaling.mode=fixed
+          helm template check deploy/helm --set image.repository=example.org/test,image.tag=v1,worker.scaling.mode=fixed > "$RUNNER_TEMP/workloads.yaml"
+          if grep -Fxq '  name: check-worker' "$RUNNER_TEMP/workloads.yaml"; then
+            helm template check deploy/helm --set image.repository=example.org/test,image.tag=v1,worker.scaling.mode=idle \
+              --api-versions keda.sh/v1alpha1/TriggerAuthentication --api-versions keda.sh/v1alpha1/ScaledObject >/dev/null
+          fi
+{{- else if .Kubernetes}}
+      - name: Explain the empty starter
+        run: echo 'Add your first consumer with hatch add First --type json --consume events.in to enable the Kubernetes deployment.'
+{{- end}}

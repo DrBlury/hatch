@@ -42,8 +42,15 @@ func requestCmd() *cobra.Command {
 				return err
 			}
 			command := method == http.MethodPost && commandScope(p.ScenarioPath(), path) != ""
-			if cmd.Flags().Changed("key") && (!command || key == "") {
+			transactional := p.Distributed() && transactionalWrite(p.WithKVAPI, p.ScenarioPath(), method, path)
+			if p.Distributed() && cmd.Flags().Changed("key") && (!transactional || key == "") {
+				return errors.New("--key requires a nonempty key and a transactional write. Key-value requests and command validation do not store results")
+			}
+			if cmd.Flags().Changed("key") && (!command && !transactional || key == "") {
 				return errors.New("--key requires a nonempty key and POST to this project's /{collection}/{scope}/commands route")
+			}
+			if transactional && !command && !sample && key == "" {
+				return errors.New("use --key with a new submission ID such as write-1. Reuse the same key and request on a retry")
 			}
 			if wait && !command && (method != http.MethodPost || !p.Submissions() || path != p.SubmissionPath()) {
 				return errors.New("--wait requires POST to this project's order, example or scoped command route")
@@ -107,7 +114,7 @@ func requestCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&data, "data", "d", "", "JSON body, or - to read from stdin")
 	cmd.Flags().BoolVar(&sample, "sample", false, "Send the synthetic body for the first request shown in the project README")
 	cmd.Flags().StringVar(&match, "if-match", "", "ETag for a conditional update")
-	cmd.Flags().StringVar(&key, "key", "", "Idempotency-Key for a scoped command, reuse only for the same submission")
+	cmd.Flags().StringVar(&key, "key", "", "Idempotency-Key for a command or distributed write. Reuse only for the same request")
 	cmd.Flags().BoolVarP(&headers, "include", "i", false, "Show status, request and submission IDs, replay, location, ETag, event and content type")
 	cmd.Flags().BoolVar(&wait, "wait", false, "Wait for an order, example or operation receipt without repeating the submission")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second, "Maximum time to poll for the receipt with --wait")

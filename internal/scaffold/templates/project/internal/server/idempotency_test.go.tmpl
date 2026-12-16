@@ -1,0 +1,77 @@
+package server
+
+import (
+ "bytes"
+ "context"
+ "errors"
+ "net/http"
+ "net/http/httptest"
+ "strings"
+ "testing"
+
+ "{{.Module}}/internal/usecase"
+ "github.com/drblury/protoflow"
+ "github.com/drblury/protoflow/transport/postgres"
+)
+
+// A deterministic stub of the admission API. Real PostgreSQL rollbacks and
+// concurrent callers are exercised by the cluster test in Hatch.
+type admissionStub struct{
+ usecase.Producer
+ fingerprint,reply []byte
+ unavailable bool
+}
+func (s *admissionStub) PostgresRequest(ctx context.Context,scope,key string,input []byte,fn func(context.Context)([]byte,error))([]byte,bool,error){
+ if scope==""||key!="retry.a"{return nil,false,errors.New("bad admission identity")}
+ if s.unavailable{return nil,false,errors.New("private failure")}
+ if s.reply!=nil{
+  if !bytes.Equal(input,s.fingerprint){return nil,false,postgres.ErrConflict}
+  return s.reply,true,nil
+ }
+ b,e:=fn(ctx)
+ if e==nil{s.fingerprint=bytes.Clone(input);s.reply=bytes.Clone(b)}
+ return b,false,e
+}
+func TestTransactionalAPI(t *testing.T){
+ stub:=&admissionStub{}
+ calls:=0
+ code:=http.StatusConflict
+ app:=http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  calls++
+  w.Header().Set("Location","/saved/one")
+  w.Header().Set("ETag",`"v2"`)
+  w.Header().Set("Set-Cookie","sensitive")
+  w.Header().Set("Hatch-Event","published")
+  w.WriteHeader(code)
+  _,_=w.Write([]byte("original"))
+ })
+ handler:=IdempotentWrites(&usecase.AppLogic{Producer:stub},24,app)
+ request:=func(id,body,match string,keys ...string)*httptest.ResponseRecorder{
+  r:=httptest.NewRequest("POST","/saved",strings.NewReader(body))
+  r.Header.Set("Content-Type","application/json")
+  if match!=""{r.Header.Set("If-Match",match)}
+  for _,k:=range keys{r.Header.Add("Idempotency-Key",k)}
+  w:=httptest.NewRecorder()
+  handler.ServeHTTP(w,r.WithContext(protoflow.ContextWithCorrelationID(r.Context(),id)))
+  return w
+ }
+ for _,keys:=range [][]string{nil,{""},{"bad key"},{"retry.a","retry.a"},{strings.Repeat("x",129)}}{
+  if w:=request("one","{}","",keys...);w.Code!=400{t.Fatalf("invalid key accepted: %d",w.Code)}
+ }
+ if w:=request("one",strings.Repeat("x",25),"","retry.a");w.Code!=413{t.Fatal(w.Code)}
+ if calls!=0{t.Fatal("invalid request reached the business handler")}
+ if w:=request("one","{}","","retry.a");w.Code!=409||stub.reply!=nil{t.Fatal("stored a rejected response")}
+ stub.unavailable=true
+ if w:=request("one","{}","","retry.a");w.Code!=503||strings.Contains(w.Body.String(),"private"){t.Fatal("uncertain commit")}
+ stub.unavailable=false
+ code=http.StatusCreated
+ for i,id:=range []string{"submission","retry"}{
+  w:=request(id,"{}","v1","retry.a")
+  if w.Code!=201||w.Body.String()!="original"||w.Header().Get("Hatch-Submission-ID")!="submission"||
+   w.Header().Get("Set-Cookie")!=""||w.Header().Get("Cache-Control")!="no-store"||w.Header().Get("ETag")!=`"v2"`||
+   (w.Header().Get("Idempotency-Replayed")=="true")!=(i==1){t.Fatalf("incorrect replay: %d",w.Code)}
+ }
+ if w:=request("two","{}","v2","retry.a");w.Code!=409{t.Fatal("changed precondition")}
+ if w:=request("two","{ }","v1","retry.a");w.Code!=409{t.Fatal("changed body")}
+ if calls!=2{t.Fatalf("handler invoked %d times",calls)}
+}

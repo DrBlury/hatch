@@ -46,6 +46,7 @@ func ValidOrigins(raw string) bool {
 var originHost = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]*$`)
 
 type Defaults struct {
+	Distributed                                             bool
 	Operations                                              string
 	Auth                                                    bool
 	Secrets                                                 []string

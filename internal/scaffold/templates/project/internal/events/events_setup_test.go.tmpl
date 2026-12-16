@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-	{{if or .Orders .Examples}}
+	{{if and (or .Orders .Examples) (not .Distributed)}}
 	"encoding/json"
 	"log/slog"
 	"time"
@@ -33,7 +33,7 @@ func TestCancellationAndShutdownErrors(t *testing.T) {
 	}
 }
 
-{{if or .Orders .Examples}}
+{{if and (or .Orders .Examples) (not .Distributed)}}
 type testStore struct {
 	usecase.Store
 	outbox chan string

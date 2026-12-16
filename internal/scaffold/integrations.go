@@ -101,7 +101,7 @@ func (p Project) DBService() string {
 func (p Project) DatabasePort() int {
 	switch p.DB() {
 	case "postgres":
-		if p.Transport == "postgres" {
+		if p.Transport == "postgres" && !p.Distributed() {
 			return 5433
 		}
 		return 5432
@@ -210,6 +210,9 @@ func (p *Project) Resolve() {
 	if p.WithKVAPI {
 		if p.KV == "" {
 			p.KV = "memory"
+			if p.Distributed() {
+				p.KV = "redis"
+			}
 		}
 		p.WithAPIWeaver = true
 	}
@@ -295,6 +298,9 @@ func (p Project) DependencyLabels() []string {
 			}
 		case "database", "mongo":
 			labels[i] = name(p.DB(), Databases)
+			if p.Distributed() {
+				labels[i] = "PostgreSQL for data and delivery"
+			}
 		case "kv":
 			labels[i] = name(p.KVName(), KeyValues)
 		default:

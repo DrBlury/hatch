@@ -1,0 +1,137 @@
+package server
+
+import (
+ "bytes"
+ "context"
+ "crypto/sha256"
+ "encoding/json"
+ "errors"
+ "fmt"
+ "io"
+ "net/http"
+ "regexp"
+
+ "{{.Module}}/internal/usecase"
+ "github.com/drblury/protoflow"
+ "github.com/drblury/protoflow/transport/postgres"
+)
+
+type admission interface{
+ PostgresRequest(context.Context,string,string,[]byte,func(context.Context)([]byte,error))([]byte,bool,error)
+}
+
+var retryKey=regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+var rejected=errors.New("write rejected before commit")
+
+// Only bounded, non-streaming application responses can be replayed. Keep
+// authentication, cookies, CORS and request identifiers outside stored data.
+type response struct{
+ Code int
+ Type,Location,ETag,Event,Submission string
+ Body []byte
+}
+
+type buffer struct{
+ header http.Header
+ status int
+ data bytes.Buffer
+ limit int
+ failed bool
+}
+
+func (b *buffer)Header()http.Header{return b.header}
+func (b *buffer)WriteHeader(code int){if b.status==0{b.status=code}}
+func (b *buffer)Write(p []byte)(int,error){
+ b.WriteHeader(http.StatusOK)
+ if len(p)>b.limit-b.data.Len(){b.failed=true;return 0,errors.New("response exceeds replay limit")}
+ return b.data.Write(p)
+}
+
+func (b *buffer)result(ctx context.Context)response{
+ b.WriteHeader(http.StatusOK)
+ return response{Code:b.status,Type:b.header.Get("Content-Type"),Location:b.header.Get("Location"),ETag:b.header.Get("ETag"),
+  Event:b.header.Get("Hatch-Event"),Submission:protoflow.CorrelationIDFromContext(ctx),Body:b.data.Bytes()}
+}
+
+func (v response)send(w http.ResponseWriter,replay bool){
+ for key,value:=range map[string]string{"Content-Type":v.Type,"Location":v.Location,"ETag":v.ETag,"Hatch-Event":v.Event,"Hatch-Submission-ID":v.Submission}{
+  if value!=""{w.Header().Set(key,value)}
+ }
+ if replay{w.Header().Set("Idempotency-Replayed","true")}
+ w.WriteHeader(v.Code)
+ if len(v.Body)>0{_,_=w.Write(v.Body)}
+}
+
+func writeRequiresKey(r *http.Request,next http.Handler)bool{
+ switch r.Method{case "POST","PUT","PATCH","DELETE":default:return false}
+ if mux,ok:=next.(*http.ServeMux);ok{
+  _,pattern:=mux.Handler(r)
+  switch pattern{
+   {{if .Scenario}}
+   case "POST {{.ScenarioPath}}/{scope}/commands","POST {{.ScenarioPath}}/{scope}/commands/validate":return false
+   {{end}}
+   {{if .WithKVAPI}}
+   case "PUT /kv/{key}","DELETE /kv/{key}":return false
+   {{end}}
+   case "":return false
+  }
+ }
+ return true
+}
+
+func fingerprint(r *http.Request,body []byte)[]byte{
+ h:=sha256.New()
+ fmt.Fprintf(h,"%q/%q/%q/%q/%q/",r.Method,r.URL.RequestURI(),r.Header.Values("Content-Type"),r.Header.Values("If-Match"),r.Header.Values("If-None-Match"))
+ h.Write(body)
+ return h.Sum(nil)
+}
+
+// IdempotentWrites wraps the application mux inside authentication, OpenAPI
+// checks and request correlation. This service has one API principal. If
+// adding tenants include the authenticated tenant and caller in scope.
+func IdempotentWrites(logic *usecase.AppLogic,limit int,next http.Handler)http.Handler{
+ return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  if !writeRequiresKey(r,next){next.ServeHTTP(w,r);return}
+  keys:=r.Header.Values("Idempotency-Key")
+  if len(keys)!=1||!retryKey.MatchString(keys[0]){
+   http.Error(w,"Supply one Idempotency-Key per submission and reuse it for retries.",http.StatusBadRequest)
+   return
+  }
+  svc,ok:=logic.Producer.(admission)
+  if !ok{http.Error(w,"The service is starting.",http.StatusServiceUnavailable);return}
+  body,err:=io.ReadAll(http.MaxBytesReader(w,r.Body,int64(limit)))
+  if err!=nil{
+   var large *http.MaxBytesError
+   if errors.As(err,&large){http.Error(w,"Request body too large.",http.StatusRequestEntityTooLarge);return}
+   http.Error(w,"Could not read the request body.",http.StatusBadRequest)
+   return
+  }
+  w.Header().Set("Cache-Control","no-store")
+  captured:=&buffer{header:make(http.Header),limit:limit+1<<20}
+  raw,replayed,err:=svc.PostgresRequest(r.Context(),"{{.ProjectName}}",keys[0],fingerprint(r,body),func(ctx context.Context)([]byte,error){
+   inner:=r.WithContext(ctx)
+   inner.Body=io.NopCloser(bytes.NewReader(body))
+   next.ServeHTTP(captured,inner)
+   result:=captured.result(ctx)
+   if captured.failed||result.Event=="failed"{return nil,errors.New("write or publication incomplete")}
+   if result.Code<200||result.Code>=300{return nil,rejected}
+   return json.Marshal(result)
+  })
+  switch{
+  case errors.Is(err,rejected):
+   v:=captured.result(r.Context())
+   v.Submission=""
+   v.send(w,false)
+  case errors.Is(err,postgres.ErrConflict):
+   http.Error(w,"This Idempotency-Key belongs to a different write. Retry the original request or use a new key.",http.StatusConflict)
+  case err!=nil:
+   http.Error(w,"Could not confirm the write. Retry the same request and key.",http.StatusServiceUnavailable)
+  default:
+   var saved response
+   if json.Unmarshal(raw,&saved)!=nil||saved.Code<200||saved.Code>=300{
+    http.Error(w,"Could not read the saved response. Keep the original key.",http.StatusInternalServerError);return
+   }
+   saved.send(w,replayed)
+  }
+ })
+}

@@ -35,10 +35,21 @@ func (h Handler) EditSources() []string {
 	if h.ProtoType == ParcelType {
 		return []string{"handlers", "go.mod", ParcelProtoFile, ParcelGoFile}
 	}
+	if h.DeliverHTTP {
+		return []string{"handlers", "go.mod", "internal/delivery/http.go"}
+	}
 	if h.Routed() {
 		return []string{"handlers", "go.mod"}
 	}
 	return []string{"handlers"}
+}
+
+func (f Files) deliveryModule() (string, error) {
+	mod := modfile.ModulePath(f["go.mod"])
+	if len(f["internal/delivery/http.go"]) == 0 || mod == "" || ValidateModule(mod) != nil {
+		return "", fmt.Errorf("HTTPS delivery needs a shared or Kubernetes service generated with internal/delivery and a valid go.mod")
+	}
+	return mod, nil
 }
 
 const routeVersion = "v0.5.2-0.20261215231551-e11bf3e9a311"

@@ -205,6 +205,55 @@ func assertBundleContents(t *testing.T, files map[string][]byte, summary bundle.
 	}
 }
 
+func TestBundleIndependentDistributedWrites(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runCLI(t, "init", "shop", "--target", "kubernetes", "--skip-tidy")
+	t.Chdir("shop")
+	runCLI(t, "api", "add-resource", "Ticket", "--path", "/tickets", "--properties", "title:string:required", "--publish", "tickets.changed")
+	runCLI(t, "bundle", "handoff.zip")
+	raw := bundleFiles(t, readBundleFile(t, "handoff.zip"))["hatch.postman_collection.json"]
+	type pair struct{ Key, Value string }
+	var c struct {
+		Variable []pair
+		Item     []struct {
+			Request struct {
+				Method string
+				Header []pair
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	vars := map[string]string{}
+	for _, v := range c.Variable {
+		vars["{{"+v.Key+"}}"] = v.Value
+	}
+	seen := map[string]bool{}
+	for _, item := range c.Item {
+		r := item.Request
+		if r.Method == "GET" {
+			continue
+		}
+		found := false
+		for _, h := range r.Header {
+			if strings.EqualFold(h.Key, "Idempotency-Key") {
+				if found || !strings.HasPrefix(h.Value, "{{idempotency_key_") || vars[h.Value] == "" || seen[vars[h.Value]] {
+					t.Fatalf("missing or repeated write identity %v", h)
+				}
+				found = true
+				seen[vars[h.Value]] = true
+			}
+		}
+		if !found {
+			t.Fatalf("missing header on %s", r.Method)
+		}
+	}
+	if len(seen) < 4 {
+		t.Fatalf("wanted independent keys for orders and ticket create, update and delete, got %v", seen)
+	}
+}
+
 func TestBundleUsesCheckedLocalContracts(t *testing.T) {
 	t.Chdir(t.TempDir())
 	runCLI(t, "init", "shop", "--template", "orders", "--skip-tidy")

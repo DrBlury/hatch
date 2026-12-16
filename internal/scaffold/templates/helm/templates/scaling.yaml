@@ -1,0 +1,35 @@
+{{- $scale := .Values.worker.scaling -}}
+{{- if ne $scale.mode "fixed" }}
+{{- if not (and (.Capabilities.APIVersions.Has "keda.sh/v1alpha1/ScaledObject") (.Capabilities.APIVersions.Has "keda.sh/v1alpha1/TriggerAuthentication")) -}}
+{{- fail "Install KEDA first, or set worker.scaling.mode=fixed. To render offline, supply KEDA API versions as shown in deploy/README.md" -}}
+{{- end }}
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ .Release.Name }}-db
+spec:
+  secretTargetRef:
+    - parameter: connection
+      name: {{ $scale.existingSecret | quote }}
+      key: KEDA_DATABASE_URL
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ .Release.Name }}-worker
+spec:
+  scaleTargetRef:
+    name: {{ .Release.Name }}-worker
+  minReplicaCount: {{ if eq $scale.mode "idle" }}0{{ else }}1{{ end }}
+  maxReplicaCount: {{ $scale.maxReplicas }}
+  pollingInterval: {{ $scale.pollingSeconds }}
+  cooldownPeriod: {{ $scale.cooldownSeconds }}
+  triggers:
+    - type: postgresql
+      authenticationRef:
+        name: {{ .Release.Name }}-db
+      metadata:
+        query: {{ include "hatch.inputs" . | quote }}
+        targetQueryValue: {{ $scale.messagesPerWorker | quote }}
+        activationTargetQueryValue: "0"
+{{- end }}

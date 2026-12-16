@@ -123,14 +123,15 @@ func starterMessage(address string) object {
 		return jsonMessage(payload(object{"key": nonempty}, "key"), object{"key": "greeting"})
 	case "orders.created":
 		return jsonMessage(payload(object{
-			"id": nonempty, "sku": object{"type": "string", "minLength": 1, "maxLength": 80},
+			"id": object{"type": "string", "minLength": 1, "maxLength": 128}, "sku": object{"type": "string", "minLength": 1, "maxLength": 80},
 			"quantity":         object{"type": "integer", "minimum": 1, "maximum": 10000},
 			"unit_price_cents": object{"type": "integer", "minimum": 1, "maximum": 100000000},
 		}, "id", "sku", "quantity", "unit_price_cents"),
 			object{"id": "order-42", "sku": "clay", "quantity": 3, "unit_price_cents": 1299})
 	case "orders.priced":
 		return jsonMessage(payload(object{
-			"id": nonempty, "sku": nonempty, "quantity": positive, "total_cents": positive,
+			"id": object{"type": "string", "minLength": 1, "maxLength": 128}, "sku": object{"type": "string", "minLength": 1, "maxLength": 80},
+			"quantity": object{"type": "integer", "minimum": 1, "maximum": 10000}, "total_cents": object{"type": "integer", "minimum": 1, "maximum": 1000000000000},
 			"correlation_id": text,
 			"state":          object{"type": "string", "enum": []string{"priced"}},
 		}, "id", "sku", "quantity", "total_cents", "state"),

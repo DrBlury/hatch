@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"{{.Project.Module}}/internal/database"
+ {{if .Project.Distributed}}"github.com/drblury/protoflow/transport/postgres"{{end}}
 )
 
 type sqlStore struct {
@@ -18,8 +19,16 @@ func NewSQL(db *database.Database, collection string) Store { return &sqlStore{d
 
 func (s *sqlStore) Create(ctx context.Context, data json.RawMessage) (Record, error) {
 	r := newRecord(data)
-	_, err := s.db.ExecContext(ctx, database.Bind("INSERT INTO hatch_records(collection,id,revision,data) VALUES(?,?,?,?)"), s.collection, r.ID, r.Revision, []byte(r.Data))
-	return r, err
+	{{if .Project.Distributed}}
+ tx,ok:=postgres.Tx(ctx)
+ if !ok{return Record{},errors.New("resource writes require a Protoflow transaction")}
+ return readRow(tx.QueryRowContext(ctx,
+   "INSERT INTO hatch_records(collection,id,revision,data) VALUES($1,$2,$3,$4) RETURNING id,revision,data",
+   s.collection,r.ID,r.Revision,[]byte(r.Data)),0)
+ {{else}}
+ _, err := s.db.ExecContext(ctx, database.Bind("INSERT INTO hatch_records(collection,id,revision,data) VALUES(?,?,?,?)"), s.collection, r.ID, r.Revision, []byte(r.Data))
+ return r, err
+ {{end}}
 }
 
 func readRow(row *sql.Row, rev int64) (Record, error) {
@@ -37,11 +46,11 @@ func readRow(row *sql.Row, rev int64) (Record, error) {
 }
 
 func (s *sqlStore) Get(ctx context.Context, id string) (Record, error) {
-	return readRow(s.db.QueryRowContext(ctx, database.Bind("SELECT id,revision,data FROM hatch_records WHERE collection=? AND id=?"), s.collection, id), 0)
+	return readRow(s.db{{if .Project.Distributed}}.Statements(ctx){{end}}.QueryRowContext(ctx, database.Bind("SELECT id,revision,data FROM hatch_records WHERE collection=? AND id=?"), s.collection, id), 0)
 }
 
 func (s *sqlStore) List(ctx context.Context, after string, limit int) (page []Record, err error) {
-	rows, err := s.db.QueryContext(ctx, database.Bind("SELECT id,revision,data FROM hatch_records WHERE collection=? AND id>? ORDER BY id LIMIT ?"), s.collection, after, limit)
+	rows, err := s.db{{if .Project.Distributed}}.Statements(ctx){{end}}.QueryContext(ctx, database.Bind("SELECT id,revision,data FROM hatch_records WHERE collection=? AND id>? ORDER BY id LIMIT ?"), s.collection, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +119,11 @@ func (s *sqlStore) mutate(ctx context.Context, id string, rev int64, data json.R
 		query += " AND revision=?"
 		args = append(args, rev)
 	}
-	return readRow(s.db.QueryRowContext(ctx, database.Bind(query+" RETURNING id,revision,data"), args...), rev)
+	{{if .Project.Distributed}}
+ tx,ok:=postgres.Tx(ctx)
+ if !ok{return Record{},errors.New("resource writes require a Protoflow transaction")}
+ {{end}}
+ return readRow({{if .Project.Distributed}}tx{{else}}s.db{{end}}.QueryRowContext(ctx, database.Bind(query+" RETURNING id,revision,data"), args...), rev)
 }
 
 {{end}}

@@ -1,0 +1,52 @@
+package app
+
+import(
+ "context"
+ "errors"
+ "net/http"
+ "time"
+
+ "{{.Module}}/internal/events"
+ "{{.Module}}/internal/usecase"
+ "github.com/drblury/protoflow"
+)
+
+// Keep probes on an internal listener. Liveness never depends on the database.
+// A database outage should stop admission, not restart every worker.
+func probes(parent context.Context,svc *protoflow.Service,logic *usecase.AppLogic){
+ port:=svc.Conf.MetricsPort
+ svc.RegisterHTTPHandler(port,"GET /healthz",http.HandlerFunc(func(w http.ResponseWriter,_ *http.Request){
+  w.WriteHeader(http.StatusNoContent)
+ }))
+ svc.RegisterHTTPHandler(port,"GET /readyz",http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  ctx,cancel:=context.WithTimeout(r.Context(),2*time.Second)
+  defer cancel()
+  if parent.Err()!=nil||logic.Ready(ctx)!=nil{
+   http.Error(w,"unavailable",http.StatusServiceUnavailable)
+   return
+  }
+  w.WriteHeader(http.StatusNoContent)
+ }))
+}
+
+func drain(svc *protoflow.Service)error{
+ ctx,cancel:=context.WithTimeout(context.Background(),35*time.Second)
+ defer cancel()
+ return svc.Drain(ctx)
+}
+
+func serveWorker(parent context.Context,svc *protoflow.Service)error{
+ worker,stop:=context.WithCancel(context.WithoutCancel(parent))
+ defer stop()
+ done:=make(chan error,1)
+ go func(){done<-svc.StartContext(worker)}()
+ select{
+ case <-parent.Done():
+  // Keep the worker's context alive for renewal and acknowledgement.
+  // Timeout or a hard kill leaves recovery to the shared queue.
+  err:=drain(svc)
+  stop()
+  return errors.Join(err,events.ShutdownError(<-done))
+ case err:=<-done:return err
+ }
+}

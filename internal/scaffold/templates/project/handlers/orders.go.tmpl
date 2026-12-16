@@ -16,7 +16,7 @@ func RegisterOrders(svc *protoflow.Service, logic *usecase.AppLogic) error {
 			if err != nil {
 				return nil, err
 			}
-			// The outbox persists the payload before the receipt consumer runs.
+			{{if .Distributed}}// The worker commits orders.priced to the PostgreSQL queue before acknowledging.{{else}}// The receipt consumer processes the result on its own subscription.{{end}}
 			receipt.CorrelationID = protoflow.CorrelationIDFromContext(ctx)
 			return []protoflow.JSONMessageOutput[*usecase.Receipt]{
 				{Message: &receipt, Metadata: protoflow.Metadata{}},
@@ -33,9 +33,7 @@ func RegisterOrders(svc *protoflow.Service, logic *usecase.AppLogic) error {
 			if r.CorrelationID == "" {
 				r.CorrelationID = protoflow.CorrelationIDFromContext(ctx)
 			}
-			if r.ID == "" || r.State != "priced" || r.TotalCents <= 0 {
-				return nil, protoflow.ErrUnprocessable
-			}
+			if err:=usecase.ValidatePriced(r);err!=nil{return nil,err}
 			if err := logic.Store.Save(ctx, r); err != nil {
 				return nil, err
 			}

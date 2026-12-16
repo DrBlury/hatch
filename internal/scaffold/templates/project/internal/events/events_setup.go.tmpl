@@ -38,10 +38,11 @@ func Build(ctx context.Context, cfg *protoflow.Config, logger *slog.Logger, logi
 	}
 	chain = append(chain, protoflow.RecovererMiddleware())
 	svc, err := protoflow.TryNewService(cfg, protoflow.NewSlogServiceLogger(logger), ctx, protoflow.ServiceDependencies{
-		Dashboard: dashboard.WithGuide("{{.ProjectName}}", dashboard.Guide{
+		{{if .Distributed}}PostgresTransactions:true,PublishOnly:logic.Role=="api",Instance:logic.Instance,{{end}}
+  Dashboard: dashboard.WithGuide("{{.ProjectName}}", dashboard.Guide{
 			FirstMessage: {{printf "%q" .FirstDelivery}},
-			ReadAccess: "Open the local .env in this service folder and paste the value after PROTOFLOW_OPERATIONS_READ_TOKEN=. This key is for viewing message activity.",
-			ReplayAccess: {{if eq .Operations "replay"}}"To replay a message, use the separate PROTOFLOW_OPERATIONS_TOKEN value from your .env."{{else}}"Replay is disabled for this service."{{end}},
+			ReadAccess: {{if .Distributed}}"Use the read token issued for this service. Live flow searches activity across replicas."{{else}}"Open the local .env in this service folder and paste the value after PROTOFLOW_OPERATIONS_READ_TOKEN=. This key is for viewing message activity."{{end}},
+			ReplayAccess: {{if and .Distributed (eq .Operations "replay")}}"Review one entry with the separate replay token issued for this service."{{else if eq .Operations "replay"}}"To replay a message, use the separate PROTOFLOW_OPERATIONS_TOKEN value from your .env."{{else}}"Replay is disabled for this service."{{end}},
 		}),
 		DisableDefaultMiddlewares: true, Middlewares: chain, Validator: Validator{}, Outbox: outbox, TransportFactory: factory{},
 	})

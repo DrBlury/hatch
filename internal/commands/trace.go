@@ -23,6 +23,7 @@ var (
 
 // Keep the same fields and order as a filtered Protoflow dashboard export.
 type traceEvent struct {
+	Instance      string    `json:"instance,omitempty"`
 	ID            string    `json:"id"`
 	At            time.Time `json:"at"`
 	Kind          string    `json:"kind"`
@@ -93,7 +94,7 @@ func (c *traceClient) run(ctx context.Context, out io.Writer, follow, machine bo
 			}
 			return traceSnapshot{}, err
 		}
-		// Event IDs are local to the process. Require overlap with the last
+		// Event IDs are local to a process or database. Require overlap with the last
 		// observation before appending anything from a new window.
 		first := 0
 		if previous.ID != "" {
@@ -143,6 +144,9 @@ func (e traceEvent) write(out io.Writer) error {
 	}
 	if e.Handler != "" {
 		topic += "   ·   " + e.Handler
+	}
+	if e.Instance != "" {
+		topic += "   ·   " + e.Instance
 	}
 	message := ""
 	if e.MessageID != "" {

@@ -3,6 +3,9 @@ info:
   title: {{.ProjectName}} API
   description: {{.APIDescription}}
   version: 1.0.0
+{{- if .Distributed}}
+x-hatch-transactional: true
+{{- end}}
 servers:
   - url: "/"
 {{- if .Bearer}}

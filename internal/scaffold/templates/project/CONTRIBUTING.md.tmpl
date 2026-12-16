@@ -46,9 +46,16 @@ Start with [CASE.md](CASE.md) and a failing test in [internal/domain](internal/d
 - Test the status, response body, headers and failure behavior. Keep client-safe explanations in problem responses and implementation details in service logs. {{if .Bearer}}Check rejection of absent and incorrect tokens on application routes.{{end}}
 - A route that publishes an event must match the topic and message schema of its consumer. Check `hatch api export` and `hatch events --json` before changing field names, types or requirements.
 - For stored collections, send the quoted `ETag` from a read as `If-Match` on updates or deletes. A `412` means the revision changed. Read the record again before deciding how to merge.
-{{if .Submissions}}- On a delayed receipt, use `hatch receipt` with the returned `Location` and `--request-id` with the original POST's `X-Request-ID`. This checks the receipt's `correlation_id` after the event passes through the handlers. Repeating the original POST can create another record.
+{{if .Submissions}}- On a delayed receipt, use `hatch receipt` with the returned `Location` and `--request-id` with the original POST's `X-Request-ID`. This checks the receipt's `correlation_id` after the event passes through the handlers. {{if .Distributed}}Reuse the original key on any resubmission. Use `Hatch-Submission-ID` to find the original request when a response has been replayed.{{else}}Repeating the original POST can create another record.{{end}}
 {{end}}{{end}}
-## Share a contract change
+{{if .Distributed}}### Test replacement of a worker
+
+- Keep SQL mutations in `postgres.Tx(ctx)` and return outputs through the handler. Check the affected row count. Never retry a failed write on a separate connection. The inbox, business writes and queue must share the same transaction. An uncommitted attempt can run again.
+- In an isolated environment, stop a worker after its first SQL change and again between commit and acknowledgement. Verify the input ID, receipt and **additive** business totals. A unique receipt can hide a second increment. Repeat a network timeout with the original identity. Check all output topics and dead letters. See the [fault tests](https://github.com/DrBlury/hatch/tree/main/tests/kubernetes).
+- Restrict access to cached responses and identifiers. Authenticate before admission, scope deduplication to the caller, and test that a changed request conflicts. Never include a user token in a log, topic, key or trace. For an external call, test a duplicate at the receiver after a lost response. Keep a reconciliation procedure.
+{{if .Kubernetes}}- Check [the deployment guide](deploy/README.md). After changing consumers review [the scaler query](deploy/helm/templates/_inputs.tpl) and run `helm lint deploy/helm --strict --set image.repository=example.org/team/app,image.tag=test,worker.scaling.mode=fixed`. Install and exercise the exact release image in staging before production.
+{{end}}
+{{end}}## Share a contract change
 
 Use `hatch bundle ../{{.ProjectName}}.zip --json` to check this checkout and export its interfaces. A teammate can run `hatch events --from ../{{.ProjectName}}.zip`{{if .WithAPIWeaver}} and `hatch api routes --from ../{{.ProjectName}}.zip`{{end}} without building the module. Pass `--sha256` with the digest from the producing job. Run `hatch contracts --from ../{{.ProjectName}}.zip` to catch differences between the exported contracts and a fresh render. Keep manual edits in this repository.
 

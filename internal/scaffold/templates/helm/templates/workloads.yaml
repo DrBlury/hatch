@@ -1,0 +1,209 @@
+{{- if not (regexMatch "^[a-z][a-z0-9-]*$" .Release.Name) -}}{{ fail "Use a release name starting with a letter and containing lowercase letters, digits or hyphens" }}{{- end -}}
+[[- if not .WithAPIWeaver]]
+{{- if .Values.api.tlsSecret -}}{{ fail "The generated service has no HTTP API to serve TLS" }}{{- end -}}
+[[- end]]
+{{- $roles := list [[if .WithAPIWeaver]]"api"[[end]] -}}
+{{- if include "hatch.consumes" . -}}
+{{- $roles = append $roles "worker" -}}
+{{- else if ne .Values.worker.scaling.mode "fixed" -}}
+{{- fail "Add a handler before enabling queue-based scaling" -}}
+{{- end -}}
+{{- if not $roles -}}{{ fail "Run hatch add First --type json --consume events.in before deploying" }}{{- end -}}
+{{- $recipient := default (include "hatch.delivery" .) .Values.worker.deliverySecret -}}
+{{- if and .Values.worker.deliveryCA (not $recipient) -}}{{ fail "Set worker.deliverySecret before worker.deliveryCA" }}{{- end -}}
+{{- if and $recipient (not (has "worker" $roles)) -}}{{ fail "A delivery needs a registered worker" }}{{- end -}}
+{{- range $role := $roles }}
+{{- $config := index $.Values $role -}}
+{{- $api := eq $role "api" -}}
+{{- $delivery := and (not $api) $recipient -}}
+{{- $trust := and $delivery $.Values.worker.deliveryCA -}}
+{{- $tls := and $api $.Values.api.tlsSecret -}}
+{{- $static := or $api (eq $.Values.worker.scaling.mode "fixed") -}}
+{{- $labels := include "hatch.labels" (dict "root" $ "role" $role) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $.Release.Name }}-{{ $role }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  {{- if $static }}
+  replicas: {{ $config.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  minReadySeconds: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: {{- $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        {{- if $tls }}
+        fsGroup: 65532
+        {{- end }}
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- $labels | nindent 14 }}
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- $labels | nindent 14 }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if or $tls $trust $.Values.databaseCA }}
+      volumes:
+        {{- if $tls }}
+        - name: api-tls
+          secret:
+            defaultMode: 0440
+            secretName: {{ $tls | quote }}
+            items:
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+        {{- end }}
+        {{- if $trust }}
+        - name: delivery-ca
+          configMap:
+            name: {{ $trust | quote }}
+            items: [{ key: ca.crt, path: ca.crt }]
+        {{- end }}
+        {{- with $.Values.databaseCA }}
+        - name: database-ca
+          configMap:
+            name: {{ . | quote }}
+            items: [{ key: ca.crt, path: ca.crt }]
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: service
+          image: {{ include "hatch.image" $ | quote }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          {{- if or $tls $trust $.Values.databaseCA }}
+          volumeMounts:
+            {{- if $tls }}
+            - { name: api-tls, mountPath: /etc/hatch/api, readOnly: true }
+            {{- end }}
+            {{- if $trust }}
+            - { name: delivery-ca, mountPath: /etc/hatch/delivery, readOnly: true }
+            {{- end }}
+            {{- if $.Values.databaseCA }}
+            - { name: database-ca, mountPath: /etc/hatch/db, readOnly: true }
+            {{- end }}
+          {{- end }}
+          resources: {{- toYaml $config.resources | nindent 12 }}
+          env:
+            - { name: HATCH_IN_CLUSTER, value: "1" }
+            - { name: HATCH_ROLE, value: {{ $role | quote }} }
+            - name: POD_NAME
+              valueFrom:
+                fieldRef: { fieldPath: metadata.name }
+            {{- if $delivery }}
+            - name: HATCH_DELIVERY_URL
+              valueFrom:
+                secretKeyRef: { name: {{ $delivery | quote }}, key: HATCH_DELIVERY_URL }
+            - name: HATCH_DELIVERY_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ $delivery | quote }}, key: HATCH_DELIVERY_TOKEN }
+            {{- if $trust }}
+            - { name: HATCH_DELIVERY_CA_FILE, value: /etc/hatch/delivery/ca.crt }
+            {{- end }}
+            {{- end }}
+            - { name: LOGGER, value: "json" }
+            - { name: HATCH_DB_MAX_OPEN, value: {{ $.Values.connections.application | quote }} }
+            - { name: PROTOFLOW_POSTGRES_MAX_OPEN, value: {{ $.Values.connections.queue | quote }} }
+            - { name: LOGGER_LEVEL, value: [[printf "%q" (.Setting "level")]] }
+            - { name: METRICS_BIND_HOST, value: "0.0.0.0" }
+            - { name: PROTOFLOW_SQL_MAX_DELIVER, value: "[[.Setting "sql-max-deliver"]]" }
+            - { name: PROTOFLOW_RETRY_MAX_RETRIES, value: "[[.Setting "retries"]]" }
+            - { name: PROTOFLOW_RETRY_INITIAL_INTERVAL, value: "[[.Setting "retry-initial"]]" }
+            - { name: PROTOFLOW_RETRY_MAX_INTERVAL, value: "[[.Setting "retry-max"]]" }
+            [[- if .WithAPIWeaver]]
+            {{- if $api }}
+            {{- if $tls }}
+            - { name: HATCH_API_TLS, value: "1" }
+            {{- end }}
+            - { name: APP_BIND_HOST, value: "0.0.0.0" }
+            - { name: APP_SERVER_CORS_ORIGINS, value: [[printf "%q" (.Setting "cors")]] }
+            - { name: APP_SERVER_TIMEOUT, value: "[[.Setting "timeout"]]" }
+            - { name: APP_SERVER_BODY_LIMIT, value: "[[.Setting "body-limit"]]" }
+            [[- if eq .Operations "replay"]]
+            - name: PROTOFLOW_OPERATIONS_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ $.Values.existingSecret | quote }}, key: PROTOFLOW_OPERATIONS_TOKEN }
+            [[- end]]
+            - name: HATCH_API_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ $.Values.existingSecret | quote }}, key: HATCH_API_TOKEN }
+            {{- end }}
+            [[- end]]
+            [[- range .ClusterSecretKeys]]
+            - name: [[.]]
+              valueFrom:
+                secretKeyRef: { name: {{ $.Values.existingSecret | quote }}, key: [[.]] }
+            [[- end]]
+          ports:
+            {{- if $api }}
+            - { name: api, containerPort: 8080 }
+            {{- end }}
+            - { name: probes, containerPort: 9090 }
+          startupProbe:
+            httpGet: { path: /readyz, port: probes }
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /readyz, port: probes }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /healthz, port: probes }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 4
+{{- if and $static (gt (int $config.replicas) 1) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $.Release.Name }}-{{ $role }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {{- $labels | nindent 6 }}
+{{- end }}
+{{- if $api }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $.Release.Name }}-api
+  labels: {{- $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- $labels | nindent 4 }}
+  ports:
+    - { name: {{ if $tls }}https{{ else }}http{{ end }}, port: 8080, targetPort: api }
+{{- end }}
+{{- end }}

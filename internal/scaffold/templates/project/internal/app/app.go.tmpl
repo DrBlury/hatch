@@ -5,6 +5,8 @@ import (
 	"errors"
 	{{if .WithAPIWeaver}}
 	"net"
+ {{if .Distributed}}"net/http"
+ "crypto/tls"{{end}}
 	{{end}}
 	{{if or .WithSimulator .Scenario}}
 	"sync"
@@ -43,12 +45,12 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 	var store usecase.Store
 	var outbox protoflow.OutboxStore
 	{{if .SQL}}
-	db, err := database.Open(ctx, cfg.DatabaseURL)
+	db, err := database.Open(ctx, cfg.DatabaseURL{{if .Distributed}},cfg.AppPool{{end}})
 	if err != nil {
 		return err
 	}
 	defer func() { result = errors.Join(result, db.Close()) }()
-	store, outbox = db, db
+	{{if .Distributed}}store=db{{else}}store, outbox = db, db{{end}}
 	logger.Info("Application storage ready", "database", cfg.DB)
 	{{else if .Mongo}}
 	if cfg.MongoURL != "" {
@@ -63,9 +65,14 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 	}
 	{{end}}
 	logic := usecase.NewAppLogic(store)
+ {{if .Distributed}}
+ logic.Role=cfg.Role
+ logic.Instance=cfg.Value("POD_NAME","")
+ {{end}}
  {{if .Scenario}}
  logic.Commands,err=journal.Open[domain.Command,domain.State](ctx,db.DB,journal.Config{
   Dialect: journal.{{if .PQ}}Postgres{{else}}SQLite{{end}},Topic:"{{.ScenarioTopic}}",
+  {{if .Distributed}}PostgresTransactions:true,{{end}}
   OnError: func(error){logger.Warn("Command delivery deferred. Check the broker, database and pending operations.")},
  })
  if err!=nil{return err}
@@ -80,28 +87,54 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 	logger.Info("Key-value store ready", "backend", cfg.KV)
 	{{end}}
 	{{if .WithAPIWeaver}}
-	server, err := buildHTTPServer(cfg, logic, info, logger)
+	{{if .Distributed}}
+ var server *http.Server
+ var listener net.Listener
+ if cfg.Role!="worker" {
+ server,err=buildHTTPServer(cfg,logic,info,logger)
+ {{else}}
+ server, err := buildHTTPServer(cfg, logic, info, logger)
+ {{end}}
 	if err != nil {
 		return err
 	}
 	// Bind before constructing a broker or starting the event loop. This also
 	// makes a port conflict an immediate startup error for an empty registry.
-	listener, err := net.Listen("tcp", server.Addr)
+	listener, err {{if .Distributed}}={{else}}:={{end}} net.Listen("tcp", server.Addr)
 	if err != nil {
 		return err
 	}
-	{{end}}
-	service, err := events.Build(ctx, &cfg.Protoflow, logger, logic, outbox)
+	{{if .Distributed}}
+ if cfg.Value("HATCH_API_TLS","")=="1"{
+  pair,err:=tls.LoadX509KeyPair("/etc/hatch/api/tls.crt","/etc/hatch/api/tls.key")
+  if err!=nil{return errors.Join(errors.New("could not load the API certificate and private key from /etc/hatch/api"),listener.Close())}
+  listener=tls.NewListener(listener,&tls.Config{MinVersion:tls.VersionTLS12,Certificates:[]tls.Certificate{pair}})
+ }
+ }
+ {{end}}
+ {{end}}
+ {{if .Distributed}}
+ // Use port forwarding for the dashboard. The application listener is already bound.
+ if cfg.Value("HATCH_IN_CLUSTER","")=="1"{cfg.Protoflow.HTTPBindHost="127.0.0.1"}
+ {{end}}
+ service, err := events.Build(ctx, &cfg.Protoflow, logger, logic, outbox)
 	if err != nil {
 		{{if .WithAPIWeaver}}
 		// Serve takes ownership of the listener only after a successful build.
-		return errors.Join(err, listener.Close())
+		{{if .Distributed}}if listener==nil{return err}{{end}}
+  return errors.Join(err, listener.Close())
 		{{else}}
 		return err
 		{{end}}
 	}
-	{{if .WithAPIWeaver}}
-	worker := &apiWorker{Service: service}
+	{{if .Distributed}}
+ probes(ctx,service,logic)
+ {{if .WithAPIWeaver}}
+ if cfg.Role=="worker"{return serveWorker(ctx,service)}
+ {{end}}
+ {{end}}
+ {{if .WithAPIWeaver}}
+ worker := &apiWorker{Service: service}
 	logic.Producer = worker
 	logger.Info("Application API starting", "address", listener.Addr().String())
 	{{end}}
@@ -110,7 +143,13 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
  {{end}}
  {{if .Scenario}}
  // Join the relay before closing SQL. A pending operation survives a restart.
- background.Go(func(){ _=logic.Commands.Run(ctx,worker) })
+ var relayErr error
+ background.Go(func(){
+  if err:=logic.Commands.Run(ctx,{{if .Distributed}}service{{else}}worker{{end}}); err!=nil && ctx.Err()==nil{
+   relayErr=err
+   cancel()
+  }
+ })
  {{end}}
  {{if .WithSimulator}}
 	background.Go(func() { simulator.Run(ctx, logic, cfg.SimulatorInterval, logger) })
@@ -118,7 +157,9 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 	logger.Info("Starting event service", "transport", cfg.Protoflow.PubSubSystem)
 	{{if .WithAPIWeaver}}
 	result = worker.serve(ctx, server, listener)
-	{{else}}
+ {{else if .Distributed}}
+ result=serveWorker(ctx,service)
+ {{else}}
 	result = service.StartContext(ctx)
 	if ctx.Err() != nil {
 		result = events.ShutdownError(result)
@@ -127,6 +168,7 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 	cancel()
 	{{if or .WithSimulator .Scenario}}
 	background.Wait()
+ {{if .Scenario}}result=errors.Join(result,relayErr){{end}}
 	{{end}}
 	logger.Info("Event service stopped")
 	return result

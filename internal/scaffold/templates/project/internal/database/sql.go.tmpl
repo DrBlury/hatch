@@ -9,6 +9,7 @@ import (
 	"time"
 	{{if .PQ}}
 	_ "github.com/lib/pq"
+ {{if .Distributed}}"github.com/drblury/protoflow/transport/postgres"{{end}}
 	"strconv"
 	"strings"
 	{{else if .MySQL}}
@@ -43,7 +44,7 @@ func Bind(query string) string {
 	{{end}}
 }
 
-func Open(parent context.Context, address string) (*Database, error) {
+func Open(parent context.Context, address string{{if .Distributed}}, maxOpen int{{end}}) (*Database, error) {
 	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()
 	{{if .PQ}}
@@ -75,8 +76,14 @@ func Open(parent context.Context, address string) (*Database, error) {
 	// Serialize writes in this process and allow readers in other processes.
 	conn.SetMaxOpenConns(1)
 	{{else}}
-	conn.SetMaxOpenConns(12)
-	conn.SetMaxIdleConns(4)
+    {{if .Distributed}}
+    if maxOpen<2||maxOpen>128{_ = conn.Close();return nil,errors.New("set HATCH_DB_MAX_OPEN to 2 through 128")}
+    conn.SetMaxOpenConns(maxOpen)
+    conn.SetMaxIdleConns(min(2,maxOpen))
+    {{else}}
+    conn.SetMaxOpenConns(12)
+    conn.SetMaxIdleConns(4)
+    {{end}}
 	conn.SetConnMaxLifetime(4 * time.Minute)
 	{{end}}
 	if err = conn.PingContext(ctx); err != nil {
@@ -84,18 +91,36 @@ func Open(parent context.Context, address string) (*Database, error) {
 		return nil, errors.New("cannot reach {{.DB}}, check DATABASE_URL and start local dependencies")
 	}
 	// Bootstrap is idempotent. Put future schema changes in versioned migrations.
-	for _, ddl := range []string{
+	{{if .Distributed}}
+ tx,err:=postgres.BeginWrite(ctx,conn,sql.LevelDefault)
+ if err!=nil{_ = conn.Close();return nil,err}
+ defer func(){_=tx.Rollback()}()
+ if _,err=tx.ExecContext(ctx,"SELECT pg_advisory_xact_lock(1742026115)");err!=nil{
+  _=tx.Rollback();_=conn.Close();return nil,errors.New("could not lock application schema")
+ }
+ {{end}}
+ for _, ddl := range []string{
 		`CREATE TABLE IF NOT EXISTS hatch_receipts (
     id VARCHAR(128) PRIMARY KEY,
     data {{if .PQ}}BYTEA{{else if .MySQL}}MEDIUMBLOB{{else}}BLOB{{end}} NOT NULL
   )`,
-		`CREATE TABLE IF NOT EXISTS hatch_outbox (
+		{{if not .Distributed}}
+ `CREATE TABLE IF NOT EXISTS hatch_outbox (
     id VARCHAR(128) PRIMARY KEY,
     event_type TEXT NOT NULL,
     payload {{if .PQ}}BYTEA{{else if .MySQL}}MEDIUMBLOB{{else}}BLOB{{end}} NOT NULL,
     created_ms BIGINT NOT NULL
   )`,
-		`CREATE TABLE IF NOT EXISTS hatch_records (
+		{{end}}
+ {{if and .Distributed .Orders}}
+ `CREATE TABLE IF NOT EXISTS hatch_sales (
+  sku VARCHAR(80) PRIMARY KEY,
+  orders BIGINT NOT NULL,
+  units BIGINT NOT NULL,
+  cents BIGINT NOT NULL
+ )`,
+ {{end}}
+ `CREATE TABLE IF NOT EXISTS hatch_records (
     collection VARCHAR(100) NOT NULL,
     id VARCHAR(128) {{if .MySQL}}CHARACTER SET ascii COLLATE ascii_bin {{end}}NOT NULL,
     revision BIGINT NOT NULL,
@@ -103,24 +128,55 @@ func Open(parent context.Context, address string) (*Database, error) {
     PRIMARY KEY (collection,id)
   )`,
 	} {
-		if _, err = conn.ExecContext(ctx, ddl); err != nil {
+		if _, err = {{if .Distributed}}tx{{else}}conn{{end}}.ExecContext(ctx, ddl); err != nil {
+   {{if .Distributed}}_=tx.Rollback(){{end}}
 			_ = conn.Close()
 			return nil, errors.New("could not initialize {{.DB}} schema, check database permissions")
 		}
 	}
-	return &Database{conn}, nil
+	{{if .Distributed}}
+ if err=tx.Commit();err!=nil{_=conn.Close();return nil,errors.New("could not commit application schema")}
+ {{end}}
+ return &Database{conn}, nil
 }
 
-func (db *Database) Ping(ctx context.Context) error { return db.PingContext(ctx) }
+{{if .Distributed}}
+// Statements joins the transaction supplied by Protoflow to a worker or
+// idempotent API request. Reads outside either boundary use the ordinary pool.
+func(db *Database)Statements(ctx context.Context)postgres.SQL{
+ if tx,ok:=postgres.Tx(ctx);ok{return tx}
+ return db.DB
+}
+{{end}}
+
+func (db *Database) Ping(ctx context.Context) error { {{if .Distributed}}return postgres.CheckWritable(ctx,db.DB){{else}}return db.PingContext(ctx){{end}} }
 
 func (db *Database) Save(ctx context.Context, r usecase.Receipt) error {
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, Bind(`INSERT INTO hatch_receipts(id,data) VALUES(?,?)
+	{{if .Distributed}}
+ // Keep the receipt and the non-idempotent sales increment in one unit.
+ tx,ok:=postgres.Tx(ctx)
+ if !ok{return errors.New("receipt writes require a Protoflow transaction")}
+ var saved int
+ {{if .Orders}}
+ if r.State=="priced"{
+  if err:=usecase.ValidatePriced(r);err!=nil{return err}
+ if err=tx.QueryRowContext(ctx,`INSERT INTO hatch_sales(sku,orders,units,cents) VALUES($1,1,$2,$3)
+ ON CONFLICT(sku) DO UPDATE SET orders=hatch_sales.orders+1,
+ units=hatch_sales.units+excluded.units, cents=hatch_sales.cents+excluded.cents RETURNING 1`,r.SKU,r.Quantity,r.TotalCents).Scan(&saved);err!=nil{return err}
+ }
+ {{end}}
+ // A different delivery for the same business ID must roll back, never
+ // increment sales twice or silently overwrite the original receipt.
+ err=tx.QueryRowContext(ctx,"INSERT INTO hatch_receipts(id,data) VALUES($1,$2) RETURNING 1",r.ID,data).Scan(&saved)
+ {{else}}
+ _, err = db.ExecContext(ctx, Bind(`INSERT INTO hatch_receipts(id,data) VALUES(?,?)
  {{if .MySQL}}ON DUPLICATE KEY UPDATE data=?{{else}}ON CONFLICT(id) DO UPDATE SET data=excluded.data{{end}}`), r.ID, data{{if .MySQL}}, data{{end}})
-	return err
+	{{end}}
+ return err
 }
 
 func (db *Database) Lookup(ctx context.Context, id string) (usecase.Receipt, bool, error) {
@@ -136,8 +192,10 @@ func (db *Database) Lookup(ctx context.Context, id string) (usecase.Receipt, boo
 	return receipt, err == nil, err
 }
 
+{{if not .Distributed}}
 func (db *Database) StoreOutgoingMessage(ctx context.Context, eventType, id, payload string) error {
 	_, err := db.ExecContext(ctx, Bind(`INSERT INTO hatch_outbox(id,event_type,payload,created_ms) VALUES(?,?,?,?)
  {{if .MySQL}}ON DUPLICATE KEY UPDATE id=id{{else}}ON CONFLICT(id) DO NOTHING{{end}}`), id, eventType, []byte(payload), time.Now().UnixMilli())
-	return err
+ return err
 }
+{{end}}

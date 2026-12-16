@@ -64,7 +64,11 @@ var guideLinks = regexp.MustCompile(`\]\(([^)]+)\)`)
 
 func checkGeneratedGuides(t *testing.T, files Files) {
 	t.Helper()
-	for _, doc := range []string{"README.md", "CONTRIBUTING.md"} {
+	docs := []string{"README.md", "CONTRIBUTING.md"}
+	if _, ok := files[deployGuide]; ok {
+		docs = append(docs, deployGuide)
+	}
+	for _, doc := range docs {
 		raw := files[doc]
 		if len(raw) == 0 || bytes.Count(raw, []byte("```"))%2 != 0 || bytes.Contains(raw, []byte("{{.")) {
 			t.Errorf("empty or incomplete generated guide %s", doc)
@@ -78,7 +82,7 @@ func checkGeneratedGuides(t *testing.T, files Files) {
 			if link.IsAbs() || link.Path == "" {
 				continue
 			}
-			target := path.Clean(link.Path)
+			target := path.Join(path.Dir(doc), link.Path)
 			if _, ok := files[target]; ok {
 				continue
 			}

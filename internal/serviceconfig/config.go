@@ -22,6 +22,8 @@ import (
 )
 
 type Config struct {
+	AppPool                                                         int
+	Role                                                            string
 	APIToken                                                        string
 	BodyLimit                                                       int
 	DB, DatabaseURL, KV, KVURL                                      string
@@ -183,7 +185,21 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 	for _, key := range d.Secrets {
 		required(key)
 	}
-	if d.Auth {
+	if d.Distributed {
+		c.Role = get("HATCH_ROLE", "all")
+		if flag := get("HATCH_API_TLS", ""); flag != "" && flag != "0" && (flag != "1" || !d.API || c.Role == "worker") {
+			problem("HATCH_API_TLS", "use 1 on an API replica with the mounted TLS Secret, or leave unset")
+		}
+		if flag := get("HATCH_IN_CLUSTER", ""); flag != "" && flag != "0" && flag != "1" {
+			problem("HATCH_IN_CLUSTER", "use 1 on Kubernetes or leave unset")
+		}
+		c.AppPool = integer("HATCH_DB_MAX_OPEN", 3, 2, 128)
+		c.Protoflow.PostgresMaxOpenConns = integer("PROTOFLOW_POSTGRES_MAX_OPEN", 5, 3, 128)
+		if !slices.Contains([]string{"api", "worker", "all"}, c.Role) || (c.Role == "api" && !d.API) {
+			problem("HATCH_ROLE", "choose all, worker or api with a generated HTTP API")
+		}
+	}
+	if d.Auth && c.Role != "worker" {
 		c.APIToken = get("HATCH_API_TOKEN", "")
 		if ok, _ := regexp.MatchString(`^[A-Za-z0-9._~-]{32,512}$`, c.APIToken); !ok {
 			problem("HATCH_API_TOKEN", "use a 32–512 character URL-safe token or run hatch setup")
@@ -203,14 +219,18 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 	p := &c.Protoflow
 	p.PubSubSystem = get("PUB_SUB_SYSTEM", d.Transport)
 	defaultPoison := "messages-poison"
-	if d.Operations == "replay" {
+	if d.Operations == "replay" || d.Distributed {
 		defaultPoison = ""
 	}
 	p.PoisonQueue = get("POISON_QUEUE", defaultPoison)
 	if d.CommandTopic != "" && p.PoisonQueue == d.CommandTopic {
 		problem("POISON_QUEUE", "choose a separate topic for failed messages, the command topic is reserved")
 	}
-	p.RetryMaxRetries = integer("PROTOFLOW_RETRY_MAX_RETRIES", 5, 0, 1000)
+	retries := 5
+	if d.Distributed {
+		retries = 0
+	}
+	p.RetryMaxRetries = integer("PROTOFLOW_RETRY_MAX_RETRIES", retries, 0, 1000)
 	p.RetryInitialInterval = duration("PROTOFLOW_RETRY_INITIAL_INTERVAL", time.Second)
 	p.RetryMaxInterval = duration("PROTOFLOW_RETRY_MAX_INTERVAL", 16*time.Second)
 	if p.RetryInitialInterval > p.RetryMaxInterval {
@@ -235,7 +255,7 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 	if p.WebUIEnabled {
 		listen("WEBUI_PORT", p.WebUIPort)
 		if d.Operations == "read" || d.Operations == "replay" {
-			c.readOperations(d.Operations == "replay", problem)
+			c.readOperations(d.Operations == "replay" && !(d.Distributed && d.API && c.Role == "worker"), problem)
 		} else if d.Operations != "" && d.Operations != "off" {
 			problem("operations", "choose off, read or replay")
 		}
@@ -273,8 +293,13 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 		checkURL("RABBITMQ_URL", p.RabbitMQURL, "amqp", "amqps")
 	case "postgres":
 		p.PostgresURL = get("POSTGRES_URL", "")
+		if d.Distributed {
+			p.PostgresURL = get("DATABASE_URL", "")
+		}
 		p.SQLMaxDeliver = integer("PROTOFLOW_SQL_MAX_DELIVER", 4, 1, 16)
-		checkURL("POSTGRES_URL", p.PostgresURL, "postgres", "postgresql")
+		if !d.Distributed {
+			checkURL("POSTGRES_URL", p.PostgresURL, "postgres", "postgresql")
+		}
 	case "kafka":
 		p.KafkaBrokers = strings.FieldsFunc(required("KAFKA_BROKERS"), func(r rune) bool { return r == ' ' || r == ',' })
 		for _, broker := range p.KafkaBrokers {
@@ -480,8 +505,87 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 	if u, e := url.Parse(c.MongoURL); e == nil && u.User == nil && local(u, "mongo") && c.MongoUser == "" && c.MongoPassword == "" && get("HATCH_DB_PASSWORD", "") != "" {
 		c.MongoUser, c.MongoPassword = "hatch", get("HATCH_DB_PASSWORD", "")
 	}
+	if d.Distributed {
+		c.validateReplicas(problem)
+	}
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
 	return c, p.Validate()
+}
+
+// ValidateRecipient is shared by the offline cluster check and the worker.
+// Reject ambiguous URLs and credentials that net/http cannot send. Do not
+// include the endpoint, token, or URL parser details in a diagnostic.
+func ValidateRecipient(endpoint, bearer string) (*url.URL, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Opaque != "" || strings.ContainsAny(endpoint, "?#") {
+		return nil, errors.New("configure an HTTPS recipient in HATCH_DELIVERY_URL without credentials, query or fragment")
+	}
+	if port := u.Port(); port != "" {
+		if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+			return nil, errors.New("HATCH_DELIVERY_URL needs a valid HTTPS port")
+		}
+	}
+	if !recipientToken.MatchString(bearer) {
+		return nil, errors.New("HATCH_DELIVERY_TOKEN needs a single bearer value")
+	}
+	return u, nil
+}
+
+var recipientToken = regexp.MustCompile("^[A-Za-z0-9._~+/-]+=*$")
+
+// In distributed services SQL statements, duplicate detection and the queue
+// share one connection string. A second URL could split the commit.
+func (c *Config) validateReplicas(problem func(string, string)) {
+	p := &c.Protoflow
+	if p.PubSubSystem != "postgres" || c.DB != "postgres" {
+		problem("PUB_SUB_SYSTEM", "replaceable workers require PostgreSQL for both data and messages")
+	}
+	if c.Value("POSTGRES_URL", "") != "" {
+		problem("POSTGRES_URL", "unset this second connection. Use only DATABASE_URL for transactional workers")
+	}
+	if p.PoisonQueue != "" {
+		problem("POISON_QUEUE", "leave empty for transactional SQL dead letters")
+	}
+	if !p.MetricsEnabled {
+		problem("METRICS_ENABLED", "the internal probe listener is required for replicas")
+	}
+	cluster := c.Value("HATCH_IN_CLUSTER", "") == "1"
+	if cluster && c.Role == "all" {
+		problem("HATCH_ROLE", "run separate api and worker roles in Kubernetes")
+	}
+	u, err := url.Parse(c.DatabaseURL)
+	if err != nil || u.Hostname() == "" {
+		return
+	}
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		problem("DATABASE_URL", "invalid PostgreSQL options")
+		return
+	}
+	local := slices.Contains([]string{"127.0.0.1", "localhost", "::1"}, u.Hostname()) ||
+		(c.Value("HATCH_CONTAINER", "") == "1" && u.Hostname() == "database")
+	if cluster || !local {
+		if len(q["sslmode"]) != 1 || q.Get("sslmode") != "verify-full" {
+			problem("DATABASE_URL", "use sslmode=verify-full and a trusted server CA for an external database")
+		}
+	}
+	for _, k := range []string{"host", "hostaddr", "port", "dbname", "user", "password", "service"} {
+		if _, ok := q[k]; ok {
+			problem("DATABASE_URL", "specify the database and login in the URL, without connection overrides")
+			break
+		}
+	}
+	if q.Has("connect_timeout") {
+		secs, e := strconv.Atoi(q.Get("connect_timeout"))
+		if e != nil || secs < 1 || secs > 30 || len(q["connect_timeout"]) != 1 {
+			problem("DATABASE_URL", "choose one connect_timeout of 1 through 30 seconds")
+		}
+	} else {
+		q.Set("connect_timeout", "5")
+	}
+	u.RawQuery = q.Encode()
+	c.DatabaseURL = u.String()
+	p.PostgresURL = c.DatabaseURL
 }

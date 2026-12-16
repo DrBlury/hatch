@@ -19,7 +19,7 @@ func NewInitCmd() *cobra.Command {
 	var starter, transport, module, database, kv string
 	var from planSource
 	var tools, secrets []string
-	var auth, profile, scenario, operations string
+	var auth, profile, scenario, operations, target, scaling string
 	var opts scaffold.SetupOptions
 	var up, deps, dev bool
 	var interactive, dry, skip bool
@@ -27,10 +27,14 @@ func NewInitCmd() *cobra.Command {
 	var github githubOptions
 	cmd := &cobra.Command{
 		Use: "init [name]", Short: "Generate a standalone Go service",
-		Example: "  hatch init\n  hatch init warehouse --scenario inventory --profile backend --up\n  hatch init shop --profile backend --secret SESSION_KEY --up\n  hatch init billing --template pipeline --transport nats\n  hatch init orders --template orders --module example.com/shop/orders\n  hatch init staging --from ../shop/hatch.yaml --dry-run\n  hatch init staging --from shop.zip --sha256 \"$EXPECTED_SHA256\" --dry-run",
+		Example: "  hatch init\n  hatch init orders --target kubernetes\n  hatch init fulfill --template worker --target shared\n  hatch init warehouse --scenario inventory --profile backend --up\n  hatch init shop --profile backend --secret SESSION_KEY --up\n  hatch init billing --template pipeline --transport nats\n  hatch init orders --template orders --module example.com/shop/orders\n  hatch init staging --from ../shop/hatch.yaml --dry-run\n  hatch init staging --from shop.zip --sha256 \"$EXPECTED_SHA256\" --dry-run",
 		Args:    cobra.MaximumNArgs(1),
 	}
 	f := cmd.Flags()
+	f.StringVar(&target, "target", "", "Runtime target (local, shared, kubernetes). Shared and Kubernetes commit SQL writes and outputs together")
+	f.StringVar(&scaling, "scaling", "", "Worker scaling for Kubernetes (fixed, queue, idle). Queue and idle require KEDA")
+	complete(cmd, "target", scaffold.IDs(scaffold.Targets))
+	complete(cmd, "scaling", scaffold.IDs(scaffold.ScalingModes))
 	f.StringVar(&profile, "profile", "", "Infrastructure preset (local, backend, full). Defaults to the orders starter")
 	f.StringVar(&scenario, "scenario", "", "Generate a complete case with a command journal ("+strings.Join(scaffold.ScenarioNames(), ", ")+")")
 	complete(cmd, "scenario", scaffold.ScenarioNames())
@@ -81,6 +85,7 @@ func NewInitCmd() *cobra.Command {
 	complete(cmd, "kv", scaffold.IDs(scaffold.KeyValues))
 	complete(cmd, "tools", scaffold.IDs(scaffold.DeveloperTools))
 	cmd.MarkFlagsMutuallyExclusive("profile", "from")
+	cmd.MarkFlagsMutuallyExclusive("target", "profile")
 	cmd.MarkFlagsMutuallyExclusive("up", "deps", "dev")
 	cmd.MarkFlagsMutuallyExclusive("dev", "skip-tidy")
 	cmd.MarkFlagsMutuallyExclusive("up", "skip-tidy")
@@ -99,7 +104,7 @@ func NewInitCmd() *cobra.Command {
 		if err := expandOptions(&tools, &secrets, &opts.Ports, &opts.Settings); err != nil {
 			return err
 		}
-		if profile != "" && !f.Changed("template") {
+		if (profile != "" || target != "" && target != "local") && !f.Changed("template") {
 			starter = "orders"
 		}
 		p, err := scaffold.Preset(starter)
@@ -115,6 +120,21 @@ func NewInitCmd() *cobra.Command {
 			if err = p.ApplyProfile(profile); err != nil {
 				return err
 			}
+		}
+		if f.Changed("target") {
+			auto := p.Runtime.AutoPorts
+			if err = p.ApplyTarget(target); err != nil {
+				return err
+			}
+			if from.path != "" {
+				p.Runtime.AutoPorts = auto
+			}
+			if p.Distributed() && scenario != "" && !f.Changed("kv") {
+				p.KV = ""
+			}
+		}
+		if f.Changed("scaling") {
+			p.Scaling = scaling
 		}
 		if f.Changed("auth") {
 			p.Runtime.Auth = auth
@@ -190,6 +210,17 @@ func NewInitCmd() *cobra.Command {
 		if p.Tool("jaeger") && f.Changed("with-otel") && !p.WithOTEL {
 			return errors.New("--tools jaeger requires --with-otel")
 		}
+		if p.Distributed() && !f.Changed("with-api") && (p.WithKVAPI || p.WithInfraEndpoints || p.Bearer()) {
+			p.WithAPIWeaver = true
+		}
+		if p.Distributed() && p.WithAPIWeaver {
+			if !f.Changed("auth") && p.Runtime.Auth == "" {
+				p.Runtime.Auth = "bearer"
+			}
+			if !f.Changed("with-probes") {
+				p.WithInfraEndpoints = true
+			}
+		}
 		p.Resolve()
 		if p.Bearer() && !f.Changed("with-api") {
 			p.WithAPIWeaver = true
@@ -251,6 +282,13 @@ func createWithGitHub(cmd *cobra.Command, p scaffold.Project, dry, skip bool, la
 			kind = p.ScenarioInfo().Title
 		}
 		cmd.Printf("%s   /   %s   ·   %s\n", p.ProjectName, kind, p.Transport)
+	}
+	if p.Distributed() {
+		cmd.Println("  " + p.DeploymentSummary())
+		cmd.Println("  A single PostgreSQL transaction commits each handler's SQL and outgoing messages.")
+		if p.Kubernetes() {
+			cmd.Println("  deploy/README.md lists image, TLS and Secret requirements. No cluster is changed.")
+		}
 	}
 	if dry {
 		if baseline != nil {
@@ -326,6 +364,9 @@ func createWithGitHub(cmd *cobra.Command, p scaffold.Project, dry, skip bool, la
 		}
 		cmd.Println("\n" + ui.Heading(heading))
 		cmd.Println("  " + request)
+		if p.Distributed() && strings.Contains(request, " --key ") {
+			cmd.Println("  Repeat the same key and body to recover this result. Use a fresh key for a new write.")
+		}
 	}
 	if p.Scenario == "" && !p.Submissions() && !p.WithKVAPI && len(p.Resources) == 0 && len(p.Endpoints) == 0 && p.WithAPIWeaver {
 		cmd.Println("\n  Add a resource with hatch api add-resource Ticket --path /tickets --properties title:string:required")

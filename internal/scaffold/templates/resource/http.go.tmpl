@@ -172,8 +172,8 @@ func (c Collection) remove(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Mutation and notification run in sequence. Report a delivery failure without
-// pretending the stored mutation failed and prompting a duplicate retry.
+// A transactional API rolls back on Hatch-Event: failed. On other
+// deployments the mutation can already be durable, so report both outcomes.
 func (c Collection) notify(w http.ResponseWriter, r *http.Request, action string, record Record) {
 	if c.Topic == "" {
 		return

@@ -49,6 +49,13 @@ func SourcePath(name string) bool {
 		"ops/grafana/provisioning/dashboards/hatch.yml", "ops/grafana/provisioning/datasources/prometheus.yml":
 		return true
 	}
+	if name == "deploy/README.md" {
+		return true
+	}
+	if strings.HasPrefix(name, "deploy/helm/") {
+		info, err := fs.Stat(templates, "templates/helm/"+strings.TrimPrefix(name, "deploy/helm/"))
+		return err == nil && info.Mode().IsRegular()
+	}
 	dir, _, _ := strings.Cut(name, "/")
 	switch dir {
 	case "api":

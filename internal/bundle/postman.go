@@ -2,6 +2,8 @@ package bundle
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -24,7 +26,17 @@ func collection(p scaffold.Project, spec *openapi3.T, routes []scaffold.HTTPRout
 	items := make([]json.RawMessage, 0, len(routes))
 	total := 0
 	for _, r := range routes {
-		item, err := postmanItem(spec.Paths.Value(r.Path), r, vars)
+		suffix := ""
+		if p.Distributed() && !(p.Scenario != "" && r.OperationID == "submitCommand") {
+			// The admission scope is the service. Distinct operations cannot
+			// share the journal example's single key, even on different paths.
+			digest := sha256.Sum256([]byte(r.Method + " " + r.Path))
+			suffix = "_" + hex.EncodeToString(digest[:8])
+			if len(r.OperationID) <= 80 && fieldName.MatchString(r.OperationID) {
+				suffix = "_" + r.OperationID
+			}
+		}
+		item, err := postmanItem(spec.Paths.Value(r.Path), r, vars, suffix)
 		if err != nil {
 			return nil, err
 		}
@@ -49,7 +61,7 @@ var (
 	fieldName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 
-func postmanItem(path *openapi3.PathItem, route scaffold.HTTPRoute, vars map[string]string) ([]byte, error) {
+func postmanItem(path *openapi3.PathItem, route scaffold.HTTPRoute, vars map[string]string, suffix string) ([]byte, error) {
 	op := path.GetOperation(route.Method)
 	// Never allow an authored path to interpolate a Postman environment key.
 	if !strings.HasPrefix(route.Path, "/") || strings.ContainsAny(pathField.ReplaceAllString(route.Path, ""), "{}\r\n\\") {
@@ -60,7 +72,7 @@ func postmanItem(path *openapi3.PathItem, route scaffold.HTTPRoute, vars map[str
 		vars[key] = "sample"
 		return "{{" + key + "}}"
 	})
-	headers, query := requiredFields(path, op, vars)
+	headers, query := requiredFields(path, op, vars, suffix)
 	req := object{"method": route.Method, "url": address + query, "auth": object{"type": "noauth"}}
 	if route.Auth == "bearer" {
 		req["auth"] = object{"type": "bearer", "bearer": []object{{"key": "token", "value": "{{HATCH_API_TOKEN}}", "type": "string"}}}
@@ -81,7 +93,7 @@ func postmanItem(path *openapi3.PathItem, route scaffold.HTTPRoute, vars map[str
 	return json.Marshal(object{"name": route.Method + " " + route.Path, "request": req})
 }
 
-func requiredFields(path *openapi3.PathItem, op *openapi3.Operation, vars map[string]string) ([]object, string) {
+func requiredFields(path *openapi3.PathItem, op *openapi3.Operation, vars map[string]string, suffix string) ([]object, string) {
 	params := map[string]*openapi3.Parameter{}
 	for _, ref := range slices.Concat(path.Parameters, op.Parameters) {
 		if ref != nil && ref.Value != nil {
@@ -101,7 +113,7 @@ func requiredFields(path *openapi3.PathItem, op *openapi3.Operation, vars map[st
 			name := "header_" + p.Name
 			value := ""
 			if strings.EqualFold(p.Name, "Idempotency-Key") {
-				name, value = "idempotency_key", "sample-1"
+				name, value = "idempotency_key"+suffix, "sample-1"+suffix
 			}
 			vars[name] = value
 			headers = append(headers, object{"key": p.Name, "value": "{{" + name + "}}"})

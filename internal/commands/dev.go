@@ -150,6 +150,7 @@ func devExample(p scaffold.Project, c *serviceconfig.Config) *dev.Example {
 		return nil
 	}
 	api := &localAPI{
+		transactional: p.Distributed(), kv: p.WithKVAPI,
 		address: scaffold.LoopbackAddress(c.Protoflow.HTTPBindHost, c.ServerPort),
 		client:  http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}},
 	}

@@ -14,7 +14,7 @@ import (
 var templates embed.FS
 
 func (p Project) Defaults() serviceconfig.Defaults {
-	return serviceconfig.Defaults{Auth: p.Bearer(), Operations: p.Operations(), Secrets: p.Runtime.Secrets, Name: p.ProjectName, Transport: p.Transport, API: p.WithAPIWeaver, Database: p.Mongo(), DB: p.DB(), KV: p.KVName(), Mail: p.Tool("mailpit"), S3: p.Tool("s3"),
+	return serviceconfig.Defaults{Distributed: p.Distributed(), Auth: p.Bearer(), Operations: p.Operations(), Secrets: p.Runtime.Secrets, Name: p.ProjectName, Transport: p.Transport, API: p.WithAPIWeaver, Database: p.Mongo(), DB: p.DB(), KV: p.KVName(), Mail: p.Tool("mailpit"), S3: p.Tool("s3"),
 		CommandTopic: p.ScenarioTopic(), MinHTTPMessageBytes: p.MinHTTPMessageBytes(),
 		Metrics: p.MetricsEnabled, Dashboard: p.WebUIEnabled, Telemetry: p.WithOTEL, Simulator: p.WithSimulator}
 }
@@ -89,12 +89,23 @@ func (p Project) Render() (Files, error) {
 	if err != nil {
 		return nil, fmt.Errorf("event contract: %w", err)
 	}
+	if p.Kubernetes() {
+		if err = p.helmFiles(out); err != nil {
+			return nil, fmt.Errorf("Helm chart: %w", err)
+		}
+	}
 	out[Manifest], err = p.Encode()
 	return out, err
 }
 
 func (p Project) include(name string) bool {
 	switch {
+	case name == "deploy/README.md":
+		return p.Kubernetes()
+	case name == "internal/app/replicas.go", strings.HasPrefix(name, "internal/delivery/"):
+		return p.Distributed()
+	case name == "internal/server/idempotency.go" || name == "internal/server/idempotency_test.go":
+		return p.Distributed() && p.WithAPIWeaver
 	case strings.HasPrefix(name, "api/resources/scenario/"), name == "api/schemas/types/Operation.yml", name == "api/schemas/types/Projection.yml", name == "handlers/scenario.go", name == "internal/usecase/scenario.go", name == "internal/usecase/scenario_test.go", name == apiHandlers+"/scenario.go", name == "internal/domain/exercise_test.go":
 		return p.Scenario != ""
 	case name == "api/schemas/requests/OrderRequest.yml":

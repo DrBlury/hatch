@@ -6,7 +6,7 @@ services:
       - path: .env
         required: false
     init: true
-    stop_grace_period: 30s
+    stop_grace_period: {{if .Distributed}}60s{{else}}30s{{end}}
     environment:
       HATCH_CONTAINER: "1"
       APP_BIND_HOST: "0.0.0.0"
@@ -38,7 +38,7 @@ services:
       NATS_URL: nats://hatch@broker:4222
       {{- else if eq .Transport "rabbitmq"}}
       RABBITMQ_URL: amqp://hatch@broker:5672/
-      {{- else if eq .Transport "postgres"}}
+      {{- else if and (eq .Transport "postgres") (not .Distributed)}}
       POSTGRES_URL: postgres://protoflow@broker:5432/protoflow?sslmode=disable
       {{- else if eq .Transport "aws"}}
       AWS_ENDPOINT_URL: http://moto:5000
@@ -400,7 +400,7 @@ services:
       timeout: 5s
       retries: 20
 {{end}}
-{{- $durable := or (eq .Transport "postgres") (eq .Transport "rabbitmq") (eq .Transport "nats") (eq .Transport "nats-jetstream")}}
+{{- $durable := or (and (eq .Transport "postgres") (not .Distributed)) (eq .Transport "rabbitmq") (eq .Transport "nats") (eq .Transport "nats-jetstream")}}
 {{- if or .Mongo .DBServer .DataVolume .Redis (eq .KV "nats") (.Tool "s3") $durable}}
 volumes:
   {{- if $durable}}

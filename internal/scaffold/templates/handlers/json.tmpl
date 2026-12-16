@@ -3,6 +3,9 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+ {{if .DeliverHTTP}}"log/slog"
+ "errors"
+ "{{.DeliveryModule}}/internal/delivery"{{end}}
 
 	"github.com/drblury/protoflow"
 )
@@ -13,26 +16,49 @@ type {{.Name}}Input map[string]json.RawMessage
 type {{.Name}}Output map[string]json.RawMessage
 
 func Register{{.Name}}(svc *protoflow.Service) error {
-	return protoflow.{{if .Routed}}RegisterJSONRoutes(svc, {{.RouteLiteral}},{{else}}RegisterJSONHandler(svc,{{end}} protoflow.JSONHandlerRegistration[*{{.Name}}Input, *{{.Name}}Output]{
+	{{if .DeliverHTTP}}
+ handler:=handle{{.Name}}
+ if svc.PostgresTransactionsEnabled(){
+  active,err:=delivery.Enabled()
+  if err!=nil{return err}
+  if !active{
+   slog.Warn("HTTPS recipient not configured. Messages will stay pending.","topic","{{.Consume}}")
+   return nil
+  }
+ }else if svc.Conf!=nil&&svc.Conf.PubSubSystem=="channel"{
+  // hatch try uses an isolated channel. Never call a live recipient there.
+  handler=func(_ context.Context,_ protoflow.JSONMessageContext[*{{.Name}}Input])([]protoflow.JSONMessageOutput[*{{.Name}}Output],error){return nil,nil}
+ }else{
+  return errors.New("HTTPS delivery needs transactional PostgreSQL workers")
+ }
+ {{end}}
+ return protoflow.{{if .Routed}}RegisterJSONRoutes(svc, {{.RouteLiteral}},{{else}}RegisterJSONHandler(svc,{{end}} protoflow.JSONHandlerRegistration[*{{.Name}}Input, *{{.Name}}Output]{
 		Name: "{{.Lower}}", {{if not .Routed}}ConsumeQueue: "{{.Consume}}",{{end}}
 		{{if and .Publish (not .Routed)}}
 		PublishQueue: "{{.Publish}}",
 		{{end}}
-		Handler: handle{{.Name}},
+		Handler: {{if .DeliverHTTP}}handler{{else}}handle{{.Name}}{{end}},
 	})
 }
 
-func handle{{.Name}}({{if .Routed}}ctx{{else}}_{{end}} context.Context, evt protoflow.JSONMessageContext[*{{.Name}}Input]) ([]protoflow.JSONMessageOutput[*{{.Name}}Output], error) {
+func handle{{.Name}}(ctx context.Context, evt protoflow.JSONMessageContext[*{{.Name}}Input]) ([]protoflow.JSONMessageOutput[*{{.Name}}Output], error) {
 	if evt.Payload == nil || *evt.Payload == nil {
 		return nil, protoflow.ErrUnprocessable
 	}
-	evt.Logger.Info("Processed {{.Name}}", protoflow.LogFields{ {{if .Routed}}"topic": protoflow.InputTopic(ctx), {{end}}"fields": len(*evt.Payload)})
+ {{if .DeliverHTTP}}
+ // Review the outbound schema. The generated default sends the full JSON object.
+ // The receiving API must commit Idempotency-Key atomically with its effect.
+ _,err:=delivery.Configured(ctx,"hatch/https/post",evt.Payload)
+ return nil,err
+ {{else}}
+ evt.Logger.Info("Processed {{.Name}}", protoflow.LogFields{ {{if .Routed}}"topic": protoflow.InputTopic(ctx), {{end}}"fields": len(*evt.Payload)})
 	{{if .Publish}}
 	result := {{.Name}}Output(*evt.Payload)
 	return []protoflow.JSONMessageOutput[*{{.Name}}Output]{
 		{Message: &result},
 	}, nil
-	{{else}}
-	return nil, nil
-	{{end}}
+ {{else}}
+ return nil,nil
+ {{end}}
+ {{end}}
 }

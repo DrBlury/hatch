@@ -39,8 +39,11 @@ func buildHTTPServer(cfg *serviceconfig.Config, logic *usecase.AppLogic, info In
 	}
 	{{end}}
 	handler := apihandler.NewAPIHandler(logic, info, logger, cfg.Value("APP_SERVER_BASE_URL", ""), spec.MarshalJSON{{if and .WithInfraEndpoints (ne .Operations "off")}}, options...{{end}}).Routes()
-	{{if .WithOTEL}}
-	if cfg.Tracing || cfg.OTelMetrics {
+	{{if .Distributed}}
+ handler=server.IdempotentWrites(logic,cfg.BodyLimit,handler)
+ {{end}}
+ {{if .WithOTEL}}
+ if cfg.Tracing || cfg.OTelMetrics {
 		handler = otelhttp.NewHandler(handler, "HTTP")
 	}
 	{{end}}
@@ -122,8 +125,11 @@ func (w *apiWorker) serve(ctx context.Context, server *http.Server, listener net
 	if errors.Is(httpErr, http.ErrServerClosed) {
 		httpErr = nil
 	}
-	stopWorker()
-	if workerDone != nil {
+	{{if .Distributed}}
+ if workerDone!=nil&&w.Service.Conf.PubSubSystem=="postgres"{shutdownErr=errors.Join(shutdownErr,drain(w.Service))}
+ {{end}}
+ stopWorker()
+ if workerDone != nil {
 		workerErr = events.ShutdownError(<-workerDone)
 	} else if ctx.Err() != nil {
 		workerErr = events.ShutdownError(workerErr)

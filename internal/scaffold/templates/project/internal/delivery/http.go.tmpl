@@ -1,0 +1,98 @@
+// Package delivery sends one durable message to an idempotent HTTPS API.
+// Only use this in a dedicated transactional consumer, never the API admission.
+// The recipient must atomically store the key with the business change.
+package delivery
+
+import (
+ "bytes"
+ "context"
+ "crypto/tls"
+ "crypto/x509"
+ "encoding/json"
+ "errors"
+ "fmt"
+ "io"
+ "net/http"
+ "os"
+ "sync"
+ "time"
+
+ "{{.Module}}/internal/serviceconfig"
+ "github.com/drblury/protoflow/transport/postgres"
+)
+
+// A successful call indicates acceptance by the receiver. Async work may
+// still be pending. Hatch receivers also return their original submission ID.
+type Receipt struct {
+ SubmissionID string
+ Replayed bool
+}
+
+// Enabled checks the worker destination before accepting any work.
+// In development without a recipient, the shared queue holds the pending rows.
+// API replicas need the input contract but never subscribe to the topic.
+func Enabled()(bool,error){
+ if os.Getenv("HATCH_ROLE")=="api"{return true,nil}
+ target,token:=os.Getenv("HATCH_DELIVERY_URL"),os.Getenv("HATCH_DELIVERY_TOKEN")
+ if target=="" && token=="" && os.Getenv("HATCH_IN_CLUSTER")!="1" {return false,nil}
+ if _,err:=serviceconfig.ValidateRecipient(target,token);err!=nil{return false,err}
+ _,err:=recipient()
+ return err==nil,err
+}
+
+// Configured sends to the worker-only recipient configured at deployment.
+// Missing configuration fails the attempt. Never silently drop a delivery.
+func Configured(ctx context.Context,action string,body any)(Receipt,error){
+ return PostJSON(ctx,action,os.Getenv("HATCH_DELIVERY_URL"),os.Getenv("HATCH_DELIVERY_TOKEN"),body)
+}
+
+// A private CA is scoped to this recipient. Restart workers after rotation.
+var recipient=sync.OnceValues(func()(http.RoundTripper,error){
+ base,ok:=http.DefaultTransport.(*http.Transport)
+ if !ok{return nil,errors.New("expected the standard HTTP transport")}
+ transport:=base.Clone()
+ config:=&tls.Config{MinVersion:tls.VersionTLS12}
+ if file:=os.Getenv("HATCH_DELIVERY_CA_FILE");file!=""{
+  pem,err:=os.ReadFile(file)
+  roots:=x509.NewCertPool()
+  if err!=nil || !roots.AppendCertsFromPEM(pem){return nil,errors.New("could not load the recipient CA")}
+  config.RootCAs=roots
+ }
+ transport.TLSClientConfig=config
+ return transport,nil
+})
+
+// PostJSON uses the same key across delivery attempts. The action is a
+// constant identifying this service, tenant, recipient and operation.
+// Pass a configured destination and credential, never fields of an event.
+// Keep the body deterministic across retries and rolling upgrades.
+func PostJSON(ctx context.Context, action, endpoint, bearer string, body any) (Receipt,error){
+ key,err:=postgres.DeliveryKey(ctx,action)
+ if err!=nil{return Receipt{},err}
+ transport,err:=recipient()
+ if err!=nil{return Receipt{},err}
+ return send(ctx,endpoint,bearer,key,body,transport)
+}
+
+func send(ctx context.Context, endpoint, bearer, key string, body any, transport http.RoundTripper) (Receipt,error){
+ target,err:=serviceconfig.ValidateRecipient(endpoint,bearer)
+ if err!=nil{return Receipt{},err}
+ payload,err:=json.Marshal(body)
+ if err!=nil || len(payload)>1<<20{return Receipt{},errors.New("delivery must be valid JSON of at most 1 MiB")}
+ req,err:=http.NewRequestWithContext(ctx,http.MethodPost,target.String(),bytes.NewReader(payload))
+ if err!=nil{return Receipt{},errors.New("could not construct delivery request")}
+ req.Header.Set("Content-Type","application/json")
+ req.Header.Set("Authorization","Bearer "+bearer)
+ req.Header.Set("Idempotency-Key",key)
+ client:=http.Client{Transport:transport,Timeout:5*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
+ res,err:=client.Do(req)
+ if err!=nil{
+  if ctx.Err()!=nil{return Receipt{},ctx.Err()}
+  // Client errors can include the endpoint and provider-specific details.
+  return Receipt{},errors.New("delivery unconfirmed, retry with the original key")
+ }
+ defer res.Body.Close()
+ _,_=io.Copy(io.Discard,io.LimitReader(res.Body,64<<10))
+ if res.StatusCode<200 || res.StatusCode>=300{return Receipt{},fmt.Errorf("delivery returned HTTP %d",res.StatusCode)}
+ return Receipt{SubmissionID:res.Header.Get("Hatch-Submission-ID"),Replayed:res.Header.Get("Idempotency-Replayed")=="true"},nil
+}

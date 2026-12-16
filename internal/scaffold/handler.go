@@ -19,11 +19,12 @@ var identifier = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 var topic = regexp.MustCompile(`^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$`)
 
 type Handler struct {
-	Name      string `yaml:"name" json:"name"`
-	Type      string `yaml:"type" json:"type"`
-	Consume   string `yaml:"consume" json:"consume"`
-	Publish   string `yaml:"publish,omitempty" json:"publish,omitempty"`
-	ProtoType string `yaml:"proto_type,omitempty" json:"proto_type,omitempty"`
+	Name        string `yaml:"name" json:"name"`
+	Type        string `yaml:"type" json:"type"`
+	Consume     string `yaml:"consume" json:"consume"`
+	Publish     string `yaml:"publish,omitempty" json:"publish,omitempty"`
+	ProtoType   string `yaml:"proto_type,omitempty" json:"proto_type,omitempty"`
+	DeliverHTTP bool   `yaml:"deliver_http,omitempty" json:"deliver_http,omitempty"`
 }
 
 func ValidateIdentifier(name string) error {
@@ -38,6 +39,9 @@ func (h Handler) Validate() error {
 	}
 	if !slices.Contains(HandlerKinds, h.Type) {
 		return fmt.Errorf("unsupported handler type %q (choose %s)", h.Type, strings.Join(HandlerKinds, ", "))
+	}
+	if h.DeliverHTTP && (h.Type != "json" || h.Publish != "" || h.Routed()) {
+		return fmt.Errorf("HTTPS delivery needs one JSON input and no --publish. Forward a copy to a dedicated topic first")
 	}
 	if err := h.validateTopics(); err != nil {
 		return err
@@ -267,10 +271,18 @@ func (h Handler) Add(f Files) error {
 		}
 		binding = h.parcelBinding(module)
 	}
+	var deliveryModule string
+	if h.DeliverHTTP {
+		deliveryModule, err = f.deliveryModule()
+		if err != nil {
+			return err
+		}
+	}
 	args := struct {
 		Handler
-		Parcel bool
-	}{binding, h.ProtoType == ParcelType}
+		Parcel         bool
+		DeliveryModule string
+	}{binding, h.ProtoType == ParcelType, deliveryModule}
 	if err = f.render("handlers/"+goFile(h.Name, "handler"), tmpl, args); err != nil {
 		return err
 	}

@@ -1,0 +1,55 @@
+package delivery
+
+import (
+ "context"
+ "io"
+ "net/http"
+ "net/http/httptest"
+ "strings"
+ "sync/atomic"
+ "testing"
+)
+
+func TestRecipientContract(t *testing.T){
+ var calls atomic.Int32
+ recipient:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  calls.Add(1)
+  data,_:=io.ReadAll(r.Body)
+  if r.Method!="POST" || r.Header.Get("Idempotency-Key")!="stable" || r.Header.Get("Authorization")!="Bearer test"||
+    string(data)!=`{"quantity":7}`{t.Error("wrong delivery identity or body")}
+  switch r.URL.Path {
+   case "/redirect": http.Redirect(w,r,"/other",http.StatusTemporaryRedirect)
+   case "/reject":http.Error(w,"private details",http.StatusConflict)
+   case "/ok":w.Header().Set("Hatch-Submission-ID","one");w.Header().Set("Idempotency-Replayed","true");w.WriteHeader(http.StatusAccepted)
+   default:t.Error("followed a redirect")
+  }
+ }))
+ defer recipient.Close()
+ client:=recipient.Client()
+ body:=map[string]int{"quantity":7}
+ if _,err:=PostJSON(t.Context(),"reserve",recipient.URL,"test",body);err==nil{t.Fatal("delivery outside a transaction")}
+ for _,bad:=range []string{"http://recipient","/local","https://user:test@recipient","https://recipient?a=b","https://recipient#private"}{
+  if _,err:=send(t.Context(),bad,"test","stable",body,client.Transport);err==nil||!strings.Contains(err.Error(),"configure an HTTPS"){t.Error("unsafe destination")}
+ }
+ for _,path:=range []string{"/redirect","/reject"}{
+  if _,err:=send(t.Context(),recipient.URL+path,"test","stable",body,client.Transport);err==nil||strings.Contains(err.Error(),"private"){t.Error("unsafe failure handling")}
+ }
+ result,err:=send(t.Context(),recipient.URL+"/ok","test","stable",body,client.Transport)
+ if err!=nil||!result.Replayed||result.SubmissionID!="one"||calls.Load()!=3{t.Fatal("incorrect receipt",err)}
+ ctx,cancel:=context.WithCancel(t.Context());cancel()
+ if _,err:=send(ctx,recipient.URL,"test","stable",body,client.Transport);err==nil{t.Fatal("ignored cancellation")}
+}
+
+func TestReceiverActivation(t *testing.T){
+ for _,key:= range []string{"HATCH_ROLE","HATCH_DELIVERY_TOKEN","HATCH_DELIVERY_URL","HATCH_DELIVERY_CA_FILE","HATCH_IN_CLUSTER"}{t.Setenv(key,"")}
+ if ok,err:=Enabled();ok||err!=nil{t.Fatal("unconfigured development receiver must stay paused")}
+ t.Setenv("HATCH_IN_CLUSTER","1")
+ if ok,err:=Enabled();ok||err==nil{t.Fatal("worker missing recipient credentials")}
+ t.Setenv("HATCH_ROLE","api")
+ if ok,err:=Enabled();!ok||err!=nil{t.Fatal("publisher must still register the contract")}
+ t.Setenv("HATCH_ROLE","worker")
+ t.Setenv("HATCH_DELIVERY_URL","https://example.invalid/path")
+ if ok,err:=Enabled();ok||err==nil{t.Fatal("missing recipient token")}
+ t.Setenv("HATCH_DELIVERY_TOKEN","secret")
+ if ok,err:=Enabled();!ok||err!=nil{t.Fatal("expected valid configuration",err)}
+}

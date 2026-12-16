@@ -2,7 +2,9 @@
 
 {{.Description}}. This Go service uses [Protoflow](https://github.com/DrBlury/protoflow) with the **{{.Transport}}** transport. [hatch.yaml](hatch.yaml) records the starter and any subsequent additions made with [Hatch](https://github.com/DrBlury/hatch).
 
-## Start {{.ProjectName}}
+{{if .Distributed}}**{{.DeploymentSummary}}** · {{if .Kubernetes}}[Install and operate](deploy/README.md) · [Helm values](deploy/helm/values.yaml) · {{end}}[Delivery guarantees and limits](#replaceable-workers)
+
+{{end}}## Start {{.ProjectName}}
 
 Use Go 1.26 or newer and [Hatch](https://github.com/DrBlury/hatch#quick-start). {{if .HasServices}}Docker Compose v2 runs {{.DependencySummary}}. {{end}}{{if .CGO}}Install a C compiler and enable `CGO_ENABLED=1` for native SQLite builds.{{end}}
 
@@ -63,13 +65,13 @@ The handler consumes `{{.ScenarioTopic}}`. A single `hatch try` below starts wit
 
 In the running dev console, press `t` to review the request. `Enter` sends it once and `Esc` cancels. A POST or PUT can create or change data.{{if ne .Operations "off"}} If the request publishes a message, press `f` on the response to follow recent events with read access.{{end}}
 
-You can also run the command below in a second terminal in this folder. This sends a new request each time. `hatch request` reads the local application credential when needed.
+You can also run the command below in a second terminal in this folder. {{if and .Distributed (eq .FirstRequest.Method "POST")}}The example uses a fixed key. Repeat it to see the saved result, or change the key to create a new submission.{{else}}This sends a new request each time.{{end}} `hatch request` reads the local application credential when needed.
 
 ```sh
 {{.SampleRequest}}
 ```
 {{if .FirstRequest.WaitsForReceipt}}
-`--wait` submits once and reads the returned `Location` until the receipt is ready. The receipt’s `correlation_id` matches the first `X-Request-ID`. The read has its own request ID. If the wait expires, use the suggested `hatch receipt` command. It resumes the read and checks the original request ID without submitting again. {{if .Orders}}The sample order costs **3,897 cents**. A handler prices the order from `orders.created` and a second handler saves the receipt from `orders.priced`.{{else}}The handler reads `example.input` and emits `example.output` for storage.{{end}}
+`--wait` submits once and reads the returned `Location` until the receipt is ready. The receipt’s `correlation_id` matches the first `X-Request-ID`.{{if .Distributed}} Use `Hatch-Submission-ID` to recover this ID from a repeat submission.{{end}} The read has its own request ID. If the wait expires, use the suggested `hatch receipt` command. It resumes the read and checks the original request ID without submitting again. {{if .Orders}}The sample order costs **3,897 cents**. A handler prices the order from `orders.created` and a second handler saves the receipt from `orders.priced`.{{else}}The handler reads `example.input` and emits `example.output` for storage.{{end}}
 {{else if .Resources}}
 {{with index .Resources 0}}List the collection with `hatch request {{.Route}}`. {{end}}Collection routes accept POST and GET. Append `/{id}` for GET, PUT or DELETE. Send the quoted `ETag` from a read as `If-Match` to protect a subsequent change. A stale revision returns 412. List pages support `?limit=25&after=<cursor>`.
 {{end}}
@@ -81,7 +83,7 @@ You can also run the command below in a second terminal in this folder. This sen
 | --- | --- |
 {{range .}}| `{{.Path}}` | `{{.Publish}}` |
 {{end}}
-HTTP 202 confirms acceptance. Check processing separately.{{if ne $.Operations "off"}} Choose the request in **Live flow** to follow its deliveries.{{end}}
+HTTP 202 confirms acceptance. Check processing separately.{{if $.Distributed}} Send a unique `Idempotency-Key` and keep it for retries.{{end}}{{if ne $.Operations "off"}} Choose the request in **Live flow** to follow its deliveries.{{end}}
 {{end}}
 Run `hatch config` and open the API explorer at the printed address. Choose an operation, fill in your test data and send it once. In **Copy a client example**, choose Go, curl, Node.js or Python and save the file. To reuse your values for one export, check **Include request data** first. Inspect the file before running it.{{if .Bearer}} Set `HATCH_API_TOKEN` in your calling process. Keep the value out of the source file.{{end}} Store the caller outside the service module, especially if you run `go run request.go`.
 {{end}}
@@ -127,11 +129,11 @@ The table shows recipe ports. Check `hatch config` for ports allocated on this m
 
 {{if .WithInfraEndpoints}}After a publishing request or matched receipt, choose **Open Live flow** in the local API explorer. Check that the new tab shows **{{.ProjectName}}**. Your request will be selected after you unlock. The link includes its public request ID. For a remote service, open the configured dashboard directly.
 
-{{end}}Open **Live flow** on the dashboard. Unlock it with `PROTOFLOW_OPERATIONS_READ_TOKEN` from the private `.env`. Choose a recent request to see its timeline, filter by topic or enter a correlation ID. Up to 512 recent events are held in this process, without message bodies. The counters and `/api/handlers` are public on this listener.
+{{end}}Open **Live flow** on the dashboard. Unlock it with `PROTOFLOW_OPERATIONS_READ_TOKEN` from the private `.env`. Choose a recent request to see its timeline, filter by topic or enter a correlation ID. {{if .Distributed}}Search up to 512 matching events from a shared PostgreSQL window of approximately 65,536 activity rows. The instance field identifies the pod when configured. Activity contains metadata only. It can expire before an inbox record.{{else}}Up to 512 recent events are held in this process, without message bodies.{{end}} The counters and `/api/handlers` are public on this listener.
 {{if eq .Operations "replay"}}
 For **Dead letters**, choose a subscribed SQL topic. The read key can inspect the queue. Unlock with `PROTOFLOW_OPERATIONS_TOKEN` to review and requeue one entry. Resolve the cause first and keep handlers idempotent. Replay returns a message to the queue. Check its next outcome in Live flow.
 {{else if .SQLTransport}}
-The read key can inspect native SQL dead letters. A configured poison topic receives forwarded messages separately. Set `poison-queue=off` for native failure handling.
+The read key can inspect native SQL dead letters. {{if .Distributed}}Leave `POISON_QUEUE` empty. Generate with `--operations replay` to opt in to replay and its separate credential.{{else}}A configured poison topic receives forwarded messages separately. Set `poison-queue=off` for native failure handling.{{end}}
 {{end}}
 {{if .SQLTransport}}
 Run `hatch dlq` for counts or `hatch dlq -i` for the terminal console. Press `/` on the topic list to search every registered queue by correlation, message or queue ID. Press `Enter` to open a topic with that filter. Use `hatch dlq --correlation-id "$REQUEST_ID" --json` for matching counts. Press `t` on a delivery to follow the request.{{if eq .Operations "replay"}} After checking for partial writes, press `r` to review one replay. The shell command `hatch dlq replay <topic> <queue-id>` is a preview until you supply the reviewed revision with `--confirm`.{{end}} See the [queue guide](https://github.com/DrBlury/hatch/blob/main/docs/QUEUES.md).
@@ -140,10 +142,36 @@ Run `hatch trace <correlation-id>` here to see the same events in a terminal. Ad
 
 Rotate a key with `hatch secrets rotate PROTOFLOW_OPERATIONS_READ_TOKEN` and restart the service. Keep the token out of URLs and shared screenshots.
 {{end}}
-## Configuration and storage
+{{if .Distributed}}## Replaceable workers
 
-{{if .SQLTransport}}- `PROTOFLOW_RETRY_MAX_RETRIES` controls extra handler calls inside each delivery. `PROTOFLOW_SQL_MAX_DELIVER` includes the initial delivery and allows 1 through 16 SQL deliveries. Use `hatch config` to check both. Successful poison forwarding ends native retries. [Compare retry settings](https://github.com/DrBlury/hatch/blob/main/docs/SETUP.md#choose-how-often-work-can-run).
-{{end}}- Change transport settings, logging and retries in `.env`. {{if eq .Operations "replay"}}Leave `POISON_QUEUE` empty so failures reach the native queue.{{else}}Use `hatch setup --set poison-queue=events.failed` for a separate failure topic.{{end}} Keep credentials out of Git.
+Start with `HATCH_ROLE=all` for local development. Run {{if .WithAPIWeaver}}`api` for HTTP admission and a separate {{end}}`worker` process for each consumer replica. Supply the same `DATABASE_URL` for all replicas. Use `sslmode=verify-full` for external connections. Set `POD_NAME` to a non-sensitive instance name for activity. No local database or broker files need to survive a restart.
+
+{{if .WithAPIWeaver}}1. Authenticate first. For writes advertising `Idempotency-Key` in OpenAPI, use one distinct key per business request and repeat it for network retries. Reuse the exact URL, method, content type, preconditions and body. A different write returns 409. A replay returns the original result, `Idempotency-Replayed: true` and the original `Hatch-Submission-ID`. Use that ID to trace the submission, even when the new HTTP request ID differs. A new key can create a second order. The service assumes a single principal. Scope the key to the authenticated caller before adding tenants.{{if .Scenario}} Scoped commands use a separate durable journal and ordering rules in [CASE.md](CASE.md).{{end}}{{if .WithKVAPI}} Key-value writes use their own backend and have no SQL deduplication.{{end}}
+{{end}}1. Each transactional handler can run again after a failed attempt or an expired lease. Use the supplied context and `postgres.Tx(ctx)` from `github.com/drblury/protoflow/transport/postgres` for business changes. Return outgoing events through the handler. SQL changes, the inbox and all publishes commit together. The queue is the outbox. Independent connections, separate stores, logs, emails, payments and webhooks cannot roll back with these writes. Give external calls a stable downstream idempotency key and reconcile uncertain results.
+1. Keep input IDs stable on retries. The inbox records a topic and message identity, or a request scope and key, plus a fingerprint. Back up the entire database together. Losing the database, pruning the inbox or resending with another identity can admit duplicate work. Plan retention for the longest retry, replay and restore horizon. Protect cached responses as application data. No automatic inbox pruning runs.
+
+Use `HATCH_DB_MAX_OPEN` (3) and `PROTOFLOW_POSTGRES_MAX_OPEN` (5) to budget connections per replica. Monitor queue age, retained rows, retries and dead letters. On shutdown the service drains bounded in-flight work. After a sudden loss another worker can reclaim a message once its lease expires. Committed inputs skip the business handler on redelivery. Multiple workers can finish out of order. See [Protoflow transactions](https://github.com/DrBlury/protoflow/blob/main/docs/transactional-workers.md).
+
+{{if .Scenario}}### Ordered commands
+
+API replicas also relay the oldest waiting command in each scope. Inserting that work and marking it dispatched are a single transaction. Workers can be offline. A business rejection is a completed decision. A technical failure can become a dead letter, blocking that scope until the original message is recovered. Other scopes can progress. Keep the command log, queue, decisions and snapshots together. See [the journal guide](https://github.com/DrBlury/protoflow/blob/main/docs/command-journal.md#run-replaceable-workers).
+
+{{end}}### Deliver to an external API
+
+{{if .SendsHTTP}}This service sends {{range .Handlers}}{{if .DeliverHTTP}}`{{.Consume}}` {{end}}{{end}}to one configured HTTPS destination.{{else}}If your recipient can deduplicate requests, add a dedicated input with `hatch add Notify --consume shipping.notify --deliver-http`. Publish to that topic in the transaction that creates the work.{{end}} Use one JSON input with no output topics. The default [delivery adapter](internal/delivery/http.go) sends the full JSON object, up to 1 MiB, via POST. Review the fields before enabling delivery. It requires HTTPS, rejects redirects, times out after five seconds and accepts a 2xx response. A 202 can mean the recipient still has work to do.
+
+- Configure `HATCH_DELIVERY_URL` (fixed HTTPS URL without user info, query or fragment) and `HATCH_DELIVERY_TOKEN` (raw bearer value) in the **worker process environment**. Use `HATCH_DELIVERY_CA_FILE` for a private CA. Restart workers after rotation. All generated deliveries share this recipient. Use `delivery.PostJSON` and a distinct, stable action name for custom destinations.
+- With both settings absent during development, generated deliveries stay queued. `hatch try` simulates that step without contacting the recipient. Custom handlers can still make external calls. {{if .Kubernetes}}In Kubernetes the chart requires a separate worker Secret when you add a delivery. Prepare it with `hatch cluster --for recipient --init FILE` and follow the [installation guide](deploy/README.md).{{end}}
+- A crash after the remote commit can cause another POST. The receiver must save the same `Idempotency-Key` and its effect atomically, retain both for the entire replay horizon and return success for a repeated identical request. Keep the action, target and serialized body stable across attempts. If the receiver cannot do this, reconcile uncertain outcomes manually before retrying.
+
+{{if .Kubernetes}}### Deploy this build
+
+Run `hatch cluster` to list required credentials without printing their values. Use `hatch cluster --init FILE` outside this service, fill in missing provider values, then run `hatch cluster --check FILE`. Neither command contacts the cluster. Follow [deploy/README.md](deploy/README.md) to prepare PostgreSQL, build the image, install the chart{{if .ConsumerTopics}}, verify the workers and optionally configure KEDA{{end}}. Helm does not provision infrastructure providers. Compose and `.env` are for development.
+
+{{end}}{{end}}## Configuration and storage
+
+{{if .SQLTransport}}- `PROTOFLOW_RETRY_MAX_RETRIES` controls extra handler calls inside each delivery. `PROTOFLOW_SQL_MAX_DELIVER` includes the initial delivery and allows 1 through 16 SQL deliveries. Use `hatch config` to check both. {{if .Distributed}}Lease recovery and manual replay can add attempts.{{else}}Successful poison forwarding ends native retries.{{end}} [Compare retry settings](https://github.com/DrBlury/hatch/blob/main/docs/SETUP.md#choose-how-often-work-can-run).
+{{end}}- Change transport settings, logging and retries in `.env`. {{if or .Distributed (eq .Operations "replay")}}Leave `POISON_QUEUE` empty so failures reach the native queue.{{else}}Use `hatch setup --set poison-queue=events.failed` for a separate failure topic.{{end}} Keep credentials out of Git.
 {{if .WithAPIWeaver}}- For a local web frontend, run `hatch setup --set cors=http://localhost:5173` with the exact origin. Use `cors=off` to return to same-origin access.
 {{end -}}
 {{if eq .Transport "channel"}}- The in-process bus delivers to running subscribers. Queued work does not survive a restart.
@@ -152,6 +180,7 @@ Rotate a key with `hatch secrets rotate PROTOFLOW_OPERATIONS_READ_TOKEN` and res
 {{else if eq .Transport "http"}}- `HTTP_SERVER_ADDRESS` and `HTTP_PUBLISHER_URL` control the Protoflow HTTP transport on port {{.Port "broker"}}. Set a payload limit with `hatch setup --set message-limit=1048576`. It carries event payloads and metadata separately from any application API.
 {{else if eq .Transport "sqlite"}}- `SQLITE_FILE` selects the local queue database. The container stores it on the `data` volume.
 {{end}}{{if or (eq .DB "memory") (eq .DB "optional")}}- The in-memory backend keeps the latest 1,000 receipt IDs per process. Each collection accepts up to 1,000 records or 16 MiB of JSON. Restarting clears in-memory data.
+{{else if .Distributed}}- **PostgreSQL** stores application records, receipts{{if .Orders}}, additive sales totals in `hatch_sales`{{end}}, `protoflow.inbox`, `protoflow.messages` and native dead letters. {{if ne .Operations "off"}}The `protoflow.activity` window provides shared traces. {{end}}The [adapter](internal/database/sql.go) and Protoflow bootstrap tables at startup. Manage upgrades with migrations.
 {{else if .SQL}}- **{{.DB}}** stores records, receipts and outgoing messages. `DATABASE_URL` selects {{if eq .DB "sqlite"}}the SQLite file. The default is `records.db`. Keep this file separate from queue and key-value files.{{else}}the native database connection. The Compose service connects to `database` through the project network.{{end}}
 - [The SQL adapter](internal/database/sql.go) creates `hatch_records`, `hatch_receipts` and `hatch_outbox` on first use. Supply schema creation privileges and manage later changes with migrations.
 {{else if eq .DB "mongodb"}}- **MongoDB** is required. `MONGO_URL` and `MONGO_DB` configure document storage for receipts, outgoing messages and collections.

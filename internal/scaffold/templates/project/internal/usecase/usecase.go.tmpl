@@ -39,9 +39,13 @@ type Producer interface {
 	protoflow.JSONProducer
 	Ready(context.Context) error
 	WaitReady(context.Context) error
+ {{if .Distributed}}PostgresWritable(context.Context) error{{end}}
 }
 
 type AppLogic struct {
+ {{if .Distributed}}
+ Role,Instance string
+ {{end}}
  {{if .Scenario}}
  Commands *journal.Journal[domain.Command,domain.State]
  Preview io.Writer // only for the isolated event runner
@@ -85,6 +89,10 @@ func (a *AppLogic) Await(ctx context.Context) error {
 func (a *AppLogic) Ready(ctx context.Context) error {
  if a.Producer==nil { return errors.New("event service is not configured") }
  if err:=a.Producer.Ready(ctx);err!=nil {return err}
+ {{if .Distributed}}
+ // Queue and application pools can reconnect to different servers during failover.
+ if err:=a.Producer.PostgresWritable(ctx);err!=nil{return err}
+ {{end}}
  {{if .HasKV}}
  if err:=a.KV.Ping(ctx);err!=nil{return err}
  {{end}}

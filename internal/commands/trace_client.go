@@ -249,7 +249,7 @@ func (c *traceClient) valid(e traceEvent) bool {
 	if e.CorrelationID != c.id || e.At.IsZero() || e.DurationMS < 0 || e.DurationMS > float64(time.Duration(1<<63-1))/float64(time.Millisecond) {
 		return false
 	}
-	for _, s := range []string{e.Handler, e.Topic, e.MessageID} {
+	for _, s := range []string{e.Instance, e.Handler, e.Topic, e.MessageID} {
 		if !traceLabel.MatchString(s) || c.sensitive(s) {
 			return false
 		}

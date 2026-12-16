@@ -5,6 +5,27 @@ import (
 	"testing"
 )
 
+func TestPricedInput(t *testing.T) {
+ valid:=Receipt{ID:"first",State:"priced",SKU:"clay",Quantity:3,TotalCents:3897}
+ if err:=ValidatePriced(valid);err!=nil{t.Fatal(err)}
+ for _,change:=range []func(*Receipt){
+  func(r *Receipt){r.State="processed"},
+  func(r *Receipt){r.ID=strings.Repeat("x",129)},
+  func(r *Receipt){r.SKU=" "},
+  func(r *Receipt){r.SKU="a\x00b"},
+  func(r *Receipt){r.SKU=strings.Repeat("a",81)},
+  func(r *Receipt){r.Quantity=0},
+  func(r *Receipt){r.Quantity=-3},
+  func(r *Receipt){r.Quantity=10001;r.TotalCents=10001},
+  func(r *Receipt){r.TotalCents=3*100000001},
+  func(r *Receipt){r.TotalCents=3898},
+ }{
+  r:=valid
+  change(&r)
+  if ValidatePriced(r)==nil{t.Fatal("invalid priced receipt accepted")}
+ }
+}
+
 func TestPrice(t *testing.T) {
 	o := Order{ID: "first", SKU: "clay", Quantity: 3, UnitPriceCents: 1299}
 	r, err := Price(o)

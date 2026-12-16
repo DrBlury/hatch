@@ -55,6 +55,13 @@ func (a *localAPI) submission(reply localResponse, base string, allowLegacy bool
 	if err != nil {
 		return receiptRef{}, err
 	}
+	if a.transactional {
+		original := reply.header.Values("Hatch-Submission-ID")
+		if len(original) != 1 || !scaffold.ValidRequestID(original[0]) || a.display(original[0]) != original[0] {
+			return receiptRef{}, errors.New("missing or invalid Hatch-Submission-ID on the write")
+		}
+		ref.requestID = original[0]
+	}
 	return ref, nil
 }
 
