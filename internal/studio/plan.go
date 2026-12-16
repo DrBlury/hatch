@@ -66,6 +66,7 @@ type preview struct {
 	Permissions  bool                 `json:"permissions,omitempty"`
 	Sample       string               `json:"sample,omitempty"`
 	Request      string               `json:"request,omitempty"`
+	Body         string               `json:"body,omitempty"`
 	Issue        string               `json:"issue,omitempty"`
 	Invalid      string               `json:"invalid,omitempty"`
 	Review       string               `json:"review,omitempty"`
@@ -247,6 +248,7 @@ func (d draft) render(ctx context.Context, out *preview) (*render, error) {
 	}
 	out.CGO = p.CGO()
 	out.Sample, out.Request = p.SampleMessage(), p.SampleRequest()
+	out.Body = p.FirstRequest().Body
 	out.Secrets = p.Secrets()
 	out.Dependencies = p.Dependencies()
 	out.Recipe = string(files[scaffold.Manifest])

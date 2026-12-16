@@ -102,6 +102,7 @@ Run `hatch dev --deps` to start dependencies and the service together. If depend
 
 | Key | Action |
 | --- | --- |
+| `t` | Review a local test request when available |
 | `Tab` or `?` | Show configured local addresses and shortcuts |
 | `/` then `Enter` | Filter by log level, message or displayed fields |
 | `e` | Toggle warnings and errors |
@@ -115,6 +116,22 @@ Run `hatch dev --deps` to start dependencies and the service together. If depend
 The small activity graph counts incoming log lines. The dashboard linked in `hatch config` measures actual handler throughput. The address list reflects the latest build's configuration. Use `/readyz` on services with probes to check dependencies.
 
 Hatch builds a replacement binary before stopping the previous one. Failed compilation or configuration checks leave the last good process running. A startup failure after replacement appears in the log. Correct the problem and save, or press `r` to retry. In-memory data resets on a successful restart. On Windows the development runner terminates the child directly. Compose dependencies stay up until `hatch stack down`.
+
+### Test a request
+
+In an interactive `hatch dev` session, wait for **running**. Press `t` to review the address and a synthetic sample. Nothing is sent on opening. Use the arrow keys to finish reviewing a long body. Press `Esc` to cancel or `Enter` to send once. A POST or PUT can change real data and trigger application code. Each new submission requires a new review.
+
+![The development console shows a local POST and its JSON before asking whether to send](../assets/dev-request.png)
+
+Check the HTTP result. **201** means the service created a record. **202** means a submission was accepted. A write can succeed even if the caller times out, so check the service before sending again.
+
+**Follow the handlers.** If the response confirms publication and includes a request ID, a service with dashboard read access can offer `f`. Press it to watch recent activity for that ID for up to 15 seconds. Use `↑` and `↓` for a long list. When paused, `f` reads again without another submission. `Esc` returns to the HTTP result. Press it again for logs or use `Tab` for local addresses.
+
+![The sensor receiver publishes to reporting and archival handlers](../assets/dev-flow.png)
+
+The console contacts the local API and reads events with the separate reader credential. It displays the HTTP status, a recognized request ID and event metadata. Event history covers up to 512 observations across the running process and clears on restart. Check the actual record or receipt for the outcome. Use [Live flow or the trace command](TRACE.md) for a longer investigation.
+
+**Missing shortcut?** Look for `t` on the live screen, outside log search. Plain logs, a one-shot run, a build in progress, an occupied API address and services without a safe sample can leave it unavailable. Use the command in the generated README. A business scenario uses `hatch exercise`. A worker without HTTP uses `hatch try` in an isolated process.
 
 ## Scripts and accessibility
 

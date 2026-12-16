@@ -17,12 +17,13 @@ import (
 
 func requestCmd() *cobra.Command {
 	var data, match, key string
-	var headers, wait bool
+	var headers, wait, sample bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "request [method] </path>", Short: "Call the local API using its configured port and bearer token",
 		Args: cobra.RangeArgs(1, 2),
 		Example: `  hatch request /readyz
+  hatch request POST /orders --sample -i
   hatch request POST /orders --wait -i -d '{"sku":"clay","quantity":3,"unit_price_cents":1299}'
   hatch request POST /warehouses/east/commands --key demo-1 --wait -i -d '{"action":"receive","receipt_id":"IN-51","items":[{"sku":"HUB-4","quantity":20}]}'`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -50,11 +51,21 @@ func requestCmd() *cobra.Command {
 			if timeout <= 0 {
 				return errors.New("--timeout must be positive")
 			}
+			var body io.Reader
+			if sample {
+				if cmd.Flags().Changed("data") {
+					return errors.New("choose --sample or --data")
+				}
+				first := p.FirstRequest()
+				if first.Body == "" || first.Method != method || first.Path != path {
+					return errors.New("--sample only sends the generated example to its original method and path. Check your service README or supply --data")
+				}
+				body = strings.NewReader(first.Body)
+			}
 			api, err := projectAPI(cmd.Context(), dir, p)
 			if err != nil {
 				return err
 			}
-			var body io.Reader
 			if cmd.Flags().Changed("data") {
 				body = strings.NewReader(data)
 				if data == "-" {
@@ -94,6 +105,7 @@ func requestCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&data, "data", "d", "", "JSON body, or - to read from stdin")
+	cmd.Flags().BoolVar(&sample, "sample", false, "Send the synthetic body for the first request shown in the project README")
 	cmd.Flags().StringVar(&match, "if-match", "", "ETag for a conditional update")
 	cmd.Flags().StringVar(&key, "key", "", "Idempotency-Key for a scoped command, reuse only for the same submission")
 	cmd.Flags().BoolVarP(&headers, "include", "i", false, "Show status, request and submission IDs, replay, location, ETag, event and content type")

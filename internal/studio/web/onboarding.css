@@ -85,6 +85,26 @@
   border-radius: 10px;
   color: var(--quiet);
 }
+.q-start-from {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin-top: 8px;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.q-start-from .link {
+  padding-inline: 0;
+  min-height: 40px;
+}
+.q-start-from + .q-goals {
+  margin-top: 12px;
+}
+.q-editor .q-naming {
+  margin-top: 0;
+  margin-bottom: 16px;
+}
 .q-module {
   align-items: flex-start;
   gap: 11px;
@@ -227,6 +247,8 @@
   margin: 3px 0;
 }
 .q-limits summary {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-size: 12px;
   color: var(--quiet);
   width: fit-content;
@@ -400,6 +422,44 @@ details.q-limits[open] summary {
 }
 .q-file .label {
   margin-bottom: 0;
+}
+#q-try .label {
+  margin-top: 16px;
+  display: block;
+}
+#q-body {
+  resize: vertical;
+  min-height: 100px;
+  font: 14px/1.6 var(--mono);
+  overflow-wrap: anywhere;
+}
+.q-try-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+#q-feedback:not(:empty) {
+  font-size: 14px;
+  margin-top: 10px;
+  border-radius: 9px;
+  padding: 12px;
+  background: var(--wash);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#q-feedback ul {
+  margin: 0;
+  padding-left: 18px;
+}
+#q-feedback li + li {
+  margin-top: 6px;
+}
+.q-pass {
+  color: var(--good);
+}
+.q-revise {
+  color: var(--warn);
 }
 #q-source {
   resize: vertical;

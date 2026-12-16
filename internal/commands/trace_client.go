@@ -114,11 +114,7 @@ func newTraceClient(ctx context.Context, dir string, p scaffold.Project, values 
 	cfg = publishedConfig(ctx, dir, cfg)
 	client := &traceClient{
 		address: scaffold.LoopbackAddress(cfg.Protoflow.HTTPBindHost, port), id: id, token: token,
-		client: &http.Client{
-			Timeout:       4 * time.Second,
-			Transport:     &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 32 << 10},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+		client: dashboardHTTPClient(),
 	}
 	if p.Operations() == "replay" && operator != reader && operator != get("HATCH_API_TOKEN", "") && len(operator) >= 32 && len(operator) <= 256 && strings.IndexFunc(operator, func(r rune) bool { return r < 33 || r > 126 }) < 0 {
 		client.operator = operator
@@ -138,6 +134,14 @@ func newTraceClient(ctx context.Context, dir string, p scaffold.Project, values 
 		return nil, errors.New("use a non-secret request ID to look up a trace")
 	}
 	return client, nil
+}
+
+func dashboardHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout:       4 * time.Second,
+		Transport:     &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 32 << 10},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 func (c *traceClient) sensitive(s string) bool {

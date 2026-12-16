@@ -24,7 +24,7 @@ go install github.com/drblury/hatch/cmd/hatch@main
 hatch studio
 ```
 
-**Start with your own service.** Run Studio in the folder where you want the new module. Pick what your app needs and enter a name. Hatch shows the folder, route and next command before you create anything.
+**Already have an app?** Choose **Use my request** on the first screen. Paste a test JSON body, a literal cURL POST or open an OpenAPI file. Hatch suggests a separate webhook service. Review its name and fields, then expand **Check a JSON body** to try your own input in the tab.
 
 [![Hatch Studio with a webhook selected beside an existing Go module](assets/studio-start.png)](docs/STUDIO.md#start-with-your-own-service)
 
@@ -34,7 +34,9 @@ hatch studio
 | Process a POST in the background | Receive a webhook | Keep the default path or [reuse a request](docs/STUDIO.md#use-a-request-from-your-app) from JSON, a cURL POST or OpenAPI. |
 | Consume and forward events | Process messages | Enter one topic or several separated by commas. Each can receive JSON from a local HTTP client. |
 
-In local Studio choose **Review service** and **Create service**. Start `hatch dev` in the new folder. Studio shows the exact second command to send a request, plus links to the API explorer and Live flow when enabled. The generated folder is independent. A parent Go application stays in place. The handlers log and forward messages until you add your own behavior.
+In local Studio choose **Review service** and **Create service**. Start `hatch dev` in the new folder. When the [console](docs/CHARM_INTEGRATION.md#test-a-request) says **running**, press `t` to review a sample, then `Enter` to send it once. After a published message, press `f` to see the handlers for this request. The console uses the local keys for you.
+
+A parent Go application stays in place. The new webhook accepts JSON with HTTP 202. Clients expecting a calculated response still need their original endpoint. The handlers log and forward messages until you add your own behavior.
 
 The guide uses in-process events and needs no broker. Records use SQLite by default, which needs CGO and a C compiler. Turn off **Keep records after restart** for a memory-only trial. Choose **Full builder** for a shared transport, another database, multiple routes or local tools.
 
@@ -170,7 +172,7 @@ Open [`hatch dlq -i`](docs/QUEUES.md) inside a running SQL queue service. Press 
 
 [Try the recovery lab](docs/RECOVERY.md). Fail the stock branch while audit succeeds, restart the service and replay only the failed delivery. Check the original message and correlation IDs after recovery.
 
-Stop containers with `hatch down`. Your volumes stay intact. To work on Go code, run `hatch dev --deps`. Press `Tab` for local URLs, `/` to filter logs and `q` to stop. Save an edit to rebuild. A compile error leaves the previous service running.
+Stop containers with `hatch down`. Your volumes stay intact. To work on Go code, run `hatch dev --deps`. Press `t` to review an available request, `Tab` for local URLs, `/` to filter logs and `q` to stop. Save an edit to rebuild. A compile error leaves the previous service running.
 
 ## Share with a team
 

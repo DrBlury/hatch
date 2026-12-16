@@ -30,6 +30,14 @@ Work on a feature branch. Include a regression test for behavior changes and upd
 
 Keep the generator independent of the current working tree. Templates ship inside the CLI, including dotfiles. Format Go files with `gofmt` and exercise the rendered code. A template can parse successfully while producing Go that fails at build time. The [starter matrix](internal/scaffold/project_test.go) checks the APIWeaver dependency, the shared Protoflow version and relative links in both generated guides for every transport.
 
+## Test an existing client
+
+Start with a caller and a request that work outside Hatch. Include a request the caller expects to fail. [The browser journey](tests/browser/onboarding.js) opens a contract next to a [small Go application](tests/browser/testdata/caller.go). It checks the new service folder and verifies the parent files stay intact. Include another input shape when changing the importer. Cover the empty guide before loading a saved project.
+
+- Check **Use my request** from both entry points. Keep test values, secrets and source documents out of requests to Studio and out of generated files. Verify a cancel and an undo.
+- Compare **Check JSON** with the generated handler using the same body, including a missing field, a boundary value and one value outside the boundary. Match acceptance separately from the response schema. For example, a webhook can accept a quote request and return 202 even when the caller expects a 200 response with a price.
+- In the [dev console](docs/CHARM_INTEGRATION.md#test-a-request), check a cancel, a single send, repeated Enter and a rebuild. Follow a publication as a reader. Verify no new POST is made when refreshing events. Run [the browser tests](tests/browser/browser.test.js) against the offline and local editors.
+
 ## Change a contract
 
 1. Reproduce the problem with a small recipe in a temporary directory. Capture a regression in the layer that owns it. Exercise both the preview and the written project. A dry run must leave the tree untouched.

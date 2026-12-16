@@ -1053,7 +1053,7 @@ import { compareBundles } from "./compare.js";
       (p.cgo ? ", CGO and a C compiler" : "") +
       (dep ? " and Docker Compose" : "");
     const parent = fromParent
-      ? "Open each terminal in the folder where you launched Studio."
+      ? "Open a terminal in the folder where you launched Studio."
       : "Run these commands here in the project folder.";
     const hint = dep
       ? "Starts dependencies with Docker Compose. Use Ctrl+C to stop the service, then hatch down to stop the stack."
@@ -1066,16 +1066,26 @@ import { compareBundles } from "./compare.js";
       return `${intro}${code("1 · Test the handler", prep + p.sample, prefix + "sample")}
       <p class="hint">This runs your Go handler in a separate process with an in-memory queue. No running service is needed. The dashboard of a running service won’t receive this test.</p>
       ${code("2 · Start the service", cd + "hatch dev" + (dep ? " --deps" : ""), prefix + "start")}<p class="hint">${hint}</p>${localPages(p)}`;
-    const title = !p.request
-      ? "Find your local addresses"
-      : probe
-        ? "Check readiness"
-        : p.request === "hatch exercise"
-          ? "Run the business scenario"
-          : "Send your first request";
+    if (p.request?.startsWith("hatch request ")) {
+      const flow =
+        p.links?.dashboard?.endsWith("#stream") &&
+        p.request.startsWith("hatch request POST ");
+      return `${intro}${dev}
+      <div class="q-tip"><b>2 · Test in the same terminal</b>
+      <p>Once you see <b>running</b>, press <kbd>t</kbd> to review a sample. Press <kbd>Enter</kbd> to send it once or <kbd>Esc</kbd> to cancel.${key ? " Hatch reads your local API key." : ""}</p>
+      ${flow ? "<p>If the request publishes a message, look for <kbd>f</kbd> to follow the handlers. HTTP 202 confirms acceptance. Check the results before sending it again.</p>" : ""}</div>
+      <details class="q-extra"><summary>Use a second terminal instead</summary>
+      <p>Run this once while your service is running. This sends a new request each time.</p>
+      ${code(probe ? "Check readiness" : "Send a request", cd + p.request, prefix + "sample")}</details>
+      ${localPages(p)}`;
+    }
+    const title =
+      p.request === "hatch exercise"
+        ? "Run the business scenario"
+        : "Find your local addresses";
     return `${intro}${dev}
       ${code("2 · " + title, cd + (p.request || "hatch config"), prefix + "sample")}
-      <p class="hint">Use a second terminal once the service starts. ${key && p.request ? "Hatch reads the API key from .env for you." : ""}</p>
+      <p class="hint">Use a second terminal once the service starts.</p>
       ${localPages(p)}`;
   }
   function finish() {

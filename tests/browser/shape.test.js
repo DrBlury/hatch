@@ -4,8 +4,69 @@ import assert from "node:assert/strict";
 import {
   readShape,
   boundError,
+  checkBody,
   checkName,
 } from "../../internal/studio/web/blueprint.js";
+test("JSON checks explain the edited constraints without sharing pasted values", () => {
+  const shape = [
+    {
+      name: "name",
+      type: "string",
+      required: true,
+      nonblank: true,
+      min: "1",
+      max: "1",
+    },
+    { name: "count", type: "integer", required: true, min: "1", max: "3" },
+    { name: "codes", type: "array", required: false, min: "", max: "2" },
+    { name: "extra", type: "object", required: false, min: "", max: "" },
+  ];
+  const check = (v, limit = 1024) => checkBody(v, shape, limit).join(" ");
+  const ok = '{"name":"🍊","count":1,"codes":["x","y"],"extra":{}}';
+  assert.equal(check(ok), "");
+  assert.match(check(ok, new TextEncoder().encode(ok).length - 1), /bytes/);
+  assert.match(check('{"name":"\\u2002","count":3}'), /whitespace/);
+  assert.match(check('{"name":"éa","count":0}'), /at most 1.*at least 1/);
+  assert.match(check('{"count":3.4}'), /name is required.*count.*whole number/);
+  assert.match(check('{"count":1,"name":"X","codes":null}'), /Omit this field/);
+  assert.match(
+    check('{"count":1,"name":"X","codes":["x","y","z"]}'),
+    /at most 2/,
+  );
+  assert.match(check('{"name":"X","count":1,"extra":[]}'), /JSON object/i);
+  assert.match(check('{"name":"X","count":1,"count":3}'), /twice/);
+  assert.match(check('{"count":1} extra'), /JSON/);
+  const mismatch = check(
+    '{"key":"private-synthetic","api_token":"secret-value","<b>":"bad"}',
+  );
+  assert.match(mismatch, /3 unlisted/);
+  assert.doesNotMatch(mismatch, /secret-value|private-synthetic|api_token|<b>/);
+  assert.deepEqual(checkBody('{"reading":10}', null, 100), []);
+  assert.equal(checkBody("{}", null, 1).length, 1);
+});
+test("JSON body checks honor numbers, booleans and both 32-bit limits", () => {
+  const shape = ["number", "boolean", "int32", "uint32"].map((type) => ({
+    name: type,
+    type,
+    required: true,
+    min: "",
+    max: "",
+  }));
+  const check = (source) => checkBody(source, shape, 1048576);
+  assert.deepEqual(
+    check(
+      '{"number":0.4,"boolean":false,"int32":-2147483648,"uint32":4294967295}',
+    ),
+    [],
+  );
+  assert.equal(
+    check('{"number":1e999,"boolean":0,"int32":2147483648,"uint32":-1}').length,
+    4,
+  );
+  assert.match(check(" ".repeat(512 * 1024) + "{}")[0], /512/);
+  assert.match(check("[]")[0], /object/);
+});
+
 const build = (property, overrides = {}) =>
   JSON.stringify({
     openapi: "3.1.0",

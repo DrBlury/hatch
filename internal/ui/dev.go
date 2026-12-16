@@ -16,6 +16,9 @@ import (
 
 type devLine struct{ stamp, level, message string }
 type devScreen struct {
+	ctx                          context.Context
+	example                      *dev.Example
+	panel                        *requestPanel
 	title, info, state           string
 	links                        []dev.Link
 	showLinks                    bool
@@ -41,7 +44,7 @@ func Develop(parent context.Context, opts dev.Options, title, info string, still
 	done := make(chan error, 1)
 	restart := make(chan struct{}, 1)
 	opts.Restart = restart
-	program := &devScreen{title: title, info: info, width: 80, height: 24, state: "starting", events: stream, restart: restart, still: still || os.Getenv("HATCH_NO_MOTION") != ""}
+	program := &devScreen{ctx: ctx, title: title, info: info, width: 80, height: 24, state: "starting", events: stream, restart: restart, still: still || os.Getenv("HATCH_NO_MOTION") != ""}
 	go func() {
 		done <- dev.Run(ctx, opts, func(e dev.Event) {
 			select {
@@ -128,8 +131,20 @@ func (d *devScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch key := msg.(type) {
 	case tea.WindowSizeMsg:
 		d.width, d.height = key.Width, key.Height
+		if d.panel != nil {
+			d.panel.offset = 0
+		}
 	case devDone:
+		d.closeRequest()
 		return d, tea.Quit
+	case flowReply:
+		return d, d.updateFlow(key)
+	case requestResult:
+		if d.panel == key.panel && d.panel != nil {
+			d.panel.cancel = nil
+			d.panel.result = &key.result
+		}
+		return d, nil
 	case devTick:
 		d.phase++
 		if d.phase%5 == 0 {
@@ -139,7 +154,12 @@ func (d *devScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return d, d.tick()
 	case dev.Event:
 		if key.State != "" {
+			d.closeRequest()
+			d.example = nil
 			d.state = key.State
+			if key.State == "running" && key.Example != nil && key.Example.Send != nil {
+				d.example = key.Example
+			}
 			switch key.State {
 			case "running", "stopped":
 				d.links = key.Links
@@ -155,8 +175,19 @@ func (d *devScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return d, d.receive
 	case tea.KeyMsg:
 		k := key.String()
+		if key.Paste && !d.searching {
+			return d, nil
+		}
 		if k == "ctrl+c" {
+			d.closeRequest()
 			return d, tea.Quit
+		}
+		if d.panel != nil {
+			return d, d.requestKey(k)
+		}
+		if !d.searching && k == "t" && d.example != nil && d.state == "running" {
+			d.panel = &requestPanel{example: d.example}
+			return d, nil
 		}
 		if !d.searching && key.Type == tea.KeyRunes && len(key.Runes) > 1 && !key.Paste {
 			for _, r := range key.Runes {
@@ -206,6 +237,7 @@ func (d *devScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "q":
 			return d, tea.Quit
 		case "r":
+			d.example = nil
 			select {
 			case d.restart <- struct{}{}:
 			default:
@@ -250,6 +282,9 @@ func (d *devScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (d *devScreen) View() string {
+	if d.panel != nil {
+		return d.requestView()
+	}
 	if d.width < 24 || d.height < 10 {
 		return trim("Resize · q stops", max(1, d.width-1))
 	}
@@ -267,7 +302,7 @@ func (d *devScreen) View() string {
 		start := min(d.linkOffset, max(0, len(list)-n))
 		lines = append(lines, strong.Render("Local addresses"), "")
 		lines = append(lines, section(list[start:], w, n)...)
-		lines = append(lines, "", faint.Render(strings.Repeat("─", w)), muted.Render(trim("tab logs   ↑↓ scroll   r rebuild   q stop", w)))
+		lines = append(lines, "", faint.Render(strings.Repeat("─", w)), muted.Render(trim(d.requestHint("tab logs   ↑↓ scroll   r rebuild   q stop"), w)))
 		return "  " + strings.Join(lines, "\n  ")
 	}
 	data := d.filtered()
@@ -310,7 +345,7 @@ func (d *devScreen) View() string {
 	for len(lines) < n+5 {
 		lines = append(lines, "")
 	}
-	hint := "q stop   r rebuild   tab links   p pause   / find   e errors   c clear   ↑↓ scroll"
+	hint := d.requestHint("q stop   r rebuild   tab links   p pause   / find   e errors   c clear   ↑↓ scroll")
 	if d.paused != nil {
 		hint = strings.Replace(hint, "p pause", "p resume", 1)
 	}
@@ -319,6 +354,13 @@ func (d *devScreen) View() string {
 	}
 	lines = append(lines, "", faint.Render(strings.Repeat("─", w)), muted.Render(trim(hint, w)))
 	return "  " + strings.Join(lines, "\n  ")
+}
+
+func (d *devScreen) requestHint(hint string) string {
+	if d.example != nil {
+		return "t test request   " + hint
+	}
+	return hint
 }
 
 func (d *devScreen) linkLines() []string {
@@ -334,6 +376,9 @@ func (d *devScreen) linkLines() []string {
 		}
 	}
 	lines = append(lines, "", strong.Render("Console controls"), "")
+	if d.example != nil {
+		lines = append(lines, accent.Render(pad("t", 14))+"Review a local request before sending")
+	}
 	for _, shortcut := range [][2]string{
 		{"p or space", "Pause or resume the view"},
 		{"↑↓  PgUp", "Scroll through the last 500 lines"},

@@ -51,6 +51,10 @@ func (p Project) FirstDelivery() string {
 	return "Send a message from a publisher on the same transport to a topic in Overview. hatch try runs in a separate process."
 }
 
+// Keep pasted commands short enough for terminal input buffers. The console
+// and hatch request --sample can use the full bounded body directly.
+const inlineExampleLimit = 2048
+
 // SampleMessage and SampleRequest are used in both terminal output and the
 // project README. Show commands that work with the selected feature set.
 func (p Project) SampleMessage() string {
@@ -79,6 +83,9 @@ func (p Project) SampleMessage() string {
 			for _, e := range p.Endpoints {
 				if e.Publish == h.Inputs()[0] {
 					if data := p.sampleBody(e); data != "" {
+						if len(data) > inlineExampleLimit {
+							return ""
+						}
 						return fmt.Sprintf("hatch try %s --data '%s'", h.Inputs()[0], data)
 					}
 				}
@@ -93,28 +100,54 @@ func (p Project) SampleMessage() string {
 	return ""
 }
 
+// RequestExample is an application request with synthetic values. The console
+// sends these fields directly. Only the CLI hints need shell formatting.
+type RequestExample struct {
+	Method, Path, Body string
+	flags              string
+}
+
 func (p Project) SampleRequest() string {
-	switch {
-	case p.Scenario != "":
+	if p.Scenario != "" {
 		return "hatch exercise"
-	case !p.WithAPIWeaver:
+	}
+	r := p.FirstRequest()
+	if r.Method == "" {
 		return ""
+	}
+	if r.Method == "GET" {
+		return "hatch request " + r.Path
+	}
+	cmd := fmt.Sprintf("hatch request %s %s%s", r.Method, r.Path, r.flags)
+	if len(r.Body) > inlineExampleLimit {
+		return cmd + " --sample"
+	}
+	if r.Body != "" {
+		cmd += " --data '" + r.Body + "'"
+	}
+	return cmd
+}
+
+func (p Project) FirstRequest() RequestExample {
+	switch {
+	case p.Scenario != "" || !p.WithAPIWeaver:
+		return RequestExample{}
 	case p.Orders():
-		return `hatch request POST /orders --wait -i --data '{"sku":"clay","quantity":3,"unit_price_cents":1299}'`
+		return RequestExample{Method: "POST", Path: "/orders", flags: " --wait -i", Body: `{"sku":"clay","quantity":3,"unit_price_cents":1299}`}
 	case p.Examples():
-		return `hatch request POST /examples --wait -i --data '{"name":"hello"}'`
+		return RequestExample{Method: "POST", Path: "/examples", flags: " --wait -i", Body: `{"name":"hello"}`}
 	case p.WithKVAPI:
-		return `hatch request PUT /kv/greeting --include --data '{"value":"hello","ttl_seconds":60}'`
+		return RequestExample{Method: "PUT", Path: "/kv/greeting", flags: " --include", Body: `{"value":"hello","ttl_seconds":60}`}
 	case len(p.Resources) > 0:
 		if p.CatalogProducts() {
-			return `hatch request POST /products --data '{"sku":"clay","title":"Sculpting clay","price_cents":1299}'`
+			return RequestExample{Method: "POST", Path: "/products", Body: `{"sku":"clay","title":"Sculpting clay","price_cents":1299}`}
 		}
 		r := p.Resources[0]
 		if params, err := pathParams(r.Route()); err == nil && len(params) == 0 {
 			if data := exampleBody(Schema{Name: r.Name + "Input", Properties: r.Properties, Type: "requests"}); data != "" {
-				return fmt.Sprintf("hatch request POST %s -i --data '%s'", r.Route(), data)
+				return RequestExample{Method: "POST", Path: r.Route(), flags: " -i", Body: data}
 			}
-			return "hatch request " + r.Route()
+			return RequestExample{Method: "GET", Path: r.Route()}
 		}
 	}
 	// Prefer a real application endpoint to the readiness check. Never
@@ -132,31 +165,36 @@ func (p Project) SampleRequest() string {
 				continue
 			}
 			if method == "get" {
-				return "hatch request " + e.Path
+				return RequestExample{Method: "GET", Path: e.Path}
 			}
 			if !e.RequestBody {
-				return "hatch request POST " + e.Path + " -i"
+				return RequestExample{Method: "POST", Path: e.Path, flags: " -i"}
 			}
 			if data := p.sampleBody(e); data != "" {
-				return fmt.Sprintf("hatch request POST %s -i --data '%s'", e.Path, data)
+				return RequestExample{Method: "POST", Path: e.Path, flags: " -i", Body: data}
 			}
 		}
 	}
 	if p.WithInfraEndpoints {
-		return "hatch request /readyz"
+		return RequestExample{Method: "GET", Path: "/readyz"}
 	}
-	return ""
+	return RequestExample{}
 }
 
 // Use the schema generator's own bounded example. Never take sample values
 // from a pasted customer payload or substitute an untrusted free-form string.
 func exampleBody(s Schema) string {
+	// Bound work before expansion. A guided request has at most 32 fields,
+	// with text minimums capped at 1024 characters each.
+	if len(s.Properties) > 8192 {
+		return ""
+	}
 	example, err := s.generate(Files{})
 	if err != nil {
 		return ""
 	}
 	raw, err := json.Marshal(example)
-	if err != nil || len(raw) > 8192 || strings.ContainsAny(string(raw), "'\n\r") {
+	if err != nil || len(raw) > 64<<10 || strings.ContainsAny(string(raw), "'\n\r") {
 		return ""
 	}
 	return string(raw)

@@ -30,6 +30,33 @@ export async function guidedStart(p, click, ready, capture) {
       .then((s) => s.split("\n")[0]),
     "Save and edit records",
   );
+  // A newcomer can start with one real request, before naming the service.
+  // Undo must also restore the initial goal and empty folder field.
+  await choose("start-request");
+  await fill(
+    "q-source",
+    `curl https://example.invalid/v2/repairs --json '{"owner":"private-synthetic","urgent":false}'`,
+  );
+  await l("#q-inspect").click();
+  assert.match(await l("#q-shape").innerText(), /repairs-intake/);
+  await l("#q-use").click();
+  assert.equal(await value("q-name"), "repairs-intake");
+  assert.equal(await value("q-path"), "/v2/repairs");
+  assert.equal(await value("f-type-1"), "boolean");
+  await fill("q-name", "Service Desk");
+  assert.equal(
+    await l("#q-topics").getAttribute("placeholder"),
+    "service-desk.in",
+  );
+  await review();
+  assert.match(await l(".q-review").innerText(), /HTTP 202/);
+  assert.doesNotMatch(await l("#quick").innerText(), /private-synthetic/);
+  await choose("back");
+  await choose("restore");
+  assert.equal(await value("q-name"), "");
+  assert.ok(
+    await l('[data-quick="goal:records"][aria-pressed=true]').isVisible(),
+  );
   await choose("next");
   await l("#q-name:focus[aria-invalid=true]").waitFor();
   await fill("q-name", "../outside");
@@ -63,6 +90,7 @@ export async function guidedStart(p, click, ready, capture) {
   await choose("next");
   await l("#f-max-1:focus[aria-invalid=true]").waitFor();
   await fill("f-max-1", "10");
+  assert.match(await l('[data-row="1"] summary').innerText(), /3 to 10/);
   await l("#f-required-1").uncheck();
   await review();
   assert.match(await l("#quick pre").textContent(), /"level":3/);
@@ -248,7 +276,10 @@ export async function companion(p, dir, hatch, live, shot) {
   assert.equal(await value("f-min-1"), "2");
   assert.equal(await l("#f-required-2").isChecked(), false);
   await l("#q-extra summary").click();
+  assert.ok(await l("#f-nonblank-0").isHidden());
+  await l('[data-row="0"] summary').click();
   await l("#f-nonblank-0").check();
+  assert.match(await l('[data-row="0"] summary').innerText(), /nonblank/);
   await fill("q-limit", "16");
   await fill("q-module", "example.org/facilities/companion");
   await fill("q-topics", "repairs.queue");
@@ -257,6 +288,14 @@ export async function companion(p, dir, hatch, live, shot) {
   await review();
   assert.match(await l(".q-review").innerText(), /HTTP 200.*HTTP 202/);
   assert.match(await l(".q-review").innerText(), /16 KiB/);
+  await l("#q-try summary").click();
+  await fill("q-body", '{"machine":"private-synthetic","hours":1}');
+  await choose("check");
+  assert.match(await l("#q-feedback").innerText(), /hours.*at least 2/);
+  await choose("reset-body");
+  await choose("check");
+  assert.match(await l("#q-feedback").innerText(), /matches/);
+  await fill("q-body", '{"machine":"private-synthetic","hours":3}');
   assert.equal((await readdir(dir)).length, 3);
   const command = await l("#quick pre").textContent();
   assert.match(

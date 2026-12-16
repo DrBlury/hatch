@@ -43,7 +43,9 @@ Start `hatch dev` and open the [API explorer](http://localhost:8080/info/openapi
 
 The explorer reads the service's own [OpenAPI document](http://localhost:8080/info/openapi.json). It supports local requests, path parameters, JSON bodies, ETags, response inspection and copying or saving Go, curl, Python and Node.js requests with placeholders. Include actual request data only after reviewing it. No client assets are fetched from a CDN. Changes made from this page affect the running service.
 
-Press `Tab` in the development console to find the configured local addresses. Save a Go or API file to rebuild. A failed build leaves the previous process running. Use `q` to stop. If you have only Go installed, `go run .` starts the same module.
+For a long first request, use the method and path in your generated README with `--sample`. For example, `hatch request POST /orders --sample -i` sends the orders starter’s synthetic JSON once. The flag checks the current project’s first example and rejects a different method or path. Use `--data` for your own body.
+
+In a running [development console](CHARM_INTEGRATION.md#test-a-request), press `t` to review a sample and `Enter` to send it. Use `f` when offered to follow a published message. Press `Tab` to find the configured local addresses. Save a Go or API file to rebuild. A failed build leaves the previous process running. Use `q` to stop. If you have only Go installed, `go run .` starts the same module.
 
 ### Setup options
 

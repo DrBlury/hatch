@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,12 +16,33 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/drblury/hatch/internal/queues"
 )
 
 type Link struct{ Name, URL string }
 
+// Example is the synthetic request offered for this build only. Credentials
+// stay inside Send. Never include a response body or transport error in Outcome.
+type Example struct {
+	Method, Address, Path, Body string
+	Send                        func(context.Context) Outcome
+	Dashboard                   string
+	Read                        func(context.Context, string) ([]queues.Step, error)
+}
+type Outcome struct {
+	Code      int
+	RequestID string
+	Published bool
+}
+type Launch struct {
+	Links   []Link
+	Example *Example
+}
+
 type Event struct {
 	Links   []Link
+	Example *Example
 	State   string
 	Line    string
 	IsError bool
@@ -28,7 +50,7 @@ type Event struct {
 
 type Options struct {
 	Dir     string
-	Check   func() ([]Link, error)
+	Check   func() (Launch, error)
 	Restart <-chan struct{}
 	Watch   bool
 }
@@ -155,6 +177,47 @@ func launch(dir, binary string, emit func(Event)) (*process, error) {
 	return p, nil
 }
 
+func available(ctx context.Context, address string) bool {
+	var lc net.ListenConfig
+	listener, err := lc.Listen(ctx, "tcp", address)
+	if err != nil {
+		return false
+	}
+	return listener.Close() == nil
+}
+
+// An asynchronous submit can still be queued when the child exits. Keep
+// its key scoped to this process even before the UI sees the stop event.
+func (p *process) whileRunning(sample *Example) *Example {
+	if sample == nil || sample.Send == nil {
+		return nil
+	}
+	example := *sample
+	example.Send = func(ctx context.Context) Outcome {
+		select {
+		case <-p.done:
+			return Outcome{}
+		case <-ctx.Done():
+			return Outcome{}
+		default:
+			return sample.Send(ctx)
+		}
+	}
+	if sample.Read != nil {
+		example.Read = func(ctx context.Context, id string) ([]queues.Step, error) {
+			select {
+			case <-p.done:
+				return nil, errors.New("service stopped")
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			default:
+				return sample.Read(ctx, id)
+			}
+		}
+	}
+	return &example
+}
+
 func Run(ctx context.Context, o Options, send func(Event)) (result error) {
 	dir, err := os.MkdirTemp("", "hatch-dev-*")
 	if err != nil {
@@ -177,10 +240,10 @@ func Run(ctx context.Context, o Options, send func(Event)) (result error) {
 		} else {
 			state("building", "Compiling with the project's go.work")
 		}
-		var links []Link
+		var next Launch
 		if o.Check != nil {
 			var checkErr error
-			links, checkErr = o.Check()
+			next, checkErr = o.Check()
 			if checkErr != nil {
 				return checkErr
 			}
@@ -212,13 +275,20 @@ func Run(ctx context.Context, o Options, send func(Event)) (result error) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		// During a rebuild this check must happen after stopping the previous
+		// process. Never offer to send credentials to an occupied listener.
+		if next.Example != nil && !available(ctx, next.Example.Address) {
+			next.Example = nil
+		} else if sample := next.Example; sample != nil && sample.Read != nil && !available(ctx, sample.Dashboard) {
+			sample.Read = nil
+		}
 		current, err = launch(o.Dir, binary, emit)
 		if err != nil {
 			return err
 		}
 		generation++
 		done = current.done
-		emit(Event{State: "running", Line: fmt.Sprintf("Build %d   ·   %s   ·   PID %d", generation, time.Since(start).Round(time.Millisecond), current.cmd.Process.Pid), Links: links})
+		emit(Event{State: "running", Line: fmt.Sprintf("Build %d   ·   %s   ·   PID %d", generation, time.Since(start).Round(time.Millisecond), current.cmd.Process.Pid), Links: next.Links, Example: current.whileRunning(next.Example)})
 		return nil
 	}
 	var ticker *time.Ticker

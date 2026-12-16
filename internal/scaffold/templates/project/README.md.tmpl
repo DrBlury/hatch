@@ -59,7 +59,9 @@ The handler consumes `{{.ScenarioTopic}}`. A single `hatch try` below starts wit
 {{else if .SampleRequest}}
 ### Make a request
 
-In a second terminal in this service folder, run the command below. It calls your running service. A POST or PUT can create or change data. `hatch request` reads the local application credential when needed.
+In the running dev console, press `t` to review the request. `Enter` sends it once and `Esc` cancels. A POST or PUT can create or change data.{{if ne .Operations "off"}} If the request publishes a message, press `f` on the response to follow recent events with read access.{{end}}
+
+You can also run the command below in a second terminal in this folder. This sends a new request each time. `hatch request` reads the local application credential when needed.
 
 ```sh
 {{.SampleRequest}}

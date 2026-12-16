@@ -19,7 +19,7 @@ Run this from the directory where you want the new folder. Use **Hatch Studio** 
 go run github.com/drblury/hatch/cmd/hatch@main dev
 ```
 
-4. Copy the first request shown after download. Run it in a second terminal in the same directory once the service is ready. A successful record creation returns HTTP 201. For a webhook expect HTTP 202. Press `Tab` in the dev console for addresses and `q` to stop. If you disabled HTTP, the suggested `try` command runs in isolation.
+4. When you see **running**, press `t` to review a sample in that terminal. Press `Enter` to send it once or `Esc` to cancel. A successful record creation returns HTTP 201. For a webhook expect HTTP 202. Use `f` to [follow a publication](CHARM_INTEGRATION.md#test-a-request), `Tab` for addresses and `q` to stop. If the shortcut is missing, expand **Use a second terminal instead** after download. If you disabled HTTP, the suggested `try` command runs in isolation.
 
 The editor loads first. On a slow connection you can already choose fields and topics while the generator downloads. If you request a review early, wait for the preview or choose **Keep editing**. Your input stays in the current tab.
 
@@ -52,7 +52,7 @@ Look for `201 Created`, an ID and a revision. The list includes the record and i
 
 ### Use a request from your app
 
-Choose **Receive a webhook** and give the service a name. On **Choose fields**, click **Use my request**. Pick the input you already have.
+Choose **Use my request** on the first screen. The shortcut sets up a webhook. Hatch suggests a name from a short route segment such as `repairs-intake` for `/v2/repairs`. With a JSON body alone it suggests `incoming-events`. You can rename the service, change the route or choose **Back** and select **Save and edit records**. To start from a specific name and goal, choose **Use my request** on the fields screen instead.
 
 - Paste **one sample JSON object** from a test, with no confidential data. Use a representative value for each field. A JSON whole number becomes an integer. A decimal becomes a number. The guide marks example fields required at first. Uncheck optional ones. Enter the POST path you want, for example `/v2/repairs`.
 - Paste a **literal cURL POST** from a test. Strip credentials, custom headers and query parameters first. The importer takes the fixed path and the shape of one inline JSON body. It does not execute the command, expand variables, open referenced files or connect to its host. For example, `curl https://example.org/v2/repairs --json '{"machine":"Press 7","urgent":false}'` gives you `/v2/repairs`, a text field and a checkbox. If a command uses shell features, paste the JSON body instead.
@@ -61,6 +61,12 @@ Choose **Receive a webhook** and give the service a name. On **Choose fields**, 
 ![Field review for a POST operation from an existing OpenAPI file](../assets/studio-request.png)
 
 Choose **Use these fields**. Review the types and bounds and add or remove fields. **Undo** restores your previous list and path. In **Topics · HTTP limit · Go settings**, optionally enter a message topic and destinations such as `audit.write, schedule.check`. Each destination receives its own copy.
+
+**Try your input.** On **Review your service**, open **Check a JSON body**. Edit the synthetic body or paste one test record. **Check JSON** explains missing and extra fields, types and bounds. **Restore sample** puts back the generated values. The test stays in the browser. Downloading, creating a service or sending a sample from the console uses the reviewed configuration, with fresh synthetic values.
+
+A large synthetic POST can exceed a terminal’s paste limit. In that case the copyable command uses `--sample` to rebuild the body from `hatch.yaml`. The console still shows the entire body before submission. Run the command from the matching service folder.
+
+The checker accepts one JSON object up to 512 KiB. It checks the selected top-level rules and the configured byte limit. Object contents remain open. For an HTTP worker the check covers the JSON object and size. Test authentication, handler behavior, nested data and large requests against a running service.
 
 **Match your client.** The review shows the response the new service will send. For example, an OpenAPI operation that returns HTTP 200 with a price can supply the request for a webhook. The webhook returns HTTP 202 after publishing. Keep the calculator in place for clients that need a price. Add the generated handler’s business logic under `internal/usecase`.
 
@@ -97,7 +103,7 @@ Turn the HTTP switch off for an isolated worker with up to 64 inputs. Try `hatch
 
 ### Run and connect
 
-The last screen shows commands for the service you created. Use two terminals from the parent directory and copy one block into each. The first runs the service. The second calls it. For a worker without HTTP, Studio puts the isolated test first. If you deferred Go downloads, the first block includes `go mod tidy`.
+The last screen shows the exact command to start in the parent directory. Send a sample in the same terminal with `t` and `Enter`, or expand the second-terminal instructions for the CLI command. Each submission can change data. For a worker without HTTP, Studio puts the isolated test first. If you deferred Go downloads, the first block includes `go mod tidy`.
 
 1. For a webhook, check for `202 Accepted` and an `X-Request-ID`. Acceptance precedes background processing. Follow the request to check its outcome.
 2. Open **Live flow** from Studio. In the new service’s private `.env`, copy just the value after `PROTOFLOW_OPERATIONS_READ_TOKEN=`. Paste it into the dashboard and unlock it. Click a recent request to see the individual topics. Payloads stay out of the timeline.

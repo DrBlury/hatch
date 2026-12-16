@@ -13,6 +13,32 @@ import (
 	"time"
 )
 
+func TestExampleBelongsToOneProcess(t *testing.T) {
+	ctx := t.Context()
+	var lc net.ListenConfig
+	listener, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	if available(ctx, listener.Addr().String()) {
+		t.Fatal("address already in use should disable console requests")
+	}
+	calls := 0
+	source := &Example{Send: func(context.Context) Outcome { calls++; return Outcome{Code: 201} }}
+	proc := &process{done: make(chan struct{})}
+	example := proc.whileRunning(source)
+	cancelled, stop := context.WithCancel(ctx)
+	stop()
+	if example.Send(cancelled).Code != 0 || example.Send(ctx).Code != 201 {
+		t.Fatal("unexpected response")
+	}
+	close(proc.done)
+	if example.Send(ctx).Code != 0 || calls != 1 {
+		t.Fatal("late submit reached a stopped process")
+	}
+}
+
 // A listener proves that the previous binary is still serving requests when
 // the next version fails to compile. It also lets us check shutdown on Windows.
 func TestRebuildAndStop(t *testing.T) {
@@ -139,7 +165,7 @@ func TestSnapshotIgnoresOutputs(t *testing.T) {
 
 func TestCheckStopsOneShotBuild(t *testing.T) {
 	invalid := errors.New("bad config")
-	if err := Run(t.Context(), Options{Check: func() ([]Link, error) { return nil, invalid }}, func(Event) {}); !errors.Is(err, invalid) {
+	if err := Run(t.Context(), Options{Check: func() (Launch, error) { return Launch{}, invalid }}, func(Event) {}); !errors.Is(err, invalid) {
 		t.Fatalf("unexpected result: %v", err)
 	}
 }

@@ -119,7 +119,7 @@ function help() {
   dialog(
     "How to run your service",
     `<p>Give it a name, choose fields or topics and download the ZIP. Open the extracted folder containing <code>go.mod</code>. The download includes tests and instructions for your own service.</p>
- <p>Use Go 1.26 or later. SQLite also needs a C compiler and CGO. Uncheck <b>Keep records after restart</b> for a memory-only service.</p>
+ <p>Run <code>go version</code> in that terminal. Use Go 1.26 or later. SQLite also needs a C compiler and CGO. Uncheck <b>Keep records after restart</b> for a memory-only service.</p>
  <p>Need a different database, broker or more routes? Run the full Studio in a folder where you want to create a project. You can open a saved <code>hatch.yaml</code> there.</p>
  ${command("Open local Studio", "launch-studio")}
  <div id="copy-message" role="status"></div>`,
@@ -136,9 +136,19 @@ function save(draft, plan) {
     `<p>Extract <b>${esc(plan.name)}.zip</b>. Open a terminal in the folder with <code>go.mod</code>. Use Go 1.26+${plan.cgo ? ", CGO and a C compiler" : ""}.</p>
  <label id="runner" class="q-check"><input id="installed" type="checkbox">I have Hatch installed</label>
  ${command("Start the service", "run-local")}
- <p>Go downloads dependencies. Hatch picks free ports and creates private keys in <code>.env</code>. Keep this file local. Press <kbd>q</kbd> in the console to stop.</p>
- ${first ? command(api ? "Send the first request" : "Test the handler", "run-test") : ""}
- ${first ? `<p>Open a second terminal in the same folder ${api ? "when the service is ready. This command uses your local API key." : "to run an isolated test. It won’t appear in the running dashboard."}</p>` : ""}
+ <p>Hatch picks free ports and saves keys in <code>.env</code>. Keep it private. Press <kbd>q</kbd> to stop.</p>
+ ${
+   first && api
+     ? `<div class="q-first"><h3>Try it in the same terminal</h3>
+ <p>When you see <b>running</b>, press <kbd>t</kbd> to review a sample. <kbd>Enter</kbd> sends it once using your local key. <kbd>Esc</kbd> cancels.</p>
+ <p>${draft.resources.length ? "HTTP 201 means a record was created." : "HTTP 202 means the message was accepted. Processing can still fail."} Press <kbd>f</kbd> to follow the message when available.</p></div>
+ <details class="q-extra"><summary>Use a second terminal instead</summary>
+ <p>In the same folder, run this once while the service is running. It sends another request if you already used the console.</p>${command("Send a request", "run-test")}</details>`
+     : first
+       ? `${command("Test the handler", "run-test")}
+ <p>Open a second terminal in the same folder to run an isolated test. It won’t appear in the running dashboard.</p>`
+       : ""
+ }
  <div id="copy-message" role="status"></div>
  <details class="q-extra"><summary>Where do I go next?</summary>
  <p>Use <kbd>Tab</kbd> in the dev console to find your local addresses. ${api ? "In the API explorer, use HATCH_API_TOKEN from .env for application requests. In Live flow, use PROTOFLOW_OPERATIONS_READ_TOKEN from the same file to follow a recent request." : "Use PROTOFLOW_OPERATIONS_READ_TOKEN from .env in the dashboard. The default worker uses an in-process channel."}</p>

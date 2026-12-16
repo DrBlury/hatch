@@ -4,6 +4,7 @@ import {
   checkName,
   checkPath,
   boundError,
+  checkBody,
 } from "./blueprint.js";
 
 const goals = {
@@ -14,7 +15,7 @@ const goals = {
   ],
   webhook: [
     "Receive a webhook",
-    "Use JSON or an OpenAPI file from your app to process a POST request.",
+    "Accept a POST request, then process it in the background.",
     "route",
   ],
   worker: [
@@ -52,6 +53,15 @@ function slug(name) {
     .replace(/\s+/g, "-")
     .toLowerCase();
 }
+// A path can include account identifiers. Only use a short descriptive
+// segment for the proposed folder. Never infer a name from a JSON value.
+function intakeName(path) {
+  const part = path?.split("/").at(-1) || "";
+  const stem = /^[a-z][a-z_-]{0,30}$/i.test(part)
+    ? slug(part).replace(/[_-]+$/, "")
+    : "";
+  return stem ? stem + "-intake" : "incoming-events";
+}
 function defaultPath(name) {
   return (["healthz", "readyz"].includes(name) ? "/api/" : "/") + name;
 }
@@ -72,6 +82,23 @@ function addresses(state) {
     inputs,
     outputs: state.forward.trim() ? split(state.forward) : [],
   };
+}
+function limits({ min, max, type, nonblank }) {
+  const scale =
+    type === "string" ? " characters" : type === "array" ? " items" : "";
+  min = min.trim();
+  max = max.trim();
+  const bounds =
+    min && max
+      ? min + " to " + max
+      : min
+        ? "Min " + min
+        : max
+          ? "Max " + max
+          : "";
+  return [bounds && bounds + scale, nonblank && "nonblank"]
+    .filter(Boolean)
+    .join(" · ");
 }
 function signature(fields) {
   return fields
@@ -207,6 +234,7 @@ export function onboarding({
     plan,
     busy = false,
     shapeBackup,
+    direct = false,
     selectedShapes,
     revision = 0;
   const label = (
@@ -219,9 +247,15 @@ export function onboarding({
   ) => `<label class="q-label" for="${id}"><span class="label">${name}</span>
  <input id="${id}" autocomplete="off" spellcheck="false" value="${esc(value)}" placeholder="${esc(placeholder)}" ${options}>
  ${hint ? `<span class="hint">${hint}</span>` : ""}</label>`;
+  function naming() {
+    return `<div class="q-naming">
+  ${label("q-name", "Service name", state.name, "e.g. Repair desk", `<span id="q-destination"></span>`, 'maxlength="100" required aria-describedby="q-destination"')}
+  </div>`;
+  }
   function entry() {
     return `<p class="q-desc">${portable ? "Pick a job and give it a name. Download the Go source when you’re ready." : "Choose what it should do first. You can change the stack later."}</p>
   ${catalog.existing_module ? `<div class="q-module">${icon("folder")}<p><b>Go module found in ${esc(catalog.folder)}/</b><br>Build a separate service in a new subfolder. Your current code stays in place. You can reuse the fields from an existing request.</p></div>` : ""}
+  <div class="q-start-from">${btn("start-request", icon("file") + "Use my request", "link")}<span>Start a webhook from JSON, cURL or OpenAPI</span></div>
   <div class="q-goals" role="group" aria-label="What should the service do?">
   ${Object.entries(goals)
     .map(([id, [title, body, symbol]]) =>
@@ -233,10 +267,7 @@ export function onboarding({
       ),
     )
     .join("")}
-  </div>
-  <div class="q-naming">
-  ${label("q-name", "Service name", state.name, "e.g. Repair desk", `<span id="q-destination"></span>`, 'maxlength="100" required aria-describedby="q-destination"')}
-  </div>`;
+  </div>${naming()}`;
   }
   function rows() {
     return state.fields
@@ -248,12 +279,7 @@ export function onboarding({
               : f.type === "array"
                 ? "items"
                 : "value";
-        const caption =
-          f.min || f.max
-            ? [f.min || "Any", f.max || "Any"].map(esc).join(" to ")
-            : f.nonblank
-              ? "Nonblank text"
-              : "Add limits";
+        const caption = esc(limits(f) || "Add limits");
         return `<div class="q-row" data-row="${i}">
     <div class="q-grid">${label("f-name-" + i, "Field name", f.name, "e.g. priority", "", `aria-label="Field ${i + 1} name" maxlength="80"`)}
     <label class="q-label"><span class="label">Type</span>
@@ -270,7 +296,7 @@ export function onboarding({
     </div>
     ${
       bounded
-        ? `<details class="q-limits" ${f.min || f.max || f.nonblank ? "open" : ""}><summary>${caption}</summary>
+        ? `<details class="q-limits"><summary>${caption}</summary>
     <div class="fields">
     ${label("f-min-" + i, "Minimum " + boundLabel, f.min, "No minimum", "", "maxlength=30")}
     ${label("f-max-" + i, "Maximum " + boundLabel, f.max, "No maximum", "", "maxlength=30")}
@@ -325,8 +351,16 @@ export function onboarding({
     <div class="q-storage"><label class="q-check"><input id="q-bridge" type="checkbox" ${state.bridge ? "checked" : ""} aria-describedby="q-bridge-help">Let other apps send JSON over HTTP</label>
     <p id="q-bridge-help" class="hint"></p></div>
     <p class="q-tip"><b>Already using a broker?</b> ${portable ? "The ZIP starts with a local channel. For a shared transport, open its hatch.yaml in Hatch Studio." : "Pick a shared transport in the full builder to subscribe to an existing queue."}</p></div>${more}`;
-    return `<p class="q-desc">${rec ? "Choose what each saved record contains." : "Describe the JSON your service should receive."} Keep the suggested field or use JSON, cURL or OpenAPI from an app.</p>
-   <div class="panel q-editor">${path}
+    const introduction = direct
+      ? rec
+        ? "Review the new record service. Change the name, route or fields here."
+        : "Review the new webhook. Change the name, route or fields here. Choose Back to switch to saving records."
+      : (rec
+          ? "Choose what each saved record contains."
+          : "Describe the JSON your service should receive.") +
+        " Keep the suggested field or use JSON, cURL or OpenAPI from an app.";
+    return `<p class="q-desc">${introduction}</p>
+   <div class="panel q-editor">${direct ? naming() : ""}${path}
    <div class="row"><h2>Fields</h2>${btn("import", icon("file") + "Use my request", "link")}</div>
    ${shapeBackup ? `<div class="q-loaded row"><span>Fields loaded. Check required fields and limits.</span>${btn("restore", "Undo", "link")}</div>` : ""}
    <div id="q-rows">${rows()}</div>
@@ -376,6 +410,11 @@ export function onboarding({
           ? "Download · " + name + ".zip"
           : "New folder · " + catalog.folder + "/" + name + "/"
         : "Use a short name. Spaces become hyphens in the folder name.";
+    if ($("q-path")) {
+      $("q-path").placeholder = defaultPath(name);
+      $("q-module").placeholder = defaultModule(catalog, name);
+      $("q-topics").placeholder = name + (records ? ".changed" : ".in");
+    }
     if ($("q-limit")) {
       const http = api || state.bridge;
       $("q-limit").closest("label").hidden = !http;
@@ -397,6 +436,54 @@ export function onboarding({
         ? "SQLite stores records on disk. Requires Go, CGO and a C compiler."
         : "In-memory records disappear when you stop the service.";
   }
+  function bodyCheck() {
+    return `<details id="q-try" class="q-extra">
+      <summary>Check a JSON body</summary>
+      <p class="sub" id="q-try-note">Start with the sample or paste test data without secrets. This stays in the tab. It won’t change your service or send a request.</p>
+      <label class="label" for="q-body">Request body</label>
+      <textarea id="q-body" rows="6" spellcheck="false" autocomplete="off" aria-describedby="q-try-note">${esc(plan.body)}</textarea>
+      <div class="q-try-actions">${btn("check", "Check JSON", "ghost")}${btn("reset-body", "Restore sample", "link")}</div>
+      <div role="status" aria-live="polite" aria-atomic="true" id="q-feedback"></div>
+    </details>`;
+  }
+  function testBody(reset) {
+    const source = $("q-body"),
+      feedback = $("q-feedback");
+    feedback.replaceChildren();
+    source.removeAttribute("aria-invalid");
+    source.removeAttribute("aria-errormessage");
+    if (reset) {
+      source.value = plan.body;
+      source.focus();
+      return;
+    }
+    const worker = state.kind === "worker";
+    const errors = checkBody(
+      source.value,
+      worker ? null : state.fields,
+      Number(draft.runtime.settings["body-limit"] || 1048576),
+    );
+    if (!errors.length) {
+      feedback.className = "q-pass";
+      feedback.textContent =
+        (worker
+          ? "This is a JSON object within the size limit."
+          : "This matches the top-level fields and limits.") +
+        " Run the service to test authentication and behavior.";
+    } else {
+      feedback.className = "q-revise";
+      const list = document.createElement("ul");
+      for (const problem of errors) {
+        const li = document.createElement("li");
+        li.textContent = problem;
+        list.append(li);
+      }
+      feedback.append(list);
+      source.setAttribute("aria-invalid", "true");
+      source.setAttribute("aria-errormessage", "q-feedback");
+    }
+    feedback.scrollIntoView({ block: "nearest" });
+  }
   function review() {
     const { path, inputs, outputs } = addresses(state),
       worker = state.kind === "worker",
@@ -417,12 +504,13 @@ export function onboarding({
     }</p>
      ${!worker && shapeBackup ? `<p class="q-import-note">${esc(responseHint(state.kind, state.success))}</p>` : ""}
      ${http && state.limit.trim() ? `<p>Maximum HTTP body · ${Number(state.limit)} KiB</p>` : ""}
-     ${worker ? (http ? `<div class="q-tags">${draft.endpoints.map((e) => `<span>POST ${esc(e.path)}</span>`).join("")}</div>` : "") : `<div class="q-tags">${state.fields.map((f) => `<span>${esc(f.name.trim())} · ${kinds[f.type]}${f.required ? "" : " · optional"}${f.nonblank ? " · nonblank" : ""}</span>`).join("")}</div>`}</div></li>
+     ${worker ? (http ? `<div class="q-tags">${draft.endpoints.map((e) => `<span>POST ${esc(e.path)}</span>`).join("")}</div>` : "") : `<div class="q-tags">${state.fields.map((f) => `<span>${esc(f.name.trim())} · ${kinds[f.type]}${f.required ? "" : " · optional"}${limits(f) ? " · " + esc(limits(f)) : ""}</span>`).join("")}</div>`}</div></li>
     <li><div><b>${outputs.length ? "Route to " + outputs.length + " destinations" : "Run a background handler"}</b>
       <p>${worker ? "The local transport stays inside the process." : `An in-process message on <code>${esc(inputs)}</code> triggers the handler.`}
        ${outputs.length ? `It forwards a copy to <code>${esc(outputs.join(", "))}</code>.` : ""} The generated handlers log deliveries. Add your business logic in <code>internal/usecase</code>.</p></div></li>
     <li><div><b>Run locally</b><p>${plan.cgo ? "Go, CGO and a C compiler" : "Go"} · no Docker. Hatch checks for free ports ${portable ? "on local setup" : "when it creates the service"}. It generates ${http ? "separate API and dashboard read keys" : "a read key for the dashboard"} in the private <code>.env</code>.</p></div></li>
    </ol></div>
+   ${http && plan.body ? bodyCheck() : ""}
    <details class="q-extra"><summary>Preview the first test</summary><p class="sub">After creation, run this from the new folder${http ? " with the service running." : "."}</p><pre>${esc(http ? plan.request : plan.sample)}</pre></details>`;
   }
   function draw(focus = true) {
@@ -627,11 +715,11 @@ export function onboarding({
     return true;
   }
 
-  function pickFields() {
+  function pickFields(fromStart = false) {
     dialog(
       "Use my request",
       `<div id="q-import" tabindex="0" role="region" aria-label="Request details">
-    <div id="q-paste"><p>Paste a JSON object or a cURL POST, or open an OpenAPI 3 file (JSON or YAML). Use test data. Remove credentials first.</p>
+    <div id="q-paste"><p>${fromStart ? "Create a separate webhook service. " : ""}Paste a JSON object or a cURL POST, or open an OpenAPI 3 file (JSON or YAML). Use test data. Remove credentials first.</p>
     <div class="q-file"><label class="label" for="q-source">Request or OpenAPI document</label>
     <button class="link" id="q-choose" type="button">${icon("folder")}Open file</button>
     <input type="file" id="q-file" accept=".json,.yml,.yaml,application/json,application/yaml,text/yaml" hidden></div>
@@ -688,6 +776,8 @@ export function onboarding({
     );
     function showChoice(index) {
       const picked = selectedShapes[index];
+      const name = state.name.trim() || intakeName(picked.path);
+      const kind = fromStart ? "webhook" : state.kind;
       const message = picked.example
         ? (picked.path
             ? `Use POST ${esc(picked.path)}. The command stays in this tab and never runs. `
@@ -697,8 +787,8 @@ export function onboarding({
       $("q-shape").innerHTML =
         `<h3>${picked.fields.length} field${picked.fields.length === 1 ? "" : "s"} to review</h3>
       <div class="q-tags">${picked.fields.map((f) => `<span>${esc(f.name)} · ${kinds[f.type]}${f.required ? "" : " · optional"}${f.nonblank ? " · nonblank" : ""}</span>`).join("")}</div>
-      <p class="sub">${message}</p>
-      <p class="q-import-note">${esc(responseHint(state.kind, picked.success))}</p>
+      <p class="sub">${fromStart ? `New webhook · <b>${esc(slug(name))}</b> · POST <code>${esc(picked.path || defaultPath(slug(name)))}</code>. Review the name and fields next.` : message}</p>
+      <p class="q-import-note">${esc(responseHint(kind, picked.success))}</p>
       <details class="q-scope"><summary>What should I check?</summary>
         <p>Use Add limits under a text field to reject blanks. Open HTTP limit to cap the total request size.</p>
         <p>Check nested objects, access and business rules separately. Sample values stay in this tab. You can undo the import.</p>
@@ -711,16 +801,28 @@ export function onboarding({
         );
       $("q-use").onclick = () => {
         shapeBackup = {
-          path: state.path,
-          fields: state.fields,
-          success: state.success,
+          fromStart,
+          direct,
+          previous: {
+            path: state.path,
+            fields: state.fields,
+            success: state.success,
+            ...(fromStart ? { name: state.name, kind: state.kind } : {}),
+          },
         };
+        if (fromStart) {
+          direct = true;
+          step = 1;
+          state.name = name;
+          state.kind = kind;
+          state.path = picked.path || "";
+        }
         state.success = picked.success ?? [];
         state.fields = picked.fields;
         if (picked.path) state.path = picked.path;
         $("dialog").close();
-        draw(false);
-        $("f-name-0").focus();
+        draw(fromStart);
+        if (!fromStart) $("f-name-0").focus();
       };
     }
     function inspectSource() {
@@ -863,7 +965,7 @@ export function onboarding({
       return report(result);
     if (apply) return created(draft, result);
     const limit = draft.runtime.settings["body-limit"];
-    const data = result.request?.match(/ --data '(.*)'$/)?.[1];
+    const data = result.body;
     if (limit && data && new TextEncoder().encode(data).length > Number(limit))
       return problem(
         "Your first test request exceeds this limit. Raise the limit or lower the field minimums.",
@@ -875,10 +977,21 @@ export function onboarding({
   }
   root.addEventListener("input", (ev) => {
     if (busy) return;
+    if (ev.target.id === "q-body") {
+      $("q-feedback").replaceChildren();
+      ev.target.removeAttribute("aria-invalid");
+      ev.target.removeAttribute("aria-errormessage");
+      return;
+    }
     read();
     clear();
     summary();
     const id = ev.target.id;
+    if (/^f-(min|max|nonblank)-/.test(id)) {
+      const row = ev.target.closest(".q-row");
+      row.querySelector("summary").textContent =
+        limits(state.fields[Number(row.dataset.row)]) || "Add limits";
+    }
     if (id.startsWith("f-type-")) {
       const index = Number(id.slice(7));
       const row = ev.target.closest(".q-row");
@@ -923,7 +1036,9 @@ export function onboarding({
     else if (action === "back") {
       step--;
       draw();
-    } else if (action === "help") portable.help();
+    } else if (action === "check" || action === "reset-body")
+      testBody(action === "reset-body");
+    else if (action === "help") portable.help();
     else if (action === "recipe") portable.recipe(plan);
     else if (action === "library") library();
     else if (action === "open") openRecipe();
@@ -932,12 +1047,15 @@ export function onboarding({
       if (!validate()) return;
       advanced(project(state), step === 0 ? 0 : 1);
     } else if (action === "settings") settings();
+    else if (action === "start-request") pickFields(true);
     else if (action === "import") pickFields();
     else if (action === "restore") {
-      Object.assign(state, shapeBackup);
+      Object.assign(state, shapeBackup.previous);
+      direct = shapeBackup.direct;
+      if (shapeBackup.fromStart) step = 0;
       shapeBackup = null;
-      draw(false);
-      $("f-name-0").focus();
+      draw(step === 0);
+      if (step === 1) $("f-name-0").focus();
     } else if (action === "add" || action === "remove") {
       if (action === "add") state.fields.push(field());
       else state.fields.splice(Number(id), 1);
@@ -986,6 +1104,7 @@ export function onboarding({
       if (reset || !state) {
         state = defaults("records");
         step = 0;
+        direct = false;
         shapeBackup = plan = draft = null;
       }
       show(true);

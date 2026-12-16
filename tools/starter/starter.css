@@ -70,6 +70,19 @@ footer a:is(:hover, :focus-visible) {
   max-height: 48dvh;
   margin-block: 12px;
 }
+.q-first {
+  border-inline-start: 3px solid var(--hot);
+  background: var(--wash);
+  border-radius: 0 10px 10px 0;
+  padding: 14px 16px;
+  margin-top: 16px;
+}
+#modal .q-first h3 {
+  font-size: 15px;
+}
+#modal .q-first p {
+  margin: 8px 0 0;
+}
 #runner {
   display: flex;
   align-items: center;
@@ -79,6 +92,20 @@ footer a:is(:hover, :focus-visible) {
 @media (max-width: 580px) {
   #dialog {
     padding: 17px;
+  }
+  #modal:has(#run-local) :is(p, .q-first p) {
+    font-size: 13px;
+    margin-top: 6px;
+  }
+  #modal:has(#run-local) .code {
+    margin-top: 12px;
+  }
+  #run-local {
+    font-size: 12px;
+    padding: 11px;
+  }
+  #modal .q-first {
+    padding: 10px 12px;
   }
   #modal .code button {
     padding-left: 0;

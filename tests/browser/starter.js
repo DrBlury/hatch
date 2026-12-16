@@ -158,6 +158,43 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await choose("help");
   await l("#launch-studio").waitFor();
   await l("#dismiss").click();
+  await choose("start-request");
+  await l("#q-source").fill('{"operator":"private-test-value"}');
+  await l("#q-inspect").click();
+  await l("#q-use").click();
+  assert.equal(await l("#q-name").inputValue(), "incoming-events");
+  await l("#q-name").fill("Shifts");
+  assert.equal(await l("#q-path").getAttribute("placeholder"), "/shifts");
+  await width();
+  await choose("restore");
+  assert.equal(await l("#q-name").inputValue(), "");
+  await choose("start-request");
+  const properties = Object.fromEntries(
+    Array.from({ length: 10 }, (_, i) => [
+      "description" + i,
+      { type: "string", minLength: 1024 },
+    ]),
+  );
+  const schema = {
+    type: "object",
+    properties,
+    required: Object.keys(properties),
+  };
+  const post = { requestBody: { content: { "application/json": { schema } } } };
+  await l("#q-source").fill(
+    JSON.stringify({ openapi: "3.0.3", paths: { "/reports": { post } } }),
+  );
+  await l("#q-inspect").click();
+  await l("#q-use").click();
+  await choose("next");
+  await l("#q-next").filter({ hasText: "Download ZIP" }).waitFor();
+  assert.equal(
+    await l("#quick pre").textContent(),
+    "hatch request POST /reports -i --sample",
+  );
+  assert.ok((await l("#q-body").inputValue()).length > 8192);
+  await choose("back");
+  await choose("restore");
   await l("#q-name").fill("CON");
   await choose("next");
   await l("#q-name:focus[aria-invalid=true]").waitFor();
@@ -175,6 +212,10 @@ export async function testStarter(t, browser, hatch, pagePath) {
   let file = await download("next", "log.zip");
   await l("#installed").check();
   assert.equal(await l("#run-local").textContent(), "hatch dev");
+  assert.match(await l(".q-first").innerText(), /HTTP 201/);
+  assert.ok(await l("#run-test").isHidden());
+  await l("details:has(#run-test) summary").click();
+  assert.ok(await l("#run-test").isVisible());
   const first = await l("#run-test").textContent();
   assert.match(first, /hatch request POST \/log -i/);
   assert.ok((await compare(hatch, dir, file, recipe)).includes(first));
@@ -194,10 +235,8 @@ export async function testStarter(t, browser, hatch, pagePath) {
       );
       return height >= 40 && bottom <= innerHeight && b.contains(target);
     });
-  await choose("goal:webhook");
   await l("#q-name").fill("Flight delays");
-  await choose("next");
-  await choose("import");
+  await choose("start-request");
   await l("#q-source").fill(
     `curl -X POST https://edge.invalid/v1/delays --json '{"reason":"private-test-value","minutes":3,"diverted":false}'`,
   );
@@ -208,6 +247,7 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await l("#q-use").click();
   await p.setViewportSize({ width: 1280, height: 840 });
   assert.equal(await l("#q-path").inputValue(), "/v1/delays");
+  assert.equal(await l("#q-name").inputValue(), "Flight delays");
   // A sample cannot tell us whether whitespace is allowed or how large
   // a body the service accepts. Keep these checks explicit and optional.
   await l('[data-row="0"] summary').click();
@@ -236,6 +276,21 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await l("#q-forward").fill("gate.display, dispatch.sync");
   await choose("next");
   await l("#q-next").filter({ hasText: "Download ZIP" }).waitFor();
+  await l("#q-try summary").click();
+  await choose("check");
+  assert.match(await l("#q-feedback").innerText(), /matches/);
+  await l("#q-body").fill('{"reason":"  ","minutes":1,"diverted":false}');
+  assert.equal(await l("#q-feedback").textContent(), "");
+  await choose("check");
+  assert.match(await l("#q-feedback").innerText(), /reason.*whitespace/);
+  assert.equal(await l("#q-body").getAttribute("aria-invalid"), "true");
+  await choose("reset-body");
+  assert.equal(await l("#q-body").getAttribute("aria-invalid"), null);
+  await l("#q-body").fill(
+    '{"reason":"private-test-value","minutes":1,"diverted":false}',
+  );
+  await choose("check");
+  assert.match(await l("#q-feedback").innerText(), /matches/);
   recipe = await download("recipe", "hatch.yaml");
   file = await download("next", "flight-delays.zip");
   const project = load(recipe.toString());

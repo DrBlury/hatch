@@ -191,6 +191,132 @@ export function boundError(type, bound, value) {
 // Match only Hatch’s fixed, portable nonblank rule. Never compile a
 // regular expression from an imported document.
 const nonBlankPattern = String.raw`[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]`;
+// Check the small field editor's rules only. No service is running and this
+// text never becomes part of a plan, command or source archive.
+export function checkBody(source, fields, limit) {
+  const size = new TextEncoder().encode(source).length;
+  if (size > limit)
+    return [
+      `This request uses ${size} bytes. The service limit is ${limit} bytes.`,
+    ];
+  if (size > 512 * 1024)
+    return [
+      "The browser can check up to 512 KiB. Try this body with the local service.",
+    ];
+  if (!/^[\r\n \t]*\{/.test(source))
+    return ["Paste one JSON object. Start with { and end with }."];
+  let body;
+  try {
+    body = decode(source);
+    // decode accepts YAML and strips Unicode whitespace for imports. Test
+    // the original JSON bytes, including any padding around the object.
+    JSON.parse(source);
+  } catch (e) {
+    return [
+      e instanceof SyntaxError
+        ? "Check the JSON syntax and surrounding whitespace."
+        : e.message,
+    ];
+  }
+  if (!fields) return [];
+  const problems = [];
+  const known = new Set(fields.map((f) => f.name.trim()));
+  const extra = Object.keys(body).filter((key) => !known.has(key));
+  if (extra.length) {
+    const safe = extra.filter((key) => !checkName(key)).slice(0, 3);
+    problems.push(
+      "Remove " +
+        extra.length +
+        " unlisted field" +
+        (extra.length > 1 ? "s" : "") +
+        (safe.length ? " including " + safe.join(", ") : "") +
+        ", or add the fields in the previous step.",
+    );
+  }
+  for (const f of fields) {
+    const key = f.name.trim();
+    if (!Object.hasOwn(body, key)) {
+      if (f.required)
+        problems.push(key + " is required. Add the field or make it optional.");
+      continue;
+    }
+    const v = body[key];
+    let ok,
+      measure,
+      unit = "";
+    switch (f.type) {
+      case "array":
+        ok = Array.isArray(v) && v.every((item) => typeof item === "string");
+        if (ok) measure = v.length;
+        unit = " items";
+        break;
+      case "string":
+        ok = typeof v === "string";
+        if (ok) measure = Array.from(v).length;
+        if (ok && f.nonblank && !new RegExp(nonBlankPattern).test(v))
+          problems.push(key + " needs a character other than whitespace.");
+        unit = " characters";
+        break;
+      case "number":
+        ok = Number.isFinite(v);
+        measure = v;
+        break;
+      case "integer":
+      case "int32":
+      case "uint32":
+        ok = Number.isSafeInteger(v);
+        if (f.type === "int32") ok = ok && v >= -2147483648 && v <= 2147483647;
+        if (f.type === "uint32") ok = ok && v >= 0 && v <= 4294967295;
+        measure = v;
+        break;
+      case "boolean":
+        ok = typeof v === "boolean";
+        break;
+      case "object":
+        ok = isMap(v);
+        break;
+    }
+    if (!ok) {
+      problems.push(
+        key +
+          " expects " +
+          {
+            string: "text",
+            integer: "a whole number",
+            int32: "a signed 32-bit integer",
+            uint32: "an unsigned 32-bit integer",
+            boolean: "true or false",
+            array: "a list of text",
+            object: "a JSON object",
+            number: "a number",
+          }[f.type] +
+          (v === null && !f.required
+            ? ". Omit this field instead of using null."
+            : Number.isInteger(v) && !Number.isSafeInteger(v)
+              ? ". Use text for long identifiers."
+              : "."),
+      );
+    } else if (f.min.trim() && measure < Number(f.min)) {
+      problems.push(
+        key +
+          " needs at least " +
+          f.min.trim() +
+          (Number(f.min) === 1 ? unit.slice(0, -1) : unit) +
+          ".",
+      );
+    } else if (f.max.trim() && measure > Number(f.max)) {
+      problems.push(
+        key +
+          " allows at most " +
+          f.max.trim() +
+          (Number(f.max) === 1 ? unit.slice(0, -1) : unit) +
+          ".",
+      );
+    }
+  }
+  return problems;
+}
+
 function supportedRules(rule, textField = false) {
   return (
     ![

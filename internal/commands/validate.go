@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -72,6 +73,30 @@ func effectiveConfig(path string, optional bool) (*serviceconfig.Config, error) 
 		return nil, err
 	}
 	return serviceconfig.Load(path, defaults, optional && err == nil)
+}
+
+func nativeGo(ctx context.Context, dir string, args ...string) (string, error) {
+	proc := exec.CommandContext(ctx, "go", args...)
+	proc.Dir = dir
+	dev.SetGoEnv(proc)
+	data, err := proc.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("go %s: %w\n%s", strings.Join(args, " "), err, data)
+	}
+	return strings.TrimSpace(string(data)), nil
+}
+
+// go-sqlite3 can compile a stub that fails only after launch. Explain the
+// local prerequisite before generating keys or bringing up dependencies.
+func checkSQLiteBuild(ctx context.Context, dir string) error {
+	enabled, err := nativeGo(ctx, dir, "env", "CGO_ENABLED")
+	if err != nil {
+		return err
+	}
+	if enabled != "1" {
+		return errors.New("SQLite needs CGO_ENABLED=1 and a C compiler. Check go env CGO_ENABLED CC, or run hatch up with Docker Compose")
+	}
+	return nil
 }
 
 func doctorCmd() *cobra.Command {
@@ -159,26 +184,12 @@ func doctorCmd() *cobra.Command {
 			if skip {
 				return nil
 			}
-			goCommand := func(args ...string) (string, error) {
-				proc := exec.CommandContext(cmd.Context(), "go", args...)
-				proc.Dir = dir
-				dev.SetGoEnv(proc)
-				data, err := proc.CombinedOutput()
-				if err != nil {
-					return "", fmt.Errorf("go %s: %w\n%s", strings.Join(args, " "), err, data)
-				}
-				return strings.TrimSpace(string(data)), nil
-			}
 			if c.Protoflow.PubSubSystem == "sqlite" || p.DB() == "sqlite" {
-				enabled, err := goCommand("env", "CGO_ENABLED")
-				if err != nil {
+				if err := checkSQLiteBuild(cmd.Context(), dir); err != nil {
 					return err
 				}
-				if enabled != "1" {
-					return errors.New("SQLite needs CGO_ENABLED=1 and a C compiler")
-				}
 			}
-			if _, err := goCommand("test", "-mod=readonly", "-count=1", "-timeout=2m", "./..."); err != nil {
+			if _, err := nativeGo(cmd.Context(), dir, "test", "-mod=readonly", "-count=1", "-timeout=2m", "./..."); err != nil {
 				return err
 			}
 			cmd.Println("✓ Go tests and compilation")
