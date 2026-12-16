@@ -68,10 +68,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/", "/studio.css", "/studio.js", "/handoff.js", "/hatch.svg":
+	case "/", "/studio.css", "/studio.js", "/handoff.js", "/compare.js", "/compare.css", "/hatch.svg":
 		s.asset(w, r)
 		return
-	case "/api/catalog", "/api/preview", "/api/apply", "/api/import", "/api/bundle":
+	case "/api/catalog", "/api/preview", "/api/apply", "/api/import", "/api/bundle", "/api/compare":
 	default:
 		reject(w, 404, "Unknown Studio route.")
 		return
@@ -94,6 +94,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		reject(w, 405, "Expected POST.")
+		return
+	}
+	if r.URL.Path == "/api/compare" {
+		s.compare(w, r)
 		return
 	}
 	if r.URL.Path == "/api/import" {

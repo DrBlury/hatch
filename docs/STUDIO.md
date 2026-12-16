@@ -83,6 +83,19 @@ The service starts from the recipe. A ZIP can contain edits to the API documenta
 
 Studio accepts a single recipe up to 256 KiB or a Hatch archive up to 16 MiB. The editable JSON plan fits in 96 KiB. Allow up to 32 handlers, 64 inputs and 64 outputs per handler, 16 collections, 16 simple POST inputs, 32 shared schemas and 32 custom endpoints. Use `hatch init --from` for larger plans and external Go message types.
 
+## Review a contract change
+
+Use **Compare** in the top bar to open two local ZIPs. On small screens look for the two opposing arrows. To check a draft before creating a service, go to **Review** and choose **Compare with ZIP**. Studio builds the current candidate in memory.
+
+1. Choose the last released baseline and the proposed candidate. For each file, enter its SHA-256 from a trusted source if available. **Swap files** switches both files and their digests.
+2. Select **Compare contracts**. Expand either version to see its complete digest and counts. Check the direction carefully when both services have the same name.
+3. Filter by level or search by topic, route, field or code. In the [parcel example](BUNDLES.md#compare-two-releases), try `scans.pickup labels`.
+4. Save **HTML** to read or print offline, or **JSON** for tools. Filters never change either file. Both contain the same first 256 findings and all counts as the CLI. Keep identifying details private when needed.
+
+![Review of the affected HTTP schema and both events](../assets/studio-comparison.png)
+
+Each ZIP is limited to 16 MiB. The comparison runs in the local Hatch process. **Inputs** returns to the selected files. Closing the dialog discards the selection and leaves the draft and service directory alone. A passing check still requires client and behavior tests.
+
 ## Find and edit routes
 
 In **Routes**, choose **Find a route** or press `/` when focus is outside a field. Search by a path, topic, schema, field name or operation ID. The results include your unsaved changes. Use the arrow keys to select a result and press Enter to edit it. The finder opens collapsed panels for you.

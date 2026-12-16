@@ -1,0 +1,379 @@
+/* Local contract review shares the editor palette and system appearance. */
+#compareBundles {
+  gap: 7px;
+  min-height: 36px;
+}
+.compare-dialog {
+  width: min(812px, 95vw);
+  max-height: 92dvh;
+  overflow: hidden;
+  padding: 0;
+}
+.compare-dialog[open],
+.compare-dialog #modal {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.compare-dialog h2 {
+  margin: 0;
+  padding: 19px 62px 18px 26px;
+  border-bottom: 1px solid var(--stroke);
+  flex: none;
+}
+.compare-dialog #close {
+  position: absolute;
+  top: 15px;
+  right: 17px;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 50%;
+  color: var(--quiet);
+}
+#compareBody {
+  overflow: auto;
+  padding: 21px 26px 26px;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+#compareBody .cmp-intro {
+  margin: 0 0 17px;
+}
+#compareBody .pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+}
+#compareBody .side {
+  padding: 16px;
+  border: 1px solid var(--stroke);
+  border-radius: 14px;
+  min-width: 0;
+  background: var(--bg);
+}
+#compareBody h3 {
+  font-size: 17px;
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  margin: 0 0 12px;
+  gap: 8px;
+  color: var(--ink);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+#compareBody h3 span {
+  background: var(--active);
+  color: var(--accent);
+  border: 1px solid var(--selectline);
+  border-radius: 6px;
+  font: 550 12px var(--mono);
+  padding: 4px 6px;
+}
+#compareBody .side:last-child h3 span {
+  background: var(--goodbg);
+  color: var(--good);
+  border-color: color-mix(in srgb, var(--good) 42%, transparent);
+}
+#compareBody .side p {
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+.drop-pick,
+.drop-current {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  text-align: center;
+  min-height: 122px;
+  background: var(--surface);
+  border: 1px dashed var(--soft);
+  border-radius: 11px;
+  color: var(--ink);
+  padding: 12px;
+}
+.drop-pick b,
+.drop-current b,
+.drop-pick small,
+.drop-current small {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  max-width: 100%;
+  font-size: 14px;
+}
+.drop-pick .i,
+.drop-current .i {
+  width: 23px;
+  height: 23px;
+  color: var(--accent);
+}
+.drop-pick small,
+.drop-current small {
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 450;
+}
+.drop-pick.picked,
+.drop-pick.over,
+.drop-current {
+  background: var(--goodbg);
+  border-color: var(--good);
+  border-style: solid;
+}
+.drop-pick.picked .i,
+.drop-current .i {
+  color: var(--good);
+}
+.pinfield {
+  display: block;
+  margin-top: 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.pinfield span {
+  color: var(--quiet);
+  font-weight: 450;
+  margin-left: 4px;
+}
+.pinfield input {
+  margin-top: 5px;
+  width: 100%;
+  font: 500 12px var(--mono);
+  height: 40px;
+}
+#compareError,
+#compareBody .truncated {
+  color: var(--warn);
+  padding: 11px 14px;
+  border: 1px solid var(--selectline);
+  border-radius: 11px;
+  background: var(--active);
+}
+.compare-actions,
+.compare-head,
+#changeLevels,
+.compare-search {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+#compareInput > .compare-actions {
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+.compare-head {
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+#compareBody #reviewTitle {
+  margin: 0;
+  color: var(--good);
+  font-size: 20px;
+  letter-spacing: -0.035em;
+}
+#compareBody #reviewTitle.attention {
+  color: var(--warn);
+}
+#reviewTitle .i {
+  width: 21px;
+  height: 21px;
+}
+#compareOutput .side {
+  padding: 12px 15px;
+}
+#compareOutput summary {
+  font-weight: 610;
+  font-size: 14px;
+  cursor: pointer;
+  line-height: 1.65;
+}
+#compareOutput samp {
+  font: 500 12px var(--mono);
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--wash);
+  color: var(--quiet);
+  margin-left: 3px;
+}
+#compareOutput summary:focus-visible {
+  outline-offset: 3px;
+}
+#compareOutput details span,
+#compareOutput details code {
+  font-size: 12px;
+  display: block;
+  margin-top: 4px;
+  color: var(--quiet);
+}
+#compareOutput details code {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+#changeLevels {
+  gap: 6px;
+  margin: 17px 0 12px;
+}
+#changeLevels button {
+  min-height: 34px;
+  font-size: 13px;
+  background: var(--wash);
+  color: var(--quiet);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 5px 12px;
+}
+#changeLevels button[aria-pressed="true"],
+#changeLevels button:enabled:hover {
+  background: var(--active);
+  color: var(--accent);
+  border-color: var(--selectline);
+}
+.compare-search input {
+  width: auto;
+  flex: 1;
+  min-width: 150px;
+  min-height: 40px;
+}
+#changeCount,
+#changes small {
+  color: var(--quiet);
+  font: 500 12px/1.5 var(--mono);
+}
+#changes {
+  padding: 0;
+  margin: 12px 0 0;
+  list-style: none;
+}
+#changes li {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 10px;
+  padding: 15px 0;
+  border-top: 1px solid var(--line);
+  align-items: start;
+}
+#changes strong {
+  border-radius: 7px;
+  background: var(--wash);
+  color: var(--quiet);
+  width: fit-content;
+  padding: 4px 9px;
+  font-size: 12px;
+}
+#changes li[data-severity="risk"] strong {
+  color: var(--warn);
+  background: var(--active);
+}
+#changes li[data-severity="review"] strong {
+  color: var(--accent);
+  background: var(--active);
+}
+#changes li[data-severity="added"] strong {
+  color: var(--good);
+  background: var(--goodbg);
+}
+#changes code {
+  font: 600 14px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  white-space: normal;
+}
+#changes p {
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 3px 0;
+}
+#compareOutput .cmp-foot {
+  font-size: 13px;
+  margin: 6px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--stroke);
+}
+@media (max-width: 850px) {
+  #compareBundles {
+    width: 34px;
+    padding: 0;
+    background: transparent;
+    border: none;
+    color: var(--quiet);
+  }
+  #compareBundles span {
+    display: none;
+  }
+}
+@media (max-width: 620px) {
+  .compare-dialog h2 {
+    padding: 16px 54px 15px 17px;
+    font-size: 20px;
+  }
+  .compare-dialog #close {
+    right: 10px;
+    top: 10px;
+  }
+  #compareBody {
+    padding: 16px;
+  }
+  #compareBody .pair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  #compareBody .side {
+    padding: 12px;
+  }
+  #compareBody .drop-pick,
+  #compareBody .drop-current {
+    min-height: 72px;
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    text-align: left;
+    gap: 1px 9px;
+    padding: 10px 12px;
+  }
+  #compareBody .drop-pick .i,
+  #compareBody .drop-current .i {
+    grid-row: span 2;
+  }
+  .pinfield {
+    margin-top: 10px;
+  }
+  .compare-actions {
+    width: 100%;
+    gap: 8px;
+  }
+  .compare-actions button {
+    flex: auto;
+    font-size: 13px;
+    padding: 8px;
+  }
+  #changes li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 13px 0;
+  }
+  #changeLevels button {
+    font-size: 12px;
+    padding: 6px 9px;
+  }
+}
+@media (max-width: 420px) {
+  #compareOutput .compare-actions button {
+    gap: 5px;
+  }
+  #compareOutput .compare-actions #changeInputs .i {
+    display: none;
+  }
+}
+@media (max-width: 400px) {
+  .brand span {
+    display: none;
+  }
+}

@@ -88,7 +88,7 @@ func TestStudioBoundary(t *testing.T) {
 	if s.URL() != origin+"/#"+s.key || len(s.key) < 32 {
 		t.Fatal("invitation")
 	}
-	for _, path := range []string{"/", "/studio.js", "/handoff.js", "/studio.css", "/hatch.svg"} {
+	for _, path := range []string{"/", "/studio.js", "/handoff.js", "/compare.js", "/compare.css", "/studio.css", "/hatch.svg"} {
 		w := invoke(s, path, nil, func(r *http.Request) { r.Header.Del("X-Hatch-Session") })
 		if w.Code != 200 || w.Body.Len() == 0 || strings.Contains(w.Body.String(), s.key) ||
 			w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") || w.Header().Get("Access-Control-Allow-Origin") != "" {

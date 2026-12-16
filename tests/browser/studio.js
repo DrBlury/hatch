@@ -11,6 +11,7 @@ import {
   readdir,
   rename,
   rm,
+  writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -278,6 +279,123 @@ async function checkStudioChoices(p, click, ready) {
   await click("step:0");
 }
 
+// Compare the active plan and two actual CLI archives. Verify the JSON
+// download even with filters active, so sharing never drops a finding.
+async function compareContracts(
+  p,
+  click,
+  hatch,
+  root,
+  temp,
+  tag,
+  archive,
+  pin,
+) {
+  const l = (selector) => p.locator(selector);
+  const review = l("#form .code pre");
+  const original = await review.allTextContents();
+  assert.equal(original.length, 2);
+  const close = async () => {
+    await l("#dialog").waitFor({ state: "hidden" });
+    assert.deepEqual(await review.allTextContents(), original);
+    assert.deepEqual(await readdir(root), []);
+  };
+  await click("compare");
+  assert.equal(await l("#candidateFile").count(), 0);
+  assert.ok(await l("#runCompare").isDisabled());
+  await l("#baselineFile").setInputFiles(archive);
+  await l("#baselinePin").fill(pin);
+  await l("#runCompare").click();
+  await l("#reviewTitle").filter({ hasText: "Identical ZIPs" }).waitFor();
+  assert.deepEqual(await l("#compareOutput code").allTextContents(), [
+    pin,
+    pin,
+  ]);
+  await p.keyboard.press("Escape");
+  await close();
+
+  const cli = (...args) =>
+    execFileSync(hatch, args, { cwd: temp, env, encoding: "utf8" });
+  const yaml = await readFile(
+    new URL("../../examples/parcel-scans.yaml", import.meta.url),
+    "utf8",
+  );
+  await writeFile(
+    join(temp, "proposed.yaml"),
+    yaml.replace("labels:array:max=8", "labels:array:max=2"),
+  );
+  cli("bundle", "released.zip", "--from", "example:parcel-scans");
+  cli("bundle", "proposed.zip", "--from", "proposed.yaml");
+  const report = JSON.parse(
+    cli("bundle", "compare", "released.zip", "proposed.zip", "--json"),
+  );
+  await l("#compareBundles").click();
+  const baseline = l("#baselinePin");
+  const candidate = l("#candidatePin");
+  assert.equal(await baseline.inputValue(), "");
+  await l("#baselineFile").setInputFiles(join(temp, "released.zip"));
+  await l("#candidateFile").setInputFiles({
+    name: "unreadable.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from("PRIVATE_TEST_DATA"),
+  });
+  await l("#runCompare").click();
+  const issue = l("#compareError");
+  await issue.filter({ hasText: "candidate ZIP" }).waitFor();
+  assert.doesNotMatch(await issue.textContent(), /PRIVATE_TEST_DATA/);
+  await l("#candidateFile").setInputFiles(join(temp, "proposed.zip"));
+  await candidate.fill(report.candidate.sha256);
+  await baseline.fill("0".repeat(64));
+  await l("#runCompare").click();
+  await issue.filter({ hasText: "baseline SHA-256" }).waitFor();
+  await baseline.fill(report.baseline.sha256);
+  await l("#swapInputs").click();
+  assert.equal(await candidate.inputValue(), report.baseline.sha256);
+  assert.equal(await baseline.inputValue(), report.candidate.sha256);
+  assert.equal(await l("#baselineChoose b").textContent(), "proposed.zip");
+  await l("#swapInputs").click();
+  await l("#runCompare").click();
+  await l("#reviewTitle").filter({ hasText: "Review required" }).waitFor();
+  assert.equal(await l("#changes li[data-severity=risk]").count(), 3);
+  assert.equal(
+    await l("#compareOutput samp").first().textContent(),
+    report.baseline.sha256.slice(0, 12),
+  );
+  await capture(p, tag, "comparison");
+  const search = l("#changeSearch");
+  await search.fill("scans.pickup LABELS");
+  assert.equal(await l("#changes li").count(), 1);
+  await l("#changeLevels button[data-level=info]").click();
+  assert.ok(await l("#noChanges").isVisible());
+  await search.fill("");
+  assert.equal(await l("#changes li[data-severity=info]").count(), 1);
+  const saving = p.waitForEvent("download");
+  await l("#reviewDownload").click();
+  const saved = await saving;
+  assert.equal(saved.suggestedFilename(), "hatch-comparison.json");
+  assert.deepEqual(
+    JSON.parse(await readFile(await saved.path(), "utf8")),
+    report,
+  );
+  const savingPage = p.waitForEvent("download");
+  await l("#reviewHTML").click();
+  const pageFile = await savingPage;
+  assert.equal(pageFile.suggestedFilename(), "hatch-comparison.html");
+  const page = await readFile(await pageFile.path(), "utf8");
+  assert.equal(
+    page,
+    cli("bundle", "compare", "released.zip", "proposed.zip", "--html"),
+  );
+  assert.match(page, /scans\.pickup/);
+  assert.doesNotMatch(page, /<script|127\.0\.0\.1|PRIVATE_TEST_DATA/);
+  await l("#changeInputs").click();
+  assert.equal(await baseline.inputValue(), report.baseline.sha256);
+  assert.equal(await l("#changes").count(), 0);
+  assert.ok(await l("#runCompare").isEnabled());
+  await l("#close").click();
+  await close();
+}
+
 // Check a shared design in both directions. The original applies only after
 // loading the downloaded ZIP, so this also exercises a real imported service.
 async function transfer(p, click, ready, hatch, root, temp, tag, yaml, live) {
@@ -299,6 +417,7 @@ async function transfer(p, click, ready, hatch, root, temp, tag, yaml, live) {
   assert.equal(report.sha256, pin);
   assert.equal(report.topics, 5);
   assert.equal(report.files, 5);
+  await compareContracts(p, click, hatch, root, temp, tag, archive, pin);
   await click("step:0");
   const name = l("#name");
   await name.fill("local-draft");

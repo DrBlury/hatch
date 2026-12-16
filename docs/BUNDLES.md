@@ -28,6 +28,49 @@ hatch bundle verify warehouse.zip --sha256 "$EXPECTED_SHA256" --json
 
 An empty or mismatched pin fails. Verification runs without a checkout and extracts nothing. It checks the ZIP layout, recomputes payload hashes, rebuilds the inventory and client collection, and checks HTTP-to-event links. A digest stored beside a replaceable ZIP only detects accidental changes. Use a digest from a trusted source to identify the expected artifact.
 
+## Compare two releases
+
+A ZIP can pass every integrity check and still describe an API that rejects an existing client. Use the deployed release as the **baseline** and the proposed version as the **candidate**. The comparison reads both verified contracts without installing or starting either service.
+
+Try the [parcel service](PROTOBUF.md) in an empty directory. This change lowers the label limit from eight to two.
+
+```sh
+hatch bundle released.zip --from example:parcel-scans
+hatch examples parcel-scans | sed 's/labels:array:max=8/labels:array:max=2/' > proposed.yaml
+hatch bundle proposed.zip --from proposed.yaml
+hatch bundle compare released.zip proposed.zip
+hatch bundle compare released.zip proposed.zip --html > review.html
+```
+
+Open `review.html` locally or print it. Expect **three risks** with code `limit.maxItems`. The OpenAPI schema and the `scans.drop` and `scans.pickup` event payloads all use this field. The fourth finding records a recipe change. To see the impact, send the same authenticated `POST /scans/drop` request with three labels to both running services. The original accepts it with `202`. The candidate rejects it with `400`. A response of `202` means the request was accepted for processing.
+
+[![Comparing two parcel service bundles in Studio](../assets/studio-comparison.png)](STUDIO.md#review-a-contract-change)
+
+### Stop a change in CI
+
+Use the same Hatch version in both jobs. Obtain each expected digest from its trusted producer. The following command intentionally exits nonzero for the parcel change above.
+
+```sh
+hatch bundle compare released.zip proposed.zip \
+  --base-sha256 "$RELEASE_SHA256" \
+  --candidate-sha256 "$PROPOSED_SHA256" \
+  --json --check > review.json
+```
+
+- A valid comparison writes its report before `--check` returns. Keep that file as a job artifact even when the check fails. For human review, use `--html` in place of `--json`. Without `--check` a valid comparison always succeeds.
+- Invalid input or a wrong digest fails before any report. Check the process status and require a complete report. Shell redirection can still create an empty file.
+- `needs_review` is true when the report has any `risk` or `review` findings. `added` and `info` alone pass. `identical` means both ZIPs have the same digest.
+- The counts include every finding. The report lists up to 256, highest priority first. `omitted` counts the rest. Review the original definitions for the full diff.
+
+| Level | Examples |
+| --- | --- |
+| At risk | Removed route, response, channel or forwarding destination. New required field or parameter. Tighter bound, changed credentials policy, wire format or message transport. |
+| Review | Changed schema reference, runtime settings, source list, forwarding order, new field on an existing model or a rule the checker cannot interpret. |
+| Added | New HTTP operation, event channel or shared schema. |
+| Note | Changed description, example or recipe. |
+
+The checker compares declarations, including local OpenAPI edits. It compares shared definitions once and leaves references unexpanded. It flags unfamiliar rules and nested schema edits beyond its traversal limit for inspection. It does not evaluate arbitrary Protobuf wire compatibility, generated client behavior, broker permissions, data migrations or business logic. Run client and service tests before a release. Review contract identifiers and numeric limits before sharing reports. They can identify your systems.
+
 ## Inside the archive
 
 | File | Contents |

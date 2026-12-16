@@ -74,8 +74,8 @@ func bundleCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&from, "from", "", "Build from a YAML recipe or example:NAME without creating a checkout")
-	cmd.PersistentFlags().BoolVar(&machine, "json", false, "Print the archive digest and counts as JSON")
+	cmd.PersistentFlags().BoolVar(&machine, "json", false, "Print the bundle summary or comparison as JSON")
 	verify.Flags().StringVar(&expected, "sha256", "", "Check the complete ZIP against a trusted SHA-256 digest")
-	cmd.AddCommand(verify)
+	cmd.AddCommand(verify, compareBundlesCmd(&machine))
 	return cmd
 }

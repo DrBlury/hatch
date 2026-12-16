@@ -1,4 +1,5 @@
 import { handoffs } from "./handoff.js";
+import { compareBundles } from "./compare.js";
 
 (() => {
   "use strict";
@@ -16,6 +17,7 @@ import { handoffs } from "./handoff.js";
         })[c],
     );
   const icons = {
+    swap: "M3 7h17m-4-4 4 4-4 4M21 17H4l4 4m-4-4 4-4",
     box: "M3 7l9-5 9 5v10l-9 5-9-5V7Zm0 0 9 5 9-5m-9 5v10M7.5 4.5l9 5v4",
     warehouse: "M2 21V8l10-6 10 6v13h-4V11H6v10H2Zm7-3h6m-6-4h6M10 7h4",
     receipt:
@@ -145,17 +147,26 @@ import { handoffs } from "./handoff.js";
     $("session").innerHTML =
       `<span></span>${live ? "Local session" : "Disconnected"}`;
   };
-  async function call(path, body, { type, digest, signal, binary } = {}) {
+  async function call(path, body, { type, digest, signal, binary, pins } = {}) {
     let r;
+    const multipart = body instanceof FormData;
     try {
       r = await fetch("/api/" + path, {
         method: body ? "POST" : "GET",
         headers: {
           "X-Hatch-Session": key,
-          ...(body ? { "Content-Type": type || "application/json" } : {}),
+          ...(body && !multipart
+            ? { "Content-Type": type || "application/json" }
+            : {}),
+          ...(pins?.baseline
+            ? { "X-Hatch-Baseline-SHA256": pins.baseline }
+            : {}),
+          ...(pins?.candidate
+            ? { "X-Hatch-Candidate-SHA256": pins.candidate }
+            : {}),
           ...(digest ? { "X-Hatch-SHA256": digest } : {}),
         },
-        body: body && !type ? JSON.stringify(body) : body,
+        body: body && !type && !multipart ? JSON.stringify(body) : body,
         signal,
         credentials: "omit",
         redirect: "error",
@@ -247,6 +258,7 @@ import { handoffs } from "./handoff.js";
       "Studio guide",
       `<p>Build a Go service in a new directory, or run <code>hatch studio</code> from an existing service to adjust its local environment. The browser only talks to this Hatch process.</p>
  <p><strong>Work with a teammate</strong></p><p>Open a recipe or a Hatch ZIP in Service. Review the routes and check a ZIP’s SHA-256 against a value from your teammate. Download a new checked ZIP in Review. Changes to source files belong in Git.</p>
+ <p><strong>Compare versions</strong></p><p>Choose Compare to check two ZIPs or Compare with ZIP in Review to use your current plan as the candidate. Start with the released baseline. Review affected fields and topics, then download JSON for tooling or HTML for offline reading and printing.</p>
  <p><strong>Try an event route</strong></p><p>Choose Browse examples in Service to try typed Protobuf scans, issue tracking or invoice reconciliation. Or choose Routes and add the parcel example. Two HTTP inputs feed one handler, which forwards each parcel to two subscribers. Review the recipe or export it to use <code>hatch init --from hatch.yaml</code> later.</p>
  <p><strong>Access and storage</strong></p><p>Hatch generates independent credentials in the private <code>.env</code> on disk. Live flow uses its own key. To work through dead letters, choose SQLite or PostgreSQL as the message transport and enable replay.</p>
  <p><strong>Keyboard</strong></p><p><kbd>Tab</kbd> moves between controls. <kbd>Alt</kbd> + <kbd>1</kbd> … <kbd>5</kbd> switches steps. Press <kbd>/</kbd> in Routes to find a handler, path or schema. <kbd>Esc</kbd> closes a dialog.</p>
@@ -334,6 +346,10 @@ import { handoffs } from "./handoff.js";
     load: loadRecipe,
     code,
   });
+  const compare = (draft) =>
+    compareBundles({ call, dialog, icon, esc, sharing }, draft);
+  $("compareBundles").innerHTML = icon("swap") + "<span>Compare</span>";
+  $("compareBundles").onclick = () => compare();
   $("openRecipe").onclick = () => sharing.open();
   $("openRecipe").innerHTML = icon("folder") + "Open recipe or ZIP";
   function loadRecipe(incoming) {
@@ -1420,6 +1436,8 @@ import { handoffs } from "./handoff.js";
       return;
     }
     if (act === "download" && plan?.recipe) return sharing.yaml(plan.recipe);
+    if (act === "compare" && plan?.review && !pending && mode === "new")
+      return compare({ ...body(), review: plan.review });
     if (act === "bundle" && plan?.review && !pending)
       return sharing.zip(b, { ...body(), review: plan.review });
     if (act === "copy") {

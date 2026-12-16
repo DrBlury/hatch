@@ -11,7 +11,7 @@
 
 **Build a Go service you can follow from the first HTTP request to the last worker.** Start in a local browser, in the terminal or from a recipe. Hatch generates Go source, [APIWeaver](https://github.com/DrBlury/apiweaver) routes, [Protoflow](https://github.com/DrBlury/protoflow) handlers, storage, Compose infrastructure, contracts and tests. The service runs independently of the generator.
 
-[Quick start](#quick-start) · [Studio](docs/STUDIO.md) · [Protobuf](docs/PROTOBUF.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Scenarios](#run-a-business-scenario) · [Live flow](docs/TRACE.md) · [Operations](docs/SETUP.md#follow-messages-and-handle-dead-letters) · [Team handoff](#share-with-a-team) · [Brand kit](assets/brand/README.md)
+[Quick start](#quick-start) · [Interactive demo](https://csr.sh/en/projects#service-lab) · [Studio](docs/STUDIO.md) · [Protobuf](docs/PROTOBUF.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Scenarios](#run-a-business-scenario) · [Live flow](docs/TRACE.md) · [Operations](docs/SETUP.md#follow-messages-and-handle-dead-letters) · [Team handoff](#share-with-a-team) · [Brand kit](assets/brand/README.md)
 
 ## Quick start
 
@@ -49,6 +49,8 @@ hatch dev
 ```
 
 [![One typed parcel scan travels to the tracking and audit handlers](assets/parcel-routing.svg)](docs/PROTOBUF.md)
+
+[Follow a recorded scan or a failed delivery](https://csr.sh/en/projects#service-lab) in your browser. Download the lab there to reproduce four service examples locally.
 
 The [walkthrough](docs/PROTOBUF.md) follows a scan from APIWeaver through Protoflow, tests a rejected payload and opens the generated schema in Protobuf VSC.
 
@@ -169,6 +171,14 @@ hatch init wholesale --from ../storefront.zip --dry-run
 The [bundle](docs/BUNDLES.md#use-a-bundle-without-extracting-it) contains the recipe, AsyncAPI, a manifest and, for HTTP services, OpenAPI and a Postman collection. The [typed parcel example](docs/PROTOBUF.md) adds its `.proto` schema. It excludes `.env` and Go source code. Review schema examples and use `--sha256` with a digest from a trusted source when exchanging files.
 
 To start a new GitHub repository, preview the initial commit in a fresh generated project with `hatch github owner/repo`. Publishing requires `--publish`. To create and push in one command, pass `--github owner/repo` to `hatch init`. The repository defaults to private. Hatch checks the generated baseline and refuses existing repositories. [Review permissions, scope and recovery](docs/GITHUB.md).
+
+## Review a contract change
+
+A shipping client sends three labels. A proposed release lowers the limit from eight to two. [Run this example](docs/BUNDLES.md#compare-two-releases) to see which HTTP schema and event payloads would change.
+
+[![Hatch Studio showing the three definitions affected by a smaller label limit](assets/studio-comparison.png)](docs/STUDIO.md#review-a-contract-change)
+
+In **Studio**, choose **Compare** for two ZIPs or **Compare with ZIP** to check your current plan. In CI, run `hatch bundle compare released.zip proposed.zip --check --json`. A risk or a change that needs review fails the check after writing the report. Use `--html` in place of `--json` for a printable offline review.
 
 ## Tune the setup
 

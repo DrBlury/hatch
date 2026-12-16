@@ -74,23 +74,27 @@ export function handoffs({ icon, esc, btn, dialog, call, load, code }) {
   function yaml(recipe) {
     download(new Blob([recipe], { type: "application/yaml" }), "hatch.yaml");
   }
+  async function build(body, signal) {
+    const response = await call("bundle", body, { binary: true, signal });
+    const blob = await response.blob();
+    const bytes = await crypto.subtle.digest(
+      "SHA-256",
+      await blob.arrayBuffer(),
+    );
+    const digest = Array.from(new Uint8Array(bytes), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("");
+    if (digest !== response.headers.get("X-Hatch-SHA256"))
+      throw Error("The generated archive changed in transit. Try again.");
+    return { blob, digest };
+  }
   async function zip(trigger, body) {
     const panel = trigger.closest(".handoff");
     const result = panel.querySelector(".digest");
     trigger.disabled = true;
     result.textContent = "Building and checking the ZIP…";
     try {
-      const response = await call("bundle", body, { binary: true });
-      const blob = await response.blob();
-      const bytes = await crypto.subtle.digest(
-        "SHA-256",
-        await blob.arrayBuffer(),
-      );
-      const digest = Array.from(new Uint8Array(bytes), (b) =>
-        b.toString(16).padStart(2, "0"),
-      ).join("");
-      if (digest !== response.headers.get("X-Hatch-SHA256"))
-        throw Error("The download changed in transit. Try again.");
+      const { blob, digest } = await build(body);
       if (!panel.isConnected) return;
       download(blob, body.create.name + ".zip");
       result.innerHTML =
@@ -105,7 +109,7 @@ export function handoffs({ icon, esc, btn, dialog, call, load, code }) {
   function controls() {
     return `<div class="handoff">
      <div class="row"><h2>${icon("file")}Share this design</h2>
-      <div class="handoff-buttons">${btn("download", icon("download") + "hatch.yaml")}${btn("bundle", icon("download") + "Contract ZIP")}</div>
+      <div class="handoff-buttons">${btn("compare", icon("swap") + "Compare with ZIP")}${btn("download", icon("download") + "hatch.yaml")}${btn("bundle", icon("download") + "Contract ZIP")}</div>
      </div>
      <p class="sub">The ZIP includes the recipe, AsyncAPI and, for HTTP services, OpenAPI and Postman. Review settings, examples and secret names before sharing. Private values stay on disk.</p>
      <div class="digest" role="status"></div>
@@ -395,5 +399,5 @@ export function handoffs({ icon, esc, btn, dialog, call, load, code }) {
       { once: true },
     );
   }
-  return { open, inventory, yaml, zip, controls };
+  return { open, inventory, yaml, zip, controls, build, download };
 }

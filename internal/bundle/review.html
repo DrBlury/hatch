@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>{{.Candidate.Project}} · Contract review · Hatch</title>
+<style>
+:root{
+  color-scheme:light dark;
+  --bg:#f4f6f5;--paper:#fff;--ink:#172320;--muted:#52605e;--line:#d3dcd9;
+  --brand:#bf441a;--risk:#ac2c15;--riskbg:#fff0e8;--review:#824c05;--reviewbg:#fff6dd;
+  --good:#086553;--goodbg:#dff5ee;--soft:#edf1f0;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
+}
+@media screen and (prefers-color-scheme:dark) {
+ :root{
+  --bg:#0e1617;--paper:#172124;--ink:#eff5f3;--muted:#b9c9c6;--line:#354849;
+  --brand:#ff9e74;--risk:#ffab83;--riskbg:#3f271e;--review:#ffd580;--reviewbg:#372d1d;
+  --good:#72ddc0;--goodbg:#113931;--soft:#223131;
+ }
+}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.53 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow-wrap:anywhere}
+main{width:min(100%,1080px);margin:auto;padding:28px clamp(16px,5vw,54px) 40px}
+header,.brand,.lead,.caption{display:flex;align-items:center;gap:12px}
+header,.caption{justify-content:space-between}
+header{padding-bottom:18px;border-bottom:1px solid var(--line);margin-bottom:28px}
+.brand{font-size:23px;font-weight:720;letter-spacing:-.05em;gap:8px}
+.brand svg{height:36px;width:33px;color:var(--brand)}
+b,code,small{font-family:var(--mono)}
+b{font-size:11px;text-transform:uppercase;letter-spacing:.085em;color:var(--muted)}
+h1,h2,p,ol{margin:0}
+.lead{flex-wrap:wrap;gap:10px 20px}
+h1{font-size:clamp(29px,4.8vw,48px);letter-spacing:-.05em;line-height:1.13}
+h2{font-size:20px;letter-spacing:-.025em}
+p{color:var(--muted)}
+.lead+p{margin:10px 0 24px;max-width:76ch}
+strong{display:inline-block;font-size:13px;font-weight:650;border-radius:7px;line-height:1.35;padding:6px 10px;background:var(--soft);color:var(--muted)}
+.risk{color:var(--risk);background:var(--riskbg)}
+.review{color:var(--review);background:var(--reviewbg)}
+.added{color:var(--good);background:var(--goodbg)}
+.pair,.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+article,.stats,ol{background:var(--paper);border:1px solid var(--line);border-radius:16px}
+article{padding:18px 20px}
+article code{display:block;max-width:32.2ch;word-break:break-all;color:var(--muted);font-size:12px;margin:6px 0 0;user-select:all;line-height:1.45}
+article h2{margin:6px 0 3px}
+article p{font-size:14px}
+.stats{grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin:12px 0 28px}
+.stats div{padding:14px 20px}
+.stats div+div{border-left:1px solid var(--line)}
+.stats span{display:block;font:650 30px/1.25 var(--mono);letter-spacing:-.06em;font-variant-numeric:tabular-nums}
+.stats .flag span{color:var(--risk)}
+.caption{margin:0 0 12px;flex-wrap:wrap}
+ol{list-style:none;padding:0 20px}
+li{display:grid;grid-template-columns:88px minmax(0,1fr);align-items:start;gap:8px 14px;padding:17px 0}
+li+li{border-top:1px solid var(--line)}
+li strong{justify-self:start}
+li code{font-size:14px;font-weight:650}
+li p{margin:3px 0 6px}
+small{display:block;color:var(--muted);font-size:12px}
+aside{margin:12px 0;border-left:3px solid var(--brand);padding:4px 12px}
+footer{margin-top:24px;padding-top:16px;border-top:1px solid var(--line);font-size:13px}
+footer p+p{margin-top:5px}
+@media screen and (max-width:690px) {
+ main{padding-block:18px 24px}
+ header{margin-bottom:20px}
+ .pair{grid-template-columns:minmax(0,1fr)}
+ article{padding:14px 16px}
+ .stats{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:20px}
+ .stats div{padding:10px 16px}
+ .stats div:nth-child(n+3){border-top:1px solid var(--line)}
+ .stats div:nth-child(3){border-left:0}
+ li{grid-template-columns:minmax(0,1fr);gap:8px}
+ ol{padding:0 16px}
+}
+@media print{
+ :root{color-scheme:light}
+ @page{margin:14mm}
+ body{background:white;font-size:10pt}
+ main{width:100%;padding:0}
+ header{margin-bottom:14px;padding-bottom:10px}
+ .brand{font-size:18px}
+ h1{font-size:26pt}
+ h2{font-size:14pt}
+ .lead+p{margin:6px 0 14px}
+ article,.stats div{padding:8px 12px}
+ .stats{margin:8px 0 16px}
+ .stats span{font-size:18pt}
+ .caption{break-after:avoid}
+ ol{border:0;padding:0}
+ li{padding:9px 0;grid-template-columns:18mm minmax(0,1fr)}
+ li strong{padding:3px 0}
+ article code,small{font-size:8pt}
+ li code{font-size:9pt}
+ .pair,.stats,li,aside,footer{break-inside:avoid}
+ footer{margin-top:12px;font-size:9pt}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand">
+<svg aria-hidden="true" viewBox="0 0 40 44"><path fill="currentColor" d="M3 11h34v3H3zM6 7h28v3H6zM11 3h18v3H11zM3 30h34v3H3zM6 34h28v3H6zM11 38h18v3H11z"/><path fill="currentColor" fill-rule="evenodd" d="M10 16h20v12H10z M13 18v2.7l2.4 1.3-2.4 1.4V26l6.5-4z M19 23.8V26h7v-2.2z"/></svg>Hatch</div>
+<b>Contract review</b>
+</header>
+<div class="lead">
+<h1>{{.Candidate.Project}}</h1>
+{{if .Identical}}<strong class="added">Identical ZIPs</strong>{{else if .NeedsReview}}<strong class="risk">Review required</strong>{{else}}<strong class="added">No blocking findings</strong>{{end}}
+</div>
+<p>{{if .Identical}}Both verified archives contain exactly the same bytes.{{else if .NeedsReview}}The candidate would fail the contract check. Review the affected definitions and test existing clients before releasing.{{else}}This change passes the structural check. Test clients and handlers before releasing.{{end}}</p>
+<div class="pair">
+<article><b>01 · Baseline</b>{{template "archive" .Baseline}}</article>
+<article><b>02 · Candidate</b>{{template "archive" .Candidate}}</article>
+</div>
+<div class="stats">
+<div{{if .Counts.Risk}} class="flag"{{end}}><span>{{.Counts.Risk}}</span>At risk</div>
+<div><span>{{.Counts.Review}}</span>To review</div>
+<div><span>{{.Counts.Added}}</span>Added</div>
+<div><span>{{.Counts.Info}}</span>{{if eq .Counts.Info 1}}Note{{else}}Notes{{end}}</div>
+</div>
+{{if .Changes}}
+<div class="caption"><h2>Changes by priority</h2><b>{{len .Changes}} shown</b></div>
+{{if .Omitted}}<aside>{{.Omitted}} more findings count toward the decision. For the complete diff, review the original contracts.</aside>{{end}}
+<ol>
+{{range .Changes}}
+<li>
+<strong class="{{.Level}}">{{if eq .Level "risk"}}At risk{{else if eq .Level "review"}}Review{{else if eq .Level "added"}}Added{{else}}Note{{end}}</strong>
+<div><code>{{.Target}}</code><p>{{.Detail}}</p><small>{{if eq .Area "http"}}HTTP{{else if eq .Area "events"}}Events{{else if eq .Area "schema"}}Schema{{else}}Service{{end}} · {{.Code}}</small></div>
+</li>
+{{end}}
+</ol>
+{{end}}
+<footer>
+<p>This report compares verified Hatch bundles. Check both SHA-256 values against trusted release records. Review service and contract identifiers before sharing.</p>
+<p>The comparison covers declared interfaces. It cannot establish runtime compatibility, message delivery or application behavior.</p>
+</footer>
+</main>
+</body>
+</html>
+{{define "archive"}}<h2>{{.Project}}</h2><p>{{.Routes}} HTTP {{if eq .Routes 1}}route{{else}}routes{{end}} · {{.Topics}} {{if eq .Topics 1}}topic{{else}}topics{{end}}</p><code aria-label="SHA-256">{{.SHA256}}</code>{{end}}
