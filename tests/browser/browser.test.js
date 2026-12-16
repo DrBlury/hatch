@@ -135,12 +135,79 @@ async function startService(t, inventory = false) {
   throw Error("service did not become ready");
 }
 
+// Traffic may already be in the thousands on a shared CI service. A display
+// such as "1,234" or "1 234" is not a JavaScript number. Keep snapshots until
+// pause so an in-flight browser poll cannot race an independent API fetch.
+function sampleCounts(page, origin) {
+  const pending = [];
+  function observe(response) {
+    if (response.url() !== origin + "/api/handlers" || !response.ok()) return;
+    pending.push(
+      response.json().then(
+        (rows) => rows.reduce((sum, row) => sum + (row.stats?.messages_processed ?? 0), 0),
+        // A poll can be cancelled by Pause while the body is still in flight.
+        () => null,
+      ),
+    );
+  }
+  page.on("response", observe);
+  return async () => {
+    page.off("response", observe);
+    const totals = (await Promise.all(pending)).filter((v) => v > 0);
+    assert.ok(totals.length > 0, "no completed positive handler snapshots");
+    const { visible, expected } = await page.evaluate((values) => {
+      const fmt = new Intl.NumberFormat();
+      return {
+        visible: document.getElementById("total").textContent,
+        expected: values.map((n) => fmt.format(n)),
+      };
+    }, totals);
+    assert.ok(expected.includes(visible), "displayed count " + visible + " differs from " + expected.join(", "));
+  };
+}
+
+async function waitForHandled(page) {
+  await page.waitForFunction(() => {
+    const value = document.getElementById("total")?.textContent;
+    return value && value !== "—" && value !== new Intl.NumberFormat().format(0);
+  });
+}
+
+// Keep the grouping boundary deterministic even when a short run has only
+// processed a few records. This extra page leaves the live checks intact.
+async function groupedCount(browser, origin, engine) {
+  const page = await browser.newPage({
+    locale: { chromium: "de-DE", firefox: "fr-FR", webkit: "en-US" }[engine],
+    viewport: { width: 320, height: 740 },
+  });
+  try {
+    page.setDefaultTimeout(7500);
+    const check = sampleCounts(page, origin);
+    const response = await fetch(origin + "/api/handlers");
+    assert.equal(response.status, 200);
+    const rows = await response.json();
+    assert.ok(rows.length > 0);
+    rows.forEach(({ stats }, i) => { stats.messages_processed = i ? 0 : 1_234_567; });
+    await page.route(origin + "/api/handlers", (route) => route.fulfill({ json: rows }));
+    await page.goto(origin);
+    await waitForHandled(page);
+    await page.locator("#pause").click();
+    await page.getByText("Paused", { exact: true }).waitFor();
+    await check();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  } finally {
+    await page.close();
+  }
+}
+
 async function dashboard(p, web, reader) {
+  const checkCount = sampleCounts(p, web);
   await p.goto(web);
   await p.getByText("Live", { exact: true }).waitFor();
-  await p.waitForFunction(() => Number(document.getElementById("total").textContent) > 0);
+  await waitForHandled(p);
   await p.locator("#pause").click();
   await p.getByText("Paused", { exact: true }).waitFor();
+  await checkCount();
   await p.locator("#query").fill("simulator.input");
   assert.equal(await p.locator("details").count(), 1);
   await p.locator("summary").click();
@@ -483,6 +550,7 @@ test("generated monitoring and API pages", async (t) => {
             errors.push("external request " + url.origin);
             return route.abort();
           });
+          if (width === 320) await groupedCount(browser, web, name);
           await dashboard(p, web, reader);
           assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width);
           if (width > 800) await frontend(p, api, token, frontendOrigin);
