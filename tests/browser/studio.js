@@ -576,13 +576,27 @@ async function runCompanion(t, p, hatch, dir, allow) {
   const links = await p
     .locator(".service-links a")
     .evaluateAll((anchors) => anchors.map((a) => a.href));
-  const api = new URL(links[0]).origin,
-    dashboard = new URL(links[1]).origin;
-  allow.add(api);
-  allow.add(dashboard);
-  const keys = generatedKeys(await readFile(join(cwd, ".env"), "utf8"));
+  const saved = await readFile(join(cwd, ".env"), "utf8");
+  const keys = generatedKeys(saved);
   execFileSync("go", ["build", "-mod=readonly", "-o", bin, "."], { cwd, env });
-  const running = child(bin, [], cwd);
+  // companion() has checked all three links against the saved configuration.
+  // Those addresses may be occupied after the build. Keep their routes and
+  // fragments, but isolate this process and its clients on fresh ports.
+  const [httpPort, dashboardPort] = await servicePorts();
+  const ports = {
+    APP_SERVER_PORT: String(httpPort),
+    WEBUI_PORT: String(dashboardPort),
+    METRICS_ENABLED: "false",
+  };
+  const [explorer, flow, events] = links.map((link, index) => {
+    const url = new URL(link);
+    url.port = index === 1 ? ports.WEBUI_PORT : ports.APP_SERVER_PORT;
+    return url;
+  });
+  const api = explorer.origin;
+  allow.add(api);
+  allow.add(flow.origin);
+  const running = child(bin, [], cwd, ports);
   t.after(running.close);
   try {
     await waitFor(async () => {
@@ -608,7 +622,7 @@ async function runCompanion(t, p, hatch, dir, allow) {
     const out = execFileSync(
       hatch,
       ["request", "POST", args[1], "-i", "--data", args[2]],
-      { cwd, env, encoding: "utf8" },
+      { cwd, env: { ...env, ...ports }, encoding: "utf8" },
     );
     assert.match(out, /202 Accepted/);
     const request = (machine) =>
@@ -634,7 +648,7 @@ async function runCompanion(t, p, hatch, dir, allow) {
     }).trim();
     assert.match(id, /^[A-Z0-9]{26}$/);
     assert.ok(!out.includes(id));
-    await p.goto(links[1]);
+    await p.goto(flow.href);
     await p.locator("#token").fill(keys.PROTOFLOW_OPERATIONS_READ_TOKEN);
     await p.getByRole("button", { name: "Unlock", exact: true }).click();
     await p.locator("#requests button").filter({ hasText: id }).press("Enter");
@@ -643,7 +657,7 @@ async function runCompanion(t, p, hatch, dir, allow) {
     assert.ok(!(await p.locator("body").innerText()).includes("lathe"));
     await p.locator("#lock").click();
     assert.equal(await p.locator("#requests button").count(), 0);
-    await p.goto(links[0]);
+    await p.goto(explorer.href);
     await p.locator("#fields").waitFor();
     assert.equal(await p.locator("#path").textContent(), "/v2/repairs");
     await p.getByLabel("hours", { exact: true }).fill("2");
@@ -651,11 +665,15 @@ async function runCompanion(t, p, hatch, dir, allow) {
     await p.locator("#send").click();
     await p.locator("#status").filter({ hasText: "202" }).waitFor();
     await p.locator("#token").fill("");
-    await p.goto(links[2]);
+    await p.goto(events.href);
     await p.locator("#filter").fill("repairs.queue");
     await p.locator("#address").waitFor();
   } finally {
     await running.close();
+    assert.ok(
+      (await readFile(join(cwd, ".env"), "utf8")) === saved,
+      "the companion exercise changed the local environment",
+    );
   }
 }
 
