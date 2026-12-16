@@ -185,13 +185,21 @@ class Lab:
         assert self.tokens[name] != self.token
         self.helm(release=name, chart=cwd / "deploy/helm", image=image, extra=("--set", "existingSecret=" + name))
 
+    # Each lab has fresh volumes, credentials, pods and application images.
+    # Avoid pulling the identical PostgreSQL tag for each cluster of a run.
+    database_image_id = None
+
     def prepare(self):
         print("Generating a service from this checkout and building its Dockerfile", flush=True)
         self.run("go", "build", "-o", str(self.root / "hatch"), "./cmd/hatch", cwd=HERE.parents[1], timeout=480)
         self.run(str(self.root / "hatch"), "init", "orders", "--target", "kubernetes", "--operations", "replay",
                  timeout=300)
         self.run("docker", "build", "-t", self.image, ".", cwd=self.service, timeout=900)
-        self.run("docker", "pull", DATABASE, timeout=300)
+        if Lab.database_image_id is None:
+            self.run("docker", "pull", DATABASE, timeout=300)
+            Lab.database_image_id = self.run("docker", "image", "inspect", DATABASE, "--format", "{{.Id}}")
+        elif Lab.database_image_id != self.run("docker", "image", "inspect", DATABASE, "--format", "{{.Id}}"):
+            raise RuntimeError("database image changed between clusters")
         self.load_images(DATABASE, self.image)
         self.database()
         self.helm()

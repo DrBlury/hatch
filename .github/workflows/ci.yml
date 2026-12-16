@@ -97,7 +97,7 @@ jobs:
           helm version --short
           args=(--orders 250 --kills 2 --cases)
           if [[ "$FULL" == true ]]; then
-            args=(--orders 10000 --kills 5 --cases --keda --node-stall)
+            args=(--orders 10000 --kills 5 --cases --keda --node-stall --failover)
           fi
           python3 -B tests/kubernetes/run.py "${args[@]}" --report "$RUNNER_TEMP/recovery.json"
           {

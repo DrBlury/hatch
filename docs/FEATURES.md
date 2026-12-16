@@ -14,6 +14,8 @@ Start with **one real input and one expected result**. Keep infrastructure out o
 | Can the first job wait? | Use `fixed` for predictable traffic and no autoscaler. | `queue` keeps a warm worker for bursts. `idle` can reach zero. Both need KEDA and a separate read-only PostgreSQL login. Check peak database connections first. |
 | Who can recover failures? | Use `read` to follow work and inspect SQL failures. | Enable `replay` only for operators who can check for earlier side effects. Keep separate tokens. `off` disables protected operations, not public counters. |
 
+If clients cannot tolerate losing an accepted change, check the **database** too. Worker replacement relies on a surviving copy of all the transaction data. Review [the writer endpoint and failover policy](KUBERNETES.md#when-the-database-primary-changes) before choosing an infrastructure provider.
+
 ### What gets generated
 
 | Layer | Included when selected | Your part |

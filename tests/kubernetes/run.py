@@ -11,6 +11,7 @@ import partners
 import outages
 import replay
 import stalled
+import standby
 from client import apis, ready_pods
 from cluster import ephemeral, HERE
 from faults import interrupt, replacements
@@ -95,6 +96,7 @@ def main():
     parser.add_argument("--keda", action="store_true", help="Also install KEDA in the temporary cluster")
     parser.add_argument("--cases", action="store_true", help="Build and run a custom API and ordered inventory service")
     parser.add_argument("--node-stall", action="store_true", help="Also pause one node in a separate two-node cluster")
+    parser.add_argument("--failover", action="store_true", help="Promote a synchronous PostgreSQL standby on another lab node")
     parser.add_argument("--report", type=pathlib.Path, help="Optional path for a new non-secret JSON result")
     options = parser.parse_args()
     if not 50 <= options.orders <= 15000 or not 1 <= options.kills <= 6:
@@ -106,6 +108,8 @@ def main():
         result = exercise(lab, options)
     if options.node_stall:
         result["node_stall"] = stalled.exercise()
+    if options.failover:
+        result["failover"] = standby.exercise()
     result["elapsed_seconds"] = round(time.monotonic() - start, 1)
     report = json.dumps(result, indent=2)
     if options.report:
