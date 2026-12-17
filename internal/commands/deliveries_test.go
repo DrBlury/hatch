@@ -194,10 +194,10 @@ func TestDeliveryCLI(t *testing.T) {
 			}
 			switch decision.Ticket {
 			case "DENIED":
-				http.Error(w, "private-value", 403)
+				http.Error(w, "private-value", http.StatusForbidden)
 				return
 			case "STALE":
-				http.Error(w, "private-value", 412)
+				http.Error(w, "private-value", http.StatusPreconditionFailed)
 				return
 			case "TIMEOUT":
 				panic(http.ErrAbortHandler)

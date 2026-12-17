@@ -126,7 +126,7 @@ func readSteps(ctx context.Context, db postgres.SQL, p Profile) (map[string]int,
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	known := make(map[Step]bool)
 	for _, m := range steps(p) {
 		known[m.Step] = true

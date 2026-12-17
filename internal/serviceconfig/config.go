@@ -54,7 +54,8 @@ type operatorFiles struct {
 func (c *Config) configureOperators(d Defaults, problem func(string, string)) {
 	p := &c.Protoflow
 	cluster := c.Value("HATCH_IN_CLUSTER", "") == "1"
-	historyOnly := d.Distributed && d.API && c.Role == "worker" && cluster && (d.Operations == "read" || d.Operations == "replay")
+	apiWorker := d.Distributed && d.API && c.Role == "worker"
+	historyOnly := apiWorker && cluster && (d.Operations == "read" || d.Operations == "replay")
 	if historyOnly {
 		c.OperationsHistory = true
 		p.WebUIEnabled = false
@@ -88,7 +89,7 @@ func (c *Config) configureOperators(d Defaults, problem func(string, string)) {
 			return
 		}
 		if d.Operations == "read" || d.Operations == "replay" {
-			c.readOperations(d.Operations == "replay" && !(d.Distributed && d.API && c.Role == "worker"), problem)
+			c.readOperations(d.Operations == "replay" && !apiWorker, problem)
 		} else if d.Operations != "" && d.Operations != "off" {
 			problem("operations", "choose off, read or replay")
 		}

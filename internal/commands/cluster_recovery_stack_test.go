@@ -16,7 +16,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,8 +57,7 @@ func recoveryCredentials(t *testing.T, root string) (string, string) {
 // local login, network, volume or cluster role is reused. A real dump goes
 // to a second database. Both application processes and pools are replaced.
 func TestClusterRecoveryStack(t *testing.T) {
-	selected := os.Getenv("HATCH_TEST_STORES")
-	if testing.Short() || runtime.GOOS == "windows" || !(selected == "all" || slices.Contains(strings.Split(selected, ","), "postgres")) {
+	if testing.Short() || runtime.GOOS == "windows" || !postgresStackSelected() {
 		t.Skip("set HATCH_TEST_STORES=postgres on Linux or macOS with Docker")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)

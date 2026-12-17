@@ -137,7 +137,8 @@ func (p Project) SampleRequest() string {
 	if r.WaitsForReceipt {
 		cmd += " --wait"
 	}
-	if p.Distributed() && !(p.WithKVAPI && r.Method == "PUT" && r.Path == "/kv/greeting") {
+	kvWrite := p.WithKVAPI && r.Method == "PUT" && r.Path == "/kv/greeting"
+	if p.Distributed() && !kvWrite {
 		cmd += " --key demo-1"
 	}
 	cmd += r.flags

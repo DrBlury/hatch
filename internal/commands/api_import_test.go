@@ -89,8 +89,8 @@ func TestImportedInventoryClient(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	reader, writer := io.Pipe()
-	defer reader.Close()
-	defer writer.Close()
+	defer func() { _ = reader.Close() }()
+	defer func() { _ = writer.Close() }()
 	processed := make(chan struct{}, 2)
 	go func() {
 		scanner := bufio.NewScanner(reader)
@@ -141,7 +141,7 @@ func TestImportedInventoryClient(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		data, err := io.ReadAll(resp.Body)
 		if err != nil {
 			t.Fatal(err)

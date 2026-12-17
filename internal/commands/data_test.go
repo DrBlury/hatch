@@ -8,10 +8,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+func postgresStackSelected() bool {
+	selected := os.Getenv("HATCH_TEST_STORES")
+	return selected == "all" || slices.Contains(strings.Split(selected, ","), "postgres")
+}
 
 // Pair independent database and key-value adapters so one job exercises both
 // stores under load and across a service restart.

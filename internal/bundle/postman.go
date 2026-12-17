@@ -38,7 +38,8 @@ func collection(p scaffold.Project, spec *openapi3.T, routes []scaffold.HTTPRout
 	}
 	for _, r := range routes {
 		suffix := ""
-		if p.Distributed() && !(p.Scenario != "" && r.OperationID == "submitCommand") {
+		journal := p.Scenario != "" && r.OperationID == "submitCommand"
+		if p.Distributed() && !journal {
 			// The admission scope is the service. Distinct operations cannot
 			// share the journal example's single key, even on different paths.
 			digest := sha256.Sum256([]byte(r.Method + " " + r.Path))

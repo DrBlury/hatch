@@ -85,7 +85,7 @@ func loadRollout(p scaffold.Project, path string) (deployValues, error) {
 		v.Worker.Replicas = 1
 		v.Worker.Scaling.Mode = "fixed"
 		if path != "" {
-			return v, errors.New("Helm values require --target kubernetes")
+			return v, errors.New("using Helm values requires --target kubernetes")
 		}
 		return v, nil
 	}
@@ -164,7 +164,7 @@ func preflightCmd() *cobra.Command {
 			return nil
 		},
 	}
-	o.liveDatabase.bind(cmd)
+	o.bind(cmd)
 	cmd.Flags().Lookup("database-file").Usage = "Only DATABASE_URL for the service login, with --database-only"
 	flags := cmd.Flags()
 	flags.StringVar(&o.cluster, "context", "", "Exact kubeconfig context. No implicit current cluster")
@@ -223,7 +223,7 @@ func (o rolloutOptions) run(ctx context.Context, p scaffold.Project, v deployVal
 		r.check("database.tls", false, "", err.Error())
 		return r
 	}
-	defer ep.conn.Close()
+	defer func() { _ = ep.conn.Close() }()
 	r.check("database.tls", true, "Verified the configured server identity and encrypted session.", "")
 	if !o.databaseOnly {
 		matches := ep.mountedCA == "" && v.DatabaseCA == "" && o.ca == "" || ep.mountedCA == "/etc/hatch/db/ca.crt" && v.DatabaseCA != "" && o.ca != ""
@@ -390,7 +390,7 @@ func (o rolloutOptions) scalerChecks(ctx context.Context, app databaseEndpoint, 
 		r.check("scaler.tls", false, "", "Check the scaler login, --ca and sslmode=verify-full.")
 		return
 	}
-	defer ep.conn.Close()
+	defer func() { _ = ep.conn.Close() }()
 	same := app.target == ep.target && app.login != ep.login
 	r.check("scaler.login", same, "Separate TLS-verified login on the same endpoint.", "Use a distinct scaler login on the same PostgreSQL endpoint and database.")
 	if !same {
@@ -401,7 +401,7 @@ func (o rolloutOptions) scalerChecks(ctx context.Context, app databaseEndpoint, 
 		r.check("scaler.query", false, "", "Cannot start a read-only scaler query.")
 		return
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var excessive bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM pg_catalog.pg_class t JOIN pg_catalog.pg_namespace s ON s.oid=t.relnamespace

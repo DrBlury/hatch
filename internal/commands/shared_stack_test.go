@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,8 +15,7 @@ import (
 // An example job must not be counted as a sale. A paused outgoing route
 // must not acknowledge or discard deliveries while its receiver is unset.
 func TestSharedDeliveryStack(t *testing.T) {
-	selected := os.Getenv("HATCH_TEST_STORES")
-	if testing.Short() || !(selected == "all" || slices.Contains(strings.Split(selected, ","), "postgres")) {
+	if testing.Short() || !postgresStackSelected() {
 		t.Skip("set HATCH_TEST_STORES=postgres to run a private Compose project")
 	}
 	base := t.TempDir()

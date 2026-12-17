@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,8 +24,7 @@ import (
 // Build a custom service rather than relying on a bundled example. The API
 // never consumes the deliveries, so a replay remains observable after restart.
 func TestClusterOIDCStack(t *testing.T) {
-	stores := os.Getenv("HATCH_TEST_STORES")
-	if testing.Short() || runtime.GOOS == "windows" || !(stores == "all" || slices.Contains(strings.Split(stores, ","), "postgres")) {
+	if testing.Short() || runtime.GOOS == "windows" || !postgresStackSelected() {
 		t.Skip("set HATCH_TEST_STORES=postgres on Linux or macOS with Docker")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
@@ -51,7 +49,11 @@ func TestClusterOIDCStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer owner.Close()
+	defer func() {
+		if err := owner.Close(); err != nil {
+			t.Error("close the migration owner connection")
+		}
+	}()
 	if err = dbplan.Ensure(ctx, owner, dbplan.Profile{Service: "packing"}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +185,7 @@ func (c *operatorBrowser) call(t *testing.T, method, path, reason, bearer string
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != want {
 		t.Fatalf("%s %s returned HTTP %d instead of %d", method, path, res.StatusCode, want)
 	}
@@ -221,7 +223,7 @@ func (c *operatorBrowser) signIn(t *testing.T, oldToken string) {
 	if err != nil {
 		t.Fatal("issuer or callback error")
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != 200 || res.Request.URL.Fragment != "stream" {
 		t.Fatal("sign-in failed")
 	}

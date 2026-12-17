@@ -102,7 +102,7 @@ func (p Project) Render() (Files, error) {
 	}
 	if p.Kubernetes() {
 		if err = p.helmFiles(out); err != nil {
-			return nil, fmt.Errorf("Helm chart: %w", err)
+			return nil, fmt.Errorf("render Helm chart: %w", err)
 		}
 	}
 	out[Manifest], err = p.Encode()

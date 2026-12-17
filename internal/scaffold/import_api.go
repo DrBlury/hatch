@@ -464,7 +464,11 @@ func (s *apiSource) responses(operation object, c *RouteContract) error {
 func generatedOperationID(method, path string) string {
 	var result strings.Builder
 	result.WriteString(method)
-	for _, part := range strings.FieldsFunc(path, func(r rune) bool { return !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9') }) {
+	for _, part := range strings.FieldsFunc(path, func(r rune) bool {
+		letter := 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z'
+		digit := '0' <= r && r <= '9'
+		return !letter && !digit
+	}) {
 		result.WriteString(strings.ToUpper(part[:1]) + part[1:])
 	}
 	return result.String()

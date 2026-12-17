@@ -302,7 +302,8 @@ func (c RouteContract) validate(e Endpoint) error {
 			return fmt.Errorf("duplicate parameter %s", key)
 		}
 		seen[key] = true
-		if !p.Schema.scalar() && !(p.In == "query" && p.Schema.Type == "array" && p.Schema.Items != nil && p.Schema.Items.scalar() && !p.Schema.Items.Nullable) || p.Schema.Nullable {
+		repeated := p.In == "query" && p.Schema.Type == "array" && p.Schema.Items != nil && p.Schema.Items.scalar() && !p.Schema.Items.Nullable
+		if p.Schema.Nullable || !p.Schema.scalar() && !repeated {
 			return errors.New("use scalar parameters or repeated query values")
 		}
 		if err = check(p.Schema); err != nil {

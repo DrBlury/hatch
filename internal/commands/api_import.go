@@ -36,7 +36,7 @@ func (o importOptions) read(cmd *cobra.Command) ([]scaffold.APIImportRoute, erro
 		if err != nil {
 			return nil, errors.New("could not open the OpenAPI file")
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		input = f
 	}
 	raw, err := io.ReadAll(io.LimitReader(input, scaffold.MaxOpenAPIImport+1))

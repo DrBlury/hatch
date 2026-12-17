@@ -21,7 +21,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -155,8 +154,7 @@ func (r *namedReceiver) serve(t *testing.T, w http.ResponseWriter, req *http.Req
 // Build and use the actual generator, HTTPS clients, operator API and
 // PostgreSQL transport. No in-process delivery hooks or test clock.
 func TestNamedHTTPSStack(t *testing.T) {
-	selected := os.Getenv("HATCH_TEST_STORES")
-	if testing.Short() || runtime.GOOS == "windows" || !(selected == "all" || slices.Contains(strings.Split(selected, ","), "postgres")) {
+	if testing.Short() || runtime.GOOS == "windows" || !postgresStackSelected() {
 		t.Skip("set HATCH_TEST_STORES=postgres on Linux or macOS with Docker")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)

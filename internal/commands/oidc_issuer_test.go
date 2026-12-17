@@ -137,7 +137,7 @@ func (l *operatorTestLogin) authorize(w http.ResponseWriter, r *http.Request) {
 func (l *operatorTestLogin) exchange(w http.ResponseWriter, r *http.Request) {
 	user, pass, ok := r.BasicAuth()
 	if !ok || user != "test-dashboard" || pass != l.Secret || r.ParseForm() != nil {
-		http.Error(w, "invalid client", 401)
+		http.Error(w, "invalid client", http.StatusUnauthorized)
 		return
 	}
 	q := r.PostForm

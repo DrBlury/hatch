@@ -265,7 +265,7 @@ func migrateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer ep.conn.Close()
+			defer func() { _ = ep.conn.Close() }()
 			if err = writable(ctx, ep.conn); err != nil {
 				return err
 			}
@@ -328,7 +328,7 @@ func previewRetention(ctx context.Context, db *sql.DB, p scaffold.Project, age t
 	if err != nil {
 		return r, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var now time.Time
 	if err = tx.QueryRowContext(ctx, "SELECT statement_timestamp()").Scan(&now); err != nil {
 		return r, err
@@ -367,7 +367,7 @@ func retentionCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer ep.conn.Close()
+			defer func() { _ = ep.conn.Close() }()
 			plan, err := dbplan.Inspect(ctx, ep.conn, dbProfile(p), ep.target)
 			if err != nil || !plan.Current() {
 				return errors.New("verify the selected database and run hatch cluster migrate to inspect the schema first")

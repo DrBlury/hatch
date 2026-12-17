@@ -95,7 +95,7 @@ If a change spans repositories, validate the libraries independently before upda
 
 - `task quick` exercises generator and CLI tests, including the starter, transport and storage matrices, without building the generated modules.
 - `task check` checks formatting and modules, runs `go vet` and executes race-enabled tests. A C compiler is required for the race detector.
-- `task lint` runs a locally installed `golangci-lint`.
+- `task lint` runs a locally installed `golangci-lint`. The [Linux CI check](.github/actions/run-golangci-lint/action.yml) builds v2.15.0 with Go 1.26.
 - `task test-coverage` writes `coverage.out` and `coverage.html`.
 
 The full Go tests build generated modules, run sample payloads through all four message formats, exercise recipes, inspect live HTTP and monitoring results, and check telemetry delivery to a temporary OTLP/HTTP receiver. Tests that require POSIX signals skip that portion on Windows.
@@ -186,7 +186,7 @@ Check large decimal string IDs, two deliveries on the same request, a stale revi
 
 ### Packaging
 
-Install GoReleaser v2 and Node 22 or newer. Start with an empty `dist/` or a fresh checkout. Run these commands from the repository root.
+Install GoReleaser v2 and Node 22 or newer. CI uses GoReleaser v2.14.1 and Node 24. Start with an empty `dist/` or a fresh checkout. Run these commands from the repository root.
 
 ```sh
 (cd tests/browser && npm ci --ignore-scripts)
@@ -195,7 +195,7 @@ task snapshot
 python3 tests/release.py
 ```
 
-On Linux you can also use `sha256sum --check checksums.txt` from `dist/packages/`. The snapshot collects archives for macOS, Linux and Windows on amd64 and arm64 alongside Linux packages, the standalone `hatch-start.html` and checksums. The [Python 3 check](tests/release.py) verifies the hashes, archive contents, local guide links and Starter pin. Pass a download directory as the first argument to check a draft release. Test an extracted CLI against a fresh service and generate a ZIP from Starter.
+On Linux you can also use `sha256sum --check checksums.txt` from `dist/packages/`. The snapshot collects archives for macOS, Linux and Windows on amd64 and arm64 alongside Linux packages, the standalone `hatch-start.html` and checksums. The [Python 3 check](tests/release.py) verifies the hashes, archive contents, local guide links and Starter pin. Pass a download directory as the first argument to check a draft release. For a trusted snapshot you built locally on Linux or macOS, run `bash tests/packaged-service.sh`. It checks the CLI version and revision, generates a fresh service, verifies its contracts and runs its tests. Branch CI does this before tagging. The draft workflow repeats the check against the release version.
 
 After the tag is available, set `HATCH_TEST_STARTER_HTML` to the absolute path of the verified `hatch-start.html` and run the [browser suite](#browser-tests) with `HATCH_TEST_STARTER_COMMIT` unset. This exercises the packaged page and the public CLI install together. Only use a trusted file.
 

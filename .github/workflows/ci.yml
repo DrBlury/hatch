@@ -48,6 +48,32 @@ jobs:
         run: |
           test -z "$(gofmt -l cmd commands internal tools)"
           go mod tidy -diff
+      - uses: ./.github/actions/run-golangci-lint
+        if: matrix.os == 'ubuntu-latest' && matrix.go == '1.26.x'
+
+  packages:
+    name: Verify snapshots and run the packaged CLI
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: tests/browser/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: tests/browser
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: v2.14.1
+          args: release --snapshot --clean
+      - name: Check downloads and build a fresh service
+        run: bash tests/packaged-service.sh
 
   compose:
     name: Generated service with Docker Compose

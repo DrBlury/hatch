@@ -41,16 +41,4 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Verify the draft packages and build a fresh service
-        run: |
-          cp dist/hatch-start.html dist/packages/
-          python3 tests/release.py
-          mkdir "$RUNNER_TEMP/archive"
-          tar -xzf dist/packages/hatch_linux_amd64.tar.gz -C "$RUNNER_TEMP/archive"
-          export PATH="$RUNNER_TEMP/archive:$PATH"
-          cd "$RUNNER_TEMP"
-          hatch --version | grep -F "$GITHUB_REF_NAME"
-          hatch init dispatch --template minimal --with-api --module example.org/dispatch
-          cd dispatch
-          hatch validate
-          hatch contracts
-          go test -mod=readonly ./...
+        run: bash tests/packaged-service.sh "$GITHUB_REF_NAME"

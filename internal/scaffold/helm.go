@@ -52,7 +52,8 @@ func (p Project) HelmInputs() (string, error) {
 func (p Project) ClusterSecretKeys() []string {
 	keys := []string{"DATABASE_URL"}
 	for _, secret := range p.Secrets() {
-		if secret.Rotatable && secret.Key != "HATCH_API_TOKEN" && !(p.WithAPIWeaver && secret.Key == "PROTOFLOW_OPERATIONS_TOKEN") {
+		apiOnly := secret.Key == "HATCH_API_TOKEN" || p.WithAPIWeaver && secret.Key == "PROTOFLOW_OPERATIONS_TOKEN"
+		if secret.Rotatable && !apiOnly {
 			keys = append(keys, secret.Key)
 		}
 	}
