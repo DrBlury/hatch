@@ -12,7 +12,7 @@ go test -mod=readonly ./...
 go build -mod=readonly -o bin/service .
 ```
 
-Run `hatch setup` once per clone. `hatch config` shows actual ports. Use `hatch dev{{if .HasServices}} --deps{{end}}` to rebuild on save or `hatch up` for the full container stack. Stop one before starting the other. `hatch down` preserves named volumes.
+Install the generator with `go install github.com/drblury/hatch/cmd/hatch@v1.0.0`. Run `hatch setup` once per clone. `hatch config` shows actual ports. Use `hatch dev{{if .HasServices}} --deps{{end}}` to rebuild on save or `hatch up` for the full container stack. Stop one before starting the other. `hatch down` preserves named volumes.
 
 Keep `.env` private. The recipe and `.env.example` contain shareable defaults. To add an environment setting, update the config parser, sample environment and deployment configuration together. Treat generated passwords as local development credentials. Keep the project's environment with its persistent volumes. Replacing a password in `.env` alone cannot rotate a password inside an initialized database.
 
@@ -51,7 +51,7 @@ Start with [CASE.md](CASE.md) and a failing test in [internal/domain](internal/d
 {{if .Distributed}}### Test replacement of a worker
 
 - Keep SQL mutations in `postgres.Tx(ctx)` and return outputs through the handler. Check the affected row count. Never retry a failed write on a separate connection. The inbox, business writes and queue must share the same transaction. An uncommitted attempt can run again.
-- In an isolated environment, stop a worker after its first SQL change and again between commit and acknowledgement. Verify the input ID, receipt and **additive** business totals. A unique receipt can hide a second increment. Repeat a network timeout with the original identity. Check all output topics and dead letters. See the [fault tests](https://github.com/DrBlury/hatch/tree/main/tests/kubernetes).
+- In an isolated environment, stop a worker after its first SQL change and again between commit and acknowledgement. Verify the input ID, receipt and **additive** business totals. A unique receipt can hide a second increment. Repeat a network timeout with the original identity. Check all output topics and dead letters. See the [fault tests](https://github.com/DrBlury/hatch/tree/v1.0.0/tests/kubernetes).
 - Restrict access to cached responses and identifiers. Authenticate before admission, scope deduplication to the caller, and test that a changed request conflicts. Never include a user token in a log, topic, key or trace. For an external call, test a duplicate at the receiver after a lost response. Keep a reconciliation procedure.
 {{if .Kubernetes}}- Check [the deployment guide](deploy/README.md). After changing consumers review [the scaler query](deploy/helm/templates/_inputs.tpl) and run `helm lint deploy/helm --strict --set image.repository=example.org/team/app,image.tag=test,worker.scaling.mode=fixed`. Install and exercise the exact release image in staging before production.
 {{end}}
@@ -62,9 +62,9 @@ Use `hatch bundle ../{{.ProjectName}}.zip --json` to check this checkout and exp
 {{if .Distributed}}## Verify a retry
 
 - Put the inbox, business SQL and publication in the same transaction. Use `postgres.Tx(ctx)` with the original context. Test a retry before commit and after commit with a lost reply. Check an additive total and the identity of every output. A final row count alone can hide a repeated change.
-- For a remote dependency, test a timeout after the receiver commits. Require its own durable key or [stop for review](https://github.com/DrBlury/hatch/blob/main/docs/DESTINATIONS.md). Keep side effects disabled on a restored copy.
+- For a remote dependency, test a timeout after the receiver commits. Require its own durable key or [stop for review](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/DESTINATIONS.md). Keep side effects disabled on a restored copy.
 - Check `hatch cluster migrate` with a separate migration login. Add a new checksummed step for any owned schema change. Leave published SQL and migration history intact. Rehearse restore and compare protected identities with `hatch cluster retention`.
-{{if .WithWorkflows}}- Exercise [workflow](https://github.com/DrBlury/hatch/blob/main/docs/WORKFLOWS.md) deadlines, duplicate replies and stale schedule revisions on PostgreSQL. The handler argument `flow` is nil during `hatch try`. Keep preview behavior separate from the durable decision.
+{{if .WithWorkflows}}- Exercise [workflow](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/WORKFLOWS.md) deadlines, duplicate replies and stale schedule revisions on PostgreSQL. The handler argument `flow` is nil during `hatch try`. Keep preview behavior separate from the durable decision.
 {{end}}{{if .Kubernetes}}- Verify [the chart](deploy/README.md) with the exact deployment values. Check the original ID, the consumer registry and each physical queue after an upgrade. Include clock and subscription addresses in monitoring and operator permissions.
 {{end}}
 {{end}}## Before review

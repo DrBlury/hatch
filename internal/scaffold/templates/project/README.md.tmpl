@@ -6,7 +6,7 @@
 
 {{end}}## Start {{.ProjectName}}
 
-Use Go 1.26 or newer and [Hatch](https://github.com/DrBlury/hatch#quick-start). {{if .HasServices}}Docker Compose v2 runs {{.DependencySummary}}. {{end}}{{if .CGO}}Install a C compiler and enable `CGO_ENABLED=1` for native SQLite builds.{{end}}
+Use Go 1.26 or newer. For the commands below, install [Hatch v1.0.0](https://github.com/DrBlury/hatch/tree/v1.0.0#quick-start) with `go install github.com/drblury/hatch/cmd/hatch@v1.0.0`. {{if .HasServices}}Docker Compose v2 runs {{.DependencySummary}}. {{end}}{{if .CGO}}Install a C compiler and enable `CGO_ENABLED=1` for native SQLite builds.{{end}}
 
 If `go.sum` is missing after offline generation, run `go mod tidy` in this folder first. The browser source ZIP includes `go.sum`.
 
@@ -25,11 +25,11 @@ hatch dev{{if .HasServices}} --deps{{end}}
 
 Open [parcel.proto](contracts/shipping/v1/parcel.proto) in [Protobuf VSC](https://github.com/DrBlury/protobuf-vsc-extension). The generated Go binding is included. Each scan travels as **ProtoJSON**. The Go field for the optional sequence distinguishes zero from an absent value.
 
-Use [the Protobuf walkthrough](https://github.com/DrBlury/hatch/blob/main/docs/PROTOBUF.md) to regenerate the binding after a contract change. Review the HTTP schemas too. A change to one file does not update the others automatically.
+Use [the Protobuf walkthrough](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/PROTOBUF.md) to regenerate the binding after a contract change. Review the HTTP schemas too. A change to one file does not update the others automatically.
 
 {{end}}### Your local environment
 
-`hatch config` prints the current ports and addresses. Open [Hatch Studio](https://github.com/DrBlury/hatch/blob/main/docs/STUDIO.md) with `hatch studio` to review local changes in a browser. Use `hatch setup -i` to change this machine’s settings in a terminal or `hatch setup --set level=debug{{if .WithAPIWeaver}} --port api=8210{{end}}` for a script. Restart containers with `hatch up` after a change. Process variables override [.env.example](.env.example) defaults and local `.env` values when running with Go.
+`hatch config` prints the current ports and addresses. Open [Hatch Studio](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/STUDIO.md) with `hatch studio` to review local changes in a browser. Use `hatch setup -i` to change this machine’s settings in a terminal or `hatch setup --set level=debug{{if .WithAPIWeaver}} --port api=8210{{end}}` for a script. Restart containers with `hatch up` after a change. When running with Go, process variables override local `.env` values. [.env.example](.env.example) documents the settings.
 
 Keep `.env` private and back it up with the volumes. It contains the Compose project ID{{if .Secrets}} and randomly generated credentials{{end}}. Copying it to a second project can point both services at the same containers. Share `hatch.yaml` and `.env.example` instead.
 {{if .Secrets}}
@@ -88,7 +88,7 @@ You can also run the command below in a second terminal in this folder. {{if and
 - Each command sends a real request, including writes. Run only on a test service. Use `--data -` for your own JSON body. Run `go test ./...` to check every generated input without performing business changes.
 - Edit the [operation handlers](internal/server/handler/apihandler). Replace `input.preview` with a call to your application and return a `RouteReply` for a declared status. The runtime validates replies. Implement tenant access and business errors explicitly. Middleware can produce its own error body.
 
-See the [OpenAPI import guide](https://github.com/DrBlury/hatch/blob/main/docs/API_IMPORT.md) for supported rules and a client test.
+See the [OpenAPI import guide](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/API_IMPORT.md) for supported rules and a client test.
 {{end}}
 {{if and .WithInfraEndpoints (or .Endpoints .Resources)}}
 ### Connect your application
@@ -150,7 +150,7 @@ For **Dead letters**, choose a subscribed SQL topic. The read key can inspect th
 The read key can inspect native SQL dead letters. {{if .Distributed}}Leave `POISON_QUEUE` empty. Generate with `--operations replay` to opt in to replay and its separate credential.{{else}}A configured poison topic receives forwarded messages separately. Set `poison-queue=off` for native failure handling.{{end}}
 {{end}}
 {{if .SQLTransport}}
-Run `hatch dlq` for counts or `hatch dlq -i` for the terminal console. Press `/` on the topic list to search every registered queue by correlation, message or queue ID. Press `Enter` to open a topic with that filter. Use `hatch dlq --correlation-id "$REQUEST_ID" --json` for matching counts. Press `t` on a delivery to follow the request.{{if eq .Operations "replay"}} After checking for partial writes, press `r` to review one replay. The shell command `hatch dlq replay <topic> <queue-id>` is a preview until you supply the reviewed revision with `--confirm`.{{end}} See the [queue guide](https://github.com/DrBlury/hatch/blob/main/docs/QUEUES.md).
+Run `hatch dlq` for counts or `hatch dlq -i` for the terminal console. Press `/` on the topic list to search every registered queue by correlation, message or queue ID. Press `Enter` to open a topic with that filter. Use `hatch dlq --correlation-id "$REQUEST_ID" --json` for matching counts. Press `t` on a delivery to follow the request.{{if eq .Operations "replay"}} After checking for partial writes, press `r` to review one replay. The shell command `hatch dlq replay <topic> <queue-id>` is a preview until you supply the reviewed revision with `--confirm`.{{end}} See the [queue guide](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/QUEUES.md).
 {{end}}
 Run `hatch trace <correlation-id>` here to see the same events in a terminal. Add `--follow --timeout 15s` to keep watching or `--json` to export a snapshot.{{if or .Submissions .Scenario}} Use the saved receipt’s `correlation_id` to find the original submission.{{end}} Review identifiers before sharing a trace.
 
@@ -160,33 +160,33 @@ Rotate a key with `hatch secrets rotate PROTOFLOW_OPERATIONS_READ_TOKEN` and res
 
 Start with `HATCH_ROLE=all` for local development. Run {{if .WithAPIWeaver}}`api` for HTTP admission and a separate {{end}}`worker` process for each consumer replica. Supply the same `DATABASE_URL` for all replicas. Use `sslmode=verify-full` for external connections. Set `POD_NAME` to a non-sensitive instance name for activity. No local database or broker files need to survive a restart.
 
-{{if .WithAPIWeaver}}1. Authenticate first. For writes advertising `Idempotency-Key` in OpenAPI, use one distinct key per business request and repeat it for network retries. Reuse the exact URL, method, content type, preconditions and body. A different write returns 409. A replay returns the original result, `Idempotency-Replayed: true` and the original `Hatch-Submission-ID`. Use that ID to trace the submission, even when the new HTTP request ID differs. A new key can create a second order. The service assumes a single principal. Scope the key to the authenticated caller before adding tenants.{{if .Scenario}} Scoped commands use a separate durable journal and ordering rules in [CASE.md](CASE.md).{{end}}{{if .WithKVAPI}} Key-value writes use their own backend and have no SQL deduplication.{{end}}
+{{if .WithAPIWeaver}}1. Authenticate first. For writes advertising `Idempotency-Key` in OpenAPI, use one distinct key per business request and repeat it for network retries. Reuse the exact method, URL including query, content type, preconditions, declared request headers and body bytes. Reusing a committed key for a different valid write returns 409. While its entry is retained, a replay returns the original result, `Idempotency-Replayed: true` and the original `Hatch-Submission-ID`. Use that ID to trace the submission, even when the new HTTP request ID differs. A new key can create a second order. The service assumes a single principal. Scope the key to the authenticated caller before adding tenants.{{if .Scenario}} Scoped commands use a separate durable journal and ordering rules in [CASE.md](CASE.md).{{end}}{{if .WithKVAPI}} Key-value writes use their own backend and have no SQL deduplication.{{end}}
 {{end}}1. Each transactional handler can run again after a failed attempt or an expired lease. Use the supplied context and `postgres.Tx(ctx)` from `github.com/drblury/protoflow/transport/postgres` for business changes. Return outgoing events through the handler. SQL changes, the inbox and all publishes commit together. The queue is the outbox. Independent connections, separate stores, logs, emails, payments and webhooks cannot roll back with these writes. Give external calls a stable downstream idempotency key and reconcile uncertain results.
 1. Keep input IDs stable on retries. The inbox records a topic and message identity, or a request scope and key, plus a fingerprint. Back up the entire database together. Losing the database, pruning the inbox or resending with another identity can admit duplicate work. Plan retention for the longest retry, replay and restore horizon. Protect cached responses as application data. No automatic inbox pruning runs.
 
 A suspended process can hold a SQL lock after its queue lease expires. In each inbox transaction, `PROTOFLOW_POSTGRES_STATEMENT_SECONDS` bounds one statement and `PROTOFLOW_POSTGRES_IDLE_SECONDS` bounds the wait between commands. Both default to 15 seconds. Stricter database limits win. Keep remote calls shorter than the idle period, propagate cancellation and return SQL errors. These settings do not bound the total duration of your code.
 
-Use `HATCH_DB_MAX_OPEN` (3) and `PROTOFLOW_POSTGRES_MAX_OPEN` (5) to budget connections per replica. Monitor queue age, retained rows, retries and dead letters. On shutdown the service drains bounded in-flight work. After a sudden loss another worker can reclaim a message once its lease expires. Committed inputs skip the business handler on redelivery. Multiple workers can finish out of order. See [Protoflow transactions](https://github.com/DrBlury/protoflow/blob/main/docs/transactional-workers.md).
+Use `HATCH_DB_MAX_OPEN` (3) and `PROTOFLOW_POSTGRES_MAX_OPEN` (5) to budget connections per replica. Monitor queue age, retained rows, retries and dead letters. On shutdown the service drains bounded in-flight work. After a sudden loss another worker can reclaim a message once its lease expires. Committed inputs skip the business handler on redelivery. Multiple workers can finish out of order. See [Protoflow transactions](https://github.com/DrBlury/protoflow/blob/v1.0.0/docs/transactional-workers.md).
 
 ### Prepare a deployment
 
-[Review the PostgreSQL plan](https://github.com/DrBlury/hatch/blob/main/docs/POSTGRES.md) with `hatch cluster migrate --database-file ../owner.env`. The private file contains only `DATABASE_URL` for the migration login. Back up the entire database before applying a reviewed digest. Inspect `hatch cluster grants --role service_app` for the runtime login. Verify that login with `hatch cluster preflight --database-only --database-file ../app.env`. Both commands that connect require TLS with hostname verification.{{if .Kubernetes}} Use the [chart guide](deploy/README.md) for a full namespace and values check.{{end}}
+[Review the PostgreSQL plan](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/POSTGRES.md) with `hatch cluster migrate --database-file ../owner.env`. The private file contains only `DATABASE_URL` for the migration login. Back up the entire database before applying a reviewed digest. Inspect `hatch cluster grants --role service_app` for the runtime login. Verify that login with `hatch cluster preflight --database-only --database-file ../app.env`. Both commands that connect require TLS with hostname verification.{{if .Kubernetes}} Use the [chart guide](deploy/README.md) for a full namespace and values check.{{end}}
 
 {{if .WithWorkflows}}### Timers and joins
 
-[Start a join or schedule a timer](https://github.com/DrBlury/hatch/blob/main/docs/WORKFLOWS.md) with the generated `flow *protoflow.Workflows` handler argument and the original context. Add consumers for your output topics. The worker watches `pf.clock.{{.WorkflowScope}}`. Keep that scope and any subscription names stable across upgrades. A local `hatch try` preview has no clock and passes `nil` for `flow`. Test deadlines and duplicate replies on PostgreSQL.
+[Start a join or schedule a timer](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/WORKFLOWS.md) with the generated `flow *protoflow.Workflows` handler argument and the original context. Add consumers for your output topics. The worker watches `pf.clock.{{.WorkflowScope}}`. Keep that scope and any subscription names stable across upgrades. A local `hatch try` preview has no clock and passes `nil` for `flow`. Test deadlines and duplicate replies on PostgreSQL.
 
 {{end}}{{if .SubscriptionQueues}}### Independent inputs
 
-Publish once to the logical topic. Each [named subscription](https://github.com/DrBlury/hatch/blob/main/docs/WORKFLOWS.md) receives its own copy with its own progress, retries and dead letters. Inspect the physical queues in [the contract](internal/eventcontract/asyncapi.json). Pause writers, drain plain and dead work and check the catalog before cutover. Removing a handler leaves its persisted subscription active.
+Publish once to the logical topic. Each [named subscription](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/WORKFLOWS.md) receives its own copy with its own progress, retries and dead letters. Inspect the physical queues in [the contract](internal/eventcontract/asyncapi.json). Pause writers, drain plain and dead work and check the catalog before cutover. Removing a handler leaves its persisted subscription active.
 
 {{end}}{{if ne .Operations "off"}}### Review repeated worker loss
 
-Open **Interruptions** or run `hatch interruptions` in a checkout with the matching dashboard credentials. A lost lease counts separately from a returned error. {{if eq .Operations "replay"}}The configured threshold is `{{.Setting "max-interruptions"}}`. Zero tracks only. A positive value holds after that many consecutive losses. Inspect the revision and check external effects before holding or releasing a delivery.{{else}}This service supports read access. Automatic holds require a replay operator.{{end}}{{if .Kubernetes}} For individual sign-in use the browser and the [operator policy](deploy/README.md#individual-operator-accounts).{{end}} Review the [alerts](ops/queue-alerts.yml) and [operating guide](https://github.com/DrBlury/hatch/blob/main/docs/QUEUES.md#when-a-worker-keeps-disappearing).
+Open **Interruptions** or run `hatch interruptions` in a checkout with the matching dashboard credentials. A lost lease counts separately from a returned error. {{if eq .Operations "replay"}}The configured threshold is `{{.Setting "max-interruptions"}}`. Zero tracks only. A positive value holds after that many consecutive losses. Inspect the revision and check external effects before holding or releasing a delivery.{{else}}This service supports read access. Automatic holds require a replay operator.{{end}}{{if .Kubernetes}} For individual sign-in use the browser and the [operator policy](deploy/README.md#individual-operator-accounts).{{end}} Review the [alerts](ops/queue-alerts.yml) and [operating guide](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/QUEUES.md#when-a-worker-keeps-disappearing).
 
 {{end}}{{if .Scenario}}### Ordered commands
 
-API replicas also relay the oldest waiting command in each scope. Inserting that work and marking it dispatched are a single transaction. Workers can be offline. A business rejection is a completed decision. A technical failure can become a dead letter, blocking that scope until the original message is recovered. Other scopes can progress. Keep the command log, queue, decisions and snapshots together. See [the journal guide](https://github.com/DrBlury/protoflow/blob/main/docs/command-journal.md#run-replaceable-workers).
+API replicas also relay the oldest waiting command in each scope. Inserting that work and marking it dispatched are a single transaction. Workers can be offline. A business rejection is a completed decision. A technical failure can become a dead letter, blocking that scope until the original message is recovered. Other scopes can progress. Keep the command log, queue, decisions and snapshots together. See [the journal guide](https://github.com/DrBlury/protoflow/blob/v1.0.0/docs/command-journal.md#run-replaceable-workers).
 
 {{end}}### Deliver to an external API
 
@@ -222,7 +222,7 @@ Run `hatch cluster` to list required credentials without printing their values. 
 
 {{end}}{{end}}## Configuration and storage
 
-{{if .SQLTransport}}- `PROTOFLOW_RETRY_MAX_RETRIES` controls extra handler calls inside each delivery. `PROTOFLOW_SQL_MAX_DELIVER` includes the initial delivery and allows 1 through 16 SQL deliveries. Use `hatch config` to check both. {{if .Distributed}}Lease recovery and manual replay can add attempts.{{else}}Successful poison forwarding ends native retries.{{end}} [Compare retry settings](https://github.com/DrBlury/hatch/blob/main/docs/SETUP.md#choose-how-often-work-can-run).
+{{if .SQLTransport}}- `PROTOFLOW_RETRY_MAX_RETRIES` controls extra handler calls inside each delivery. `PROTOFLOW_SQL_MAX_DELIVER` includes the initial delivery and allows 1 through 16 SQL deliveries. Use `hatch config` to check both. {{if .Distributed}}Lease recovery and manual replay can add attempts.{{else}}Successful poison forwarding ends native retries.{{end}} [Compare retry settings](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/SETUP.md#choose-how-often-work-can-run).
 {{end}}- Change transport settings, logging and retries in `.env`. {{if or .Distributed (eq .Operations "replay")}}Leave `POISON_QUEUE` empty so failures reach the native queue.{{else}}Use `hatch setup --set poison-queue=events.failed` for a separate failure topic.{{end}} Keep credentials out of Git.
 {{if .WithAPIWeaver}}- For a local web frontend, run `hatch setup --set cors=http://localhost:5173` with the exact origin. Use `cors=off` to return to same-origin access.
 {{end -}}
@@ -283,7 +283,7 @@ With the service running, `hatch contracts --live` reads the public documents an
 {{end}}
 ### Hand off the contracts
 
-Run `hatch bundle ../{{.ProjectName}}-contracts.zip` to package the checked recipe and AsyncAPI{{if .WithAPIWeaver}}, OpenAPI and Postman collection{{end}}. Review contract examples and settings before sharing. The bundle excludes `.env`, source files and runtime data. Consumers can verify it without this checkout using `hatch bundle verify ../{{.ProjectName}}-contracts.zip --sha256 <trusted-digest>`. In Hatch Studio, select **Open recipe or ZIP** under **Service** to review the design. To preview a fresh module, use `hatch init another-service --from ../{{.ProjectName}}-contracts.zip --dry-run`. This regenerates the recipe. Use Git to share manual edits. See the [bundle guide](https://github.com/DrBlury/hatch/blob/main/docs/BUNDLES.md).
+Run `hatch bundle ../{{.ProjectName}}-contracts.zip` to package the checked recipe and AsyncAPI{{if .WithAPIWeaver}}, OpenAPI and Postman collection{{end}}. Review contract examples and settings before sharing. The bundle excludes `.env`, source files and runtime data. Consumers can verify it without this checkout using `hatch bundle verify ../{{.ProjectName}}-contracts.zip --sha256 <trusted-digest>`. In Hatch Studio, select **Open recipe or ZIP** under **Service** to review the design. To preview a fresh module, use `hatch init another-service --from ../{{.ProjectName}}-contracts.zip --dry-run`. This regenerates the recipe. Use Git to share manual edits. See the [bundle guide](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/BUNDLES.md).
 
 ## Run the whole stack
 

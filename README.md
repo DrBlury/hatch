@@ -5,29 +5,31 @@
   </picture>
 </h1>
 
-[![CI](https://github.com/DrBlury/hatch/actions/workflows/ci.yml/badge.svg)](https://github.com/DrBlury/hatch/actions/workflows/ci.yml)
+[![CI](https://github.com/DrBlury/hatch/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DrBlury/hatch/actions/workflows/ci.yml)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/drblury/hatch?filename=go.mod)](https://go.dev/)
 [![License](https://img.shields.io/github/license/drblury/hatch)](LICENSE)
 
 **Build a Go service you can follow from the first HTTP request to the last worker.** Start in a local browser, in the terminal or from a recipe. Hatch generates Go source, [APIWeaver](https://github.com/DrBlury/apiweaver) routes, [Protoflow](https://github.com/DrBlury/protoflow) handlers, storage, Compose infrastructure, contracts and tests. The service runs independently of the generator.
 
-[Quick start](#quick-start) · [Feature guide](docs/FEATURES.md) · [Kubernetes](docs/KUBERNETES.md) · [Walk through one request](https://csr.sh/hatch/guide) · [Interactive demo](https://csr.sh/en/projects#service-lab) · [Studio](docs/STUDIO.md) · [Protobuf](docs/PROTOBUF.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Scenarios](#run-a-business-scenario) · [Live flow](docs/TRACE.md) · [Operations](docs/SETUP.md#follow-messages-and-handle-dead-letters) · [Team handoff](#share-with-a-team) · [Brand kit](assets/brand/README.md)
+[Quick start](#quick-start) · [Features and limits](docs/FEATURES.md) · [Studio](docs/STUDIO.md) · [Terminal](docs/CHARM_INTEGRATION.md) · [Kubernetes](docs/KUBERNETES.md) · [Operations](docs/QUEUES.md) · [Roadmap](ROADMAP.md) · [Brand kit](assets/brand/README.md)
 
 ## Quick start
 
-**[Build a service in your browser](https://csr.sh/hatch)** · Start with a name or the request your app already sends. Hatch Starter runs the Go generator in this tab. Download the source ZIP and [run it with Go](docs/STUDIO.md#download-a-source-project). You can inspect the code before installing Hatch.
+**Try your own request.** Download [`hatch-start.html` for v1.0.0](https://github.com/DrBlury/hatch/releases/download/v1.0.0/hatch-start.html) and open it in your browser. The Go generator runs in the tab. Inspect the source ZIP before you [run the service](docs/STUDIO.md#download-a-source-project). The [hosted Starter](https://csr.sh/hatch) ships separately and may use a different version.
 
-For the full local Studio and the latest deployment options, use Go 1.26 or newer and put your Go binary directory on `PATH`. The public browser download is released separately. Check its included instructions for the matching CLI.
+**Work locally.** [Download and verify a release binary](docs/GETTING_STARTED.md#verify-a-download) or use Go 1.26 or newer with your Go binary directory on `PATH`.
 
 ```sh
-go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261217002301-dc783d22e5dc
+go install github.com/drblury/hatch/cmd/hatch@v1.0.0
 hatch studio
 ```
+
+Run `hatch --version` to confirm the installed CLI. For a terminal menu run `hatch`. To script a first service, [pick a profile](docs/FEATURES.md#starting-points). Generated modules use [Protoflow v1.0.0](https://github.com/DrBlury/protoflow/tree/v1.0.0) for messaging and [APIWeaver v1.0.0](https://github.com/DrBlury/apiweaver/tree/v1.0.0) when HTTP is enabled. [Upgrading an existing service](docs/UPGRADING.md) requires reviewing the source and dependencies together.
 
 **Already have an app?** Choose the smallest input you have.
 
 - **An APIWeaver or OpenAPI document.** Run `hatch api import ./openapi.yaml` for a read-only inventory. In local Studio choose **Keep API routes** to [bring in several operations](docs/API_IMPORT.md), including path, query and header parameters. Review unsupported cases, synthetic replies and real queue submissions before exporting.
-- **A form or a single POST.** [Open the request editor](https://csr.sh/hatch#request) with synthetic JSON, HTTP or cURL without credentials. Choose **Receive a webhook** for a background job or **Save and edit records** for [form submissions](docs/STUDIO.md#save-data-from-a-form). [Set validation rules](docs/STUDIO.md#match-a-client-without-an-openapi-file) and try a body under **Review service**.
+- **A form or a single POST.** [Open the request editor](docs/STUDIO.md#use-a-request-from-your-app) with synthetic JSON, HTTP or cURL without credentials. Choose **Receive a webhook** for a background job or **Save and edit records** for [form submissions](docs/STUDIO.md#save-data-from-a-form). [Set validation rules](docs/STUDIO.md#match-a-client-without-an-openapi-file) and try a body under **Review service**.
 
 [![Hatch Studio with a webhook selected beside an existing Go module](assets/studio-start.png)](docs/STUDIO.md#start-with-your-own-service)
 
@@ -37,7 +39,7 @@ hatch studio
 | Process a POST in the background | Receive a webhook | Keep the default path or [reuse a request](docs/STUDIO.md#use-a-request-from-your-app) from JSON, a POST or OpenAPI. |
 | Consume and forward events | Process messages | Enter one topic or several separated by commas. Each can receive JSON from a local HTTP client. |
 
-Hatch rechecks your example bodies when you review the service. **[Try one your app rejects](docs/STUDIO.md#when-the-preview-disagrees-with-your-app)** as well. If the preview accepts it, choose **My app rejects this** to edit a rule. The next review shows whether that edit broke an earlier example. [Compare 43 recorded inputs](https://csr.sh/hatch/guide#compare) or [keep your own cases in CI](docs/CLIENT_REQUESTS.md).
+Hatch rechecks your example bodies when you review the service. **[Try one your app rejects](docs/STUDIO.md#when-the-preview-disagrees-with-your-app)** as well. If the preview accepts it, choose **My app rejects this** to edit a rule. The next review shows whether that edit broke an earlier example. [Keep those cases in CI](docs/CLIENT_REQUESTS.md).
 
 In local Studio choose **Review service** and **Create service**. Start `hatch dev` in the new folder. When the [console](docs/CHARM_INTEGRATION.md#test-a-request) says **running**, press `t` to review a sample, then `Enter` to send it once. After a published message, press `f` to see the handlers for this request. The console uses the local keys for you.
 
@@ -83,7 +85,7 @@ hatch request POST /orders --key checkout-4711 --wait -i \
 
 A worker can also freeze while a transaction is open. The [database-side time limits](docs/KUBERNETES.md#when-a-worker-freezes) help release its locks even if the pod cannot run cleanup. For a smaller database, expand **Database capacity** in the builder or try `hatch cluster --budget 64` to [size the chart](docs/KUBERNETES.md#sizing-and-shutdown) before deployment.
 
-[Build your own reservations API](docs/KUBERNETES.md#start-with-a-real-interface) · [Verify worker crashes and 10,000 orders](tests/kubernetes/README.md) · [Review the limits](docs/KUBERNETES.md#what-commits-together)
+[Build your own reservations API](docs/KUBERNETES.md#start-with-a-real-interface) · [Verify worker crashes and 10,000 orders](https://github.com/DrBlury/hatch/blob/v1.0.0/tests/kubernetes/README.md) · [Review the limits](docs/KUBERNETES.md#what-commits-together)
 
 ## Build a service that waits for two teams
 
@@ -111,7 +113,7 @@ hatch dev
 
 [![One typed parcel scan travels to the tracking and audit handlers](assets/parcel-routing.svg)](docs/PROTOBUF.md)
 
-[Follow a recorded scan or a failed delivery](https://csr.sh/en/projects#service-lab) in your browser. Download the lab there to reproduce four service examples locally.
+For a failure case, [stop and restart the service, then retry one branch](docs/RECOVERY.md). That exercise builds a separate `dispatch` service with SQLite.
 
 The [walkthrough](docs/PROTOBUF.md) follows a scan from APIWeaver through Protoflow, tests a rejected payload and opens the generated schema in Protobuf VSC.
 
@@ -335,6 +337,8 @@ From the Hatch repository root, run `hatch init --from examples/storefront.yaml 
 
 ## Development
 
+Use the [v1.0.0 source](https://github.com/DrBlury/hatch/tree/v1.0.0) for the code and tests behind this release. Native archives contain the CLI, user guides and examples. To contribute to the current branch, start from a checkout.
+
 ```sh
 git clone https://github.com/DrBlury/hatch.git
 cd hatch
@@ -346,4 +350,4 @@ Every new module includes its own `CONTRIBUTING.md`, CI workflow and embedded co
 
 Use `go test -short ./...` for a fast generator check. The full suite also builds and exercises generated modules. Use `task integration` for live transports and `task stores` for databases, key-value stores and tools. See the [contributing guide](CONTRIBUTING.md) for individual transports, CI and snapshot builds.
 
-[Upgrade an existing module](docs/UPGRADING.md) · [Architecture](docs/ARCHITECTURE.md) · [How the ASCII animation works](tools/banner/README.md) · [MIT license](LICENSE) · [Protoflow](https://github.com/DrBlury/protoflow) · [APIWeaver](https://github.com/DrBlury/apiweaver)
+[Upgrade an existing module](docs/UPGRADING.md) · [Architecture](docs/ARCHITECTURE.md) · [How the ASCII animation works](https://github.com/DrBlury/hatch/blob/v1.0.0/tools/banner/README.md) · [MIT license](LICENSE) · [Protoflow](https://github.com/DrBlury/protoflow) · [APIWeaver](https://github.com/DrBlury/apiweaver)

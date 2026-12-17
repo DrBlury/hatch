@@ -4,7 +4,7 @@
 
 The [shared and Kubernetes targets](KUBERNETES.md) use a rolling PostgreSQL window of approximately 65,536 activity rows when operations are enabled. Correlation filters apply before the 512-result limit. The pod appears as `instance` when available. Any replica can read retained activity after a restart. A failed attempt can disappear mid-flight without a completion entry. Confirm the actual outcome against the stored receipt or business state.
 
-For cluster access, forward the dashboard of an API replica with `kubectl -n "$NS" port-forward deployment/shop-api 8081:8081` for a release named `shop`. Use the private read token in the browser. The Hatch CLI uses the local checkout's configured credentials and addresses. Keep production credentials out of your development `.env`. Search by `Hatch-Submission-ID` after a replayed HTTP request. The latest request's `X-Request-ID` can differ.
+For a Kubernetes release named `shop` with static tokens, use the context and namespace from installation. Run `kubectl --context "$CONTEXT" -n "$NS" port-forward deployment/shop-api 8081:8081` and open the dashboard with the private read token. For a service without an API, forward `deployment/shop-worker` while a worker is running. With [individual operator accounts](OIDC.md), sign in at the registered HTTPS origin. The Hatch CLI uses the local checkout's configured credentials and addresses. Keep production credentials out of your development `.env`. Search by `Hatch-Submission-ID` after a replayed HTTP request. The latest request's `X-Request-ID` can differ.
 
 `hatch trace` shows what happened to a request after it published a message. It reads recent events from the local Protoflow dashboard. The command never submits work or replays a delivery.
 

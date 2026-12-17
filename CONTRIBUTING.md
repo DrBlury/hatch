@@ -1,6 +1,6 @@
 # Contributing to Hatch
 
-Use Go 1.26 or newer. [Task](https://taskfile.dev) is optional. The generated-service tests download Go modules on their first run. They use local channels, temporary projects and loopback ports.
+Run these commands from a source checkout. Use Go 1.26 or newer. [Task](https://taskfile.dev) is optional. The generated-service tests download Go modules on their first run. They use local channels, temporary projects and loopback ports.
 
 ```sh
 go mod download
@@ -9,7 +9,7 @@ go test -short ./...
 go test -count=1 -timeout=15m ./...
 ```
 
-Work on a feature branch. Include a regression test for behavior changes and update the CLI help, [guide](docs/GETTING_STARTED.md) and generated README where appropriate. Describe the generated behavior and the checks you ran in your pull request.
+Check the [roadmap](ROADMAP.md) for proposed changes and the [feature list](docs/FEATURES.md) for current behavior. Work on a feature branch. Include a regression test for behavior changes and update the CLI help, [guide](docs/GETTING_STARTED.md) and generated README where appropriate. Describe the generated behavior and the checks you ran in your pull request.
 
 ## Where to make a change
 
@@ -158,9 +158,11 @@ npm ci --ignore-scripts
 npm run starter -- /tmp/hatch-start.html
 ```
 
-[The builder](tests/browser/build-starter.js) compiles [Studio’s source renderer](internal/studio/source.go) to WebAssembly, bundles the matching Go runtime and browser controls, and includes third-party notices. [The preparation step](tools/starter/prepare.go) resolves dependency files only for the three fixed profiles. It needs the Go module cache or network access. No customer data enters that step. Keep `GOOS=js GOARCH=wasm` builds independent of runtime broker clients, filesystem writes, credential generation and port allocation.
+[The builder](tests/browser/build-starter.js) compiles [Studio’s source renderer](internal/studio/source.go) to WebAssembly, bundles the matching Go runtime and browser controls, and includes third-party notices. [The preparation step](tools/starter/prepare.go) resolves five dependency sets. HTTP services can use memory, SQLite or PostgreSQL. Workers without HTTP can use memory or PostgreSQL. It needs the Go module cache or network access. No customer data enters that step. Keep `GOOS=js GOARCH=wasm` builds independent of runtime broker clients, filesystem writes, credential generation and port allocation.
 
-The portable page uses one published Go module version for the Studio fallback, startup, first request and port recovery. When a recipe change requires a newer CLI, publish that CLI first. Run `go list -m github.com/drblury/hatch@<commit>` with the tested commit in place of `<commit>` and use the version in the second column. Update `starterModule` in [the builder](tests/browser/build-starter.js) alongside the first commands in [the README](README.md#quick-start), [Studio](docs/STUDIO.md#download-a-source-project), [Getting started](docs/GETTING_STARTED.md#install) and [the backend workflow](docs/WORKFLOW.md#start-the-stack). A cached branch name can still select an older CLI. The Chromium suite runs the published version against the nested shipping project, so prime that Go module before working offline. Test the copied commands in a new folder without an existing `.env`.
+The portable page uses `github.com/drblury/hatch/cmd/hatch@v1.0.0` for Studio fallback, startup, first request and port recovery. For a release, update `starterModule` in [the builder](tests/browser/build-starter.js) together with the [README](README.md#quick-start), [Studio](docs/STUDIO.md#download-a-source-project), [Getting started](docs/GETTING_STARTED.md#install), [backend workflow](docs/WORKFLOW.md#start-the-stack) and generated instructions. Keep the Go template pins in step with the [upgrade guide](docs/UPGRADING.md).
+
+Chromium checks the nested shipping project with the checkout CLI and independently with the published module. Before the new tag exists, CI can set `HATCH_TEST_STARTER_COMMIT` to a published candidate’s full 40-character commit ID for the second check. Keep that override out of the download. After tagging, unset the override and rerun with the literal release pin. Save the tested revision with each result. Prime the Go modules first for offline work. Test the copied commands in a new folder without an existing `.env`.
 
 When adding a profile, resolve its module files and cover the whole ZIP in [the offline browser tests](tests/browser/starter.js). The tests disable browser networking, download the source and compare each byte to a native `hatch init --from` replay, excluding the private `.env`. Include at least one request from a separate app. Keep cURL parsing literal, discard the host and never execute imported text. Check the first command with Go alone and with Hatch installed. Compare [reserved module names](internal/scaffold/reserved-modules.txt) with top-level packages from `go list std` on toolchain changes.
 
@@ -184,6 +186,19 @@ Check large decimal string IDs, two deliveries on the same request, a stale revi
 
 ### Packaging
 
-`task snapshot` requires GoReleaser v2. It builds archives for macOS, Linux and Windows on amd64 and arm64 plus Linux packages and checksums. Use an empty `dist` directory. The [release workflow](.github/workflows/release.yml) creates a draft only for version tags. Local checks and snapshot builds do not require a tag.
+Install GoReleaser v2 and Node 22 or newer. Start with an empty `dist/` or a fresh checkout. Run these commands from the repository root.
+
+```sh
+(cd tests/browser && npm ci --ignore-scripts)
+task snapshot
+(cd dist/packages && shasum -a 256 -c checksums.txt)
+python3 tests/release.py
+```
+
+On Linux you can also use `sha256sum --check checksums.txt` from `dist/packages/`. The snapshot collects archives for macOS, Linux and Windows on amd64 and arm64 alongside Linux packages, the standalone `hatch-start.html` and checksums. The [Python 3 check](tests/release.py) verifies the hashes, archive contents, local guide links and Starter pin. Pass a download directory as the first argument to check a draft release. Test an extracted CLI against a fresh service and generate a ZIP from Starter.
+
+After the tag is available, set `HATCH_TEST_STARTER_HTML` to the absolute path of the verified `hatch-start.html` and run the [browser suite](#browser-tests) with `HATCH_TEST_STARTER_COMMIT` unset. This exercises the packaged page and the public CLI install together. Only use a trusted file.
+
+The [packaging script](tools/release.mjs) keeps the walkthroughs and pictures local in the archives and links unbundled source to the build commit on GitHub. It collects dependency notices across the six native targets in `NOTICES.txt`. DEB and RPM packages place the notices in `/usr/share/doc/hatch/`. The [release workflow](.github/workflows/release.yml) prepares a draft for version tags. Verify its checksums and test the public Go install command before publishing. Local checks and snapshot builds do not require a tag.
 
 See [Architecture](docs/ARCHITECTURE.md) for generation, transport and storage boundaries.

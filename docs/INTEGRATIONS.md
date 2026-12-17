@@ -36,7 +36,7 @@ Append `--dry-run` to preview the Compose command. `hatch init` creates files by
 
 ## Application data
 
-`--database` selects the receipt store, the backend for [HTTP collections](GETTING_STARTED.md#work-with-stored-records) and, when persistent, the outgoing handler message log. `--transport` controls delivery. With the local target a PostgreSQL queue uses `POSTGRES_URL` independently of the records database. The [shared and Kubernetes targets](KUBERNETES.md) require a single PostgreSQL `DATABASE_URL` for the inbox, queue and business changes. They use no separate broker container.
+`--database` selects the receipt store, the backend for [HTTP collections](GETTING_STARTED.md#work-with-stored-records) and, for persistent local-target stores, the outgoing handler message log. `--transport` controls delivery. With the local target a PostgreSQL queue uses `POSTGRES_URL` independently of the records database. The [shared and Kubernetes targets](KUBERNETES.md) require a single PostgreSQL `DATABASE_URL` for the inbox, queue and business changes. They use no separate broker container.
 
 | Option | Native configuration | Behavior |
 | --- | --- | --- |
@@ -49,7 +49,9 @@ Append `--dry-run` to preview the Compose command. `hatch init` creates files by
 | `cockroachdb` | `DATABASE_URL=postgres://root@127.0.0.1:26257/defaultdb?sslmode=disable` | One insecure local development node over the PostgreSQL protocol. |
 | `mongodb` | `MONGO_URL=mongodb://127.0.0.1:27017` | MongoDB is required at startup. `MONGO_DB` defaults to the project name. |
 
-The SQL adapter creates `hatch_receipts`, `hatch_outbox` and `hatch_records` on first use. Supply a database with table creation privileges. Track later schema changes with migrations. The outgoing message log records messages by ID. It has no replay worker, and an HTTP change notification can fail after a record commits. See the [delivery model](ARCHITECTURE.md).
+On the local target the SQL adapter creates `hatch_receipts`, `hatch_outbox` and `hatch_records` on first use. Supply a database with table creation privileges. Track later schema changes with migrations. The outgoing message log records messages by ID. It has no replay worker, and an HTTP change notification can fail after a record commits. See the [delivery model](ARCHITECTURE.md#delivery-and-recovery).
+
+On shared and Kubernetes targets the [PostgreSQL queue](KUBERNETES.md#what-commits-together) serves as the outbox. The generated handler writes its participating business changes and enqueues returned messages in the same transaction. Use [separate migration and runtime logins](POSTGRES.md) for a managed deployment. Independent KV and HTTPS effects stay outside that transaction.
 
 Generated `.env.example` files document native settings. Hatch generates passwords separately in `.env`. The native adapters add them to matching local connections in memory. Compose supplies its own container addresses. Native SQLite and bbolt files live in the service directory. The corresponding container files live on the `data` volume, so switching between native and container runs changes the files in use.
 
@@ -100,4 +102,4 @@ Supply multiple IDs with `--tools mailpit,s3,jaeger,grafana` or toggle them indi
 
 For port conflicts, stop the stack and run `hatch setup --auto-ports`. To choose a port, use `hatch setup --port db=5544`. Hatch updates matching generated addresses and leaves custom remote URLs alone. `hatch config` shows the selected ports. `hatch stack status` shows the running containers.
 
-After cloning a generated module, run `hatch setup`. Keep `.env` private and back it up with the volumes. The [example recipes](../examples) contain only generation choices.
+After cloning a generated module, run `hatch setup`. Keep `.env` private and back it up with the volumes. The [example recipes](https://github.com/DrBlury/hatch/tree/v1.0.0/examples) contain only generation choices.

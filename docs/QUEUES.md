@@ -4,7 +4,7 @@
 
 Run `hatch dlq` in a generated checkout while the service is running. It reads the dashboard on the local loopback port. It opens no queue database files. Use the same checkout and settings as the service. Check `hatch config` if several services are active.
 
-This command works with **SQLite and PostgreSQL as the message transport**. Application storage is a separate choice. Only subscribed topics on the shared SQL transport are visible. A configured poison topic receives forwarded messages separately. For a known failure on one branch of a two-output route, [run the recovery lab](RECOVERY.md).
+This command works with **SQLite and PostgreSQL as the message transport**. Application storage is a separate choice. Only subscribed topics on the selected SQL transport are visible. With [individual operator sign-in](OIDC.md), use the browser console. The CLI uses shared tokens. A configured poison topic receives forwarded messages separately. For a known failure on one branch of a two-output route, [run the recovery lab](RECOVERY.md).
 
 | Configuration | Access |
 | --- | --- |
@@ -48,7 +48,7 @@ promtool check rules queue-alerts.yml
 promtool test rules queue-alerts.test.yml
 ```
 
-The local Prometheus tool loads the rules with the generated scrape configuration. A cluster needs its own [rule installation and tests](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/), notification routing and a staffed recovery path. See the [underlying gauges and hold semantics](https://github.com/DrBlury/protoflow/blob/1aecbd6f83e8ee0ec1e764836e2317c6d9026678/docs/interrupted-deliveries.md).
+The local Prometheus tool loads the rules with the generated scrape configuration. A cluster needs its own [rule installation and tests](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/), notification routing and a staffed recovery path. See the [underlying gauges and hold semantics](https://github.com/DrBlury/protoflow/blob/v1.0.0/docs/interrupted-deliveries.md).
 
 ## Find every queue for a request
 
@@ -70,7 +70,7 @@ In this exercise a shop order reached three handlers. Audit finished. Label prin
 
 To try the same topology, make a copy of the [parcel desk recipe](../examples/parcel-desk.yaml). Add `labels.print` to Dispatch’s `publish` list and register a JSON handler named `Labels` that consumes it. Generate a fresh service and apply the [failure exercise](RECOVERY.md#2-simulate-an-unavailable-stock-service) to both `Stock` and `Labels` using separate readiness files. Use the parcel desk path `POST /parcels/shop`. Check each dependency before replay. A successful move on one topic should leave the other queue row unchanged.
 
-For an older service, check the [Protoflow operations guide](https://github.com/DrBlury/protoflow/blob/main/docs/operations.md#find-one-delivery). Cross-topic search requires `dlq_search: true` in the authenticated events response. With only `dlq_review`, use `hatch dlq list <topic>` with a filter. Upgrading the CLI alone leaves the service’s transport and dashboard unchanged.
+For an older service, check the [Protoflow operations guide](https://github.com/DrBlury/protoflow/blob/v1.0.0/docs/operations.md#find-one-delivery). Cross-topic search requires `dlq_search: true` in the authenticated events response. With only `dlq_review`, use `hatch dlq list <topic>` with a filter. Upgrading the CLI alone leaves the service’s transport and dashboard unchanged.
 
 ## Open the terminal console
 
@@ -149,4 +149,4 @@ The revision covers the topic, queue ID, message ID, correlation ID, failure tim
 | Access denied | Verify the service and role. Restart after rotating operations keys. |
 | Timeout or lost response | The move may already have committed. Inspect the queue, original trace and business effects before deciding whether to act. |
 
-Only metadata reaches Hatch’s queue and trace views. They omit message bodies and raw failure text. Inspect the local service logs for the cause. See [Protoflow’s operations guide](https://github.com/DrBlury/protoflow/blob/main/docs/operations.md) for dashboard requests and compatibility details.
+Only metadata reaches Hatch’s queue and trace views. They omit message bodies and raw failure text. Inspect the local service logs for the cause. See [Protoflow’s operations guide](https://github.com/DrBlury/protoflow/blob/v1.0.0/docs/operations.md) for dashboard requests and compatibility details.

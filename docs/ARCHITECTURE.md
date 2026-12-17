@@ -2,6 +2,8 @@
 
 Hatch writes a standalone Go module. The generator embeds the same configuration parser and OpenAPI loader it uses for local checks. The running service has no dependency on the Hatch executable.
 
+In the binary archives, links to source files open the matching revision on GitHub.
+
 ## From input to a project
 
 1. [Cobra commands](../internal/commands) select a starter or decode a strict, versioned YAML recipe. Explicit flags override its defaults. The [terminal wizard](CHARM_INTEGRATION.md) edits the same project and handler types.
@@ -9,11 +11,11 @@ Hatch writes a standalone Go module. The generator embeds the same configuration
 3. [Files](../internal/scaffold/files.go) checks output paths and refuses collisions. `init` writes a private staging directory alongside the destination. Dependency resolution runs with `GOWORK=off`. Hatch renames the staged directory into place only after generation succeeds.
 4. Edits to existing projects read the required source tree through `os.Root`. The planner parses Go registrations, validates route conflicts and stages changed files. It checks existing content before replacing it and rolls back earlier writes if a later commit fails. Keep source control for crash recovery and review.
 
-`--dry-run` stops after planning. It cannot catch unavailable dependencies or type errors in custom packages. `hatch doctor` validates the recipe, compares the module and expected registration points, checks effective settings and API indexes, and runs `go test -mod=readonly`. It does not open a broker connection.
+`--dry-run` stops after planning. It cannot catch unavailable dependencies or type errors in custom packages. `hatch doctor` validates the recipe, compares the module and expected registration points, checks effective settings and API indexes, and runs `go test -mod=readonly`. Add `--skip-tests` to avoid running project code. With `--live`, the command also checks local HTTP endpoints and dependency ports. Your own Go tests can contact configured services.
 
 ### What belongs in the recipe
 
-`hatch.yaml` contains a version, project name, Go module, starter, event transport, application database, key-value store, developer tools, feature flags and optional handler, schema, resource and endpoint lists. The CLI records additions so they can be replayed into another directory. Your own source changes, credentials, running data and external dependencies remain outside the recipe.
+`hatch.yaml` contains a version, project name, Go module, starter, event transport, application database, key-value store, developer tools and feature flags. It can also describe the target, scaling, runtime options, workflows, scenarios, handlers, schemas, resources, endpoints and imported operations. The CLI records additions so they can be replayed into another directory. Your own source changes, credentials, running data and external dependencies remain outside the recipe.
 
 ## Local installation
 
@@ -51,7 +53,7 @@ For [external recipients](DESTINATIONS.md), a database transaction cannot roll b
 
 [The application](../internal/scaffold/templates/project/internal/app) loads configuration, sets up structured logging and optional telemetry, opens the selected receipt and key-value stores, and prepares the application listener. [The events package](../internal/scaffold/templates/project/internal/events) constructs a Protoflow service, binds the generated registry and starts the Watermill router.
 
-The main process owns SIGINT and SIGTERM. It uses [Protoflow’s context-controlled lifecycle](https://github.com/DrBlury/protoflow/blob/main/docs/configuration/README.md#service-lifecycle). Publishers can wait for subscriptions with `WaitReady`. The NATS adapter flushes the subscription before marking it ready. The HTTP probe checks `Ready` and the configured application stores. Losing a worker subscription invalidates local readiness. For Core NATS and JetStream, Protoflow also checks the client's connection state. A disconnect on either the publish or subscribe side temporarily returns `protoflow.ErrTransportDisconnected`.
+The main process owns SIGINT and SIGTERM. It uses [Protoflow’s context-controlled lifecycle](https://github.com/DrBlury/protoflow/blob/v1.0.0/docs/configuration/README.md#service-lifecycle). Publishers can wait for subscriptions with `WaitReady`. The NATS adapter flushes the subscription before marking it ready. The HTTP probe checks `Ready` and the configured application stores. Losing a worker subscription invalidates local readiness. For Core NATS and JetStream, Protoflow also checks the client's connection state. A disconnect on either the publish or subscribe side temporarily returns `protoflow.ErrTransportDisconnected`.
 
 | Local observation | What it tells you |
 | --- | --- |
@@ -60,7 +62,7 @@ The main process owns SIGINT and SIGTERM. It uses [Protoflow’s context-control
 | `hatch status` flags both `api` and `broker` | The readiness probe failed and Hatch could not reach the broker's published port. |
 | `hatch smoke` returns a matching receipt | One new request reached the worker, which stored a correlated result. |
 
-A connection check reads local state. It cannot confirm delivery or detect every network failure immediately. Other transports report worker lifecycle unless their adapter implements [connection status](https://github.com/DrBlury/protoflow/blob/main/docs/configuration/README.md#service-lifecycle). Use [the recovery exercise](WORKFLOW.md#test-a-broker-outage) on a disposable project.
+A connection check reads local state. It cannot confirm delivery or detect every network failure immediately. Other transports report worker lifecycle unless their adapter implements [connection status](https://github.com/DrBlury/protoflow/blob/v1.0.0/docs/configuration/README.md#service-lifecycle). Use [the recovery exercise](WORKFLOW.md#test-a-broker-outage) on a disposable project.
 
 A permanent loss of a JetStream consumer or its parent stream ends the worker with `ErrSubscriptionLost`. The HTTP host shuts down even if the broker port is still open. Inspect `hatch stack logs` for the failed topic and check the stream's retention and replay policy before restarting. In a disposable backend stack, `docker compose start service` recreates the missing consumer. Verify `hatch status --wait 1m` and use `hatch receipt` on an earlier submission before testing a new write. Recreating a consumer can redeliver stored events. Deleting a stream can lose the messages it contained.
 
@@ -79,7 +81,7 @@ sequenceDiagram
     API->>Price: orders.created
     API-->>Client: 202 + Location
     Price->>Receipts: orders.priced
-    Receipts->>Store: Upsert receipt by ID
+    Receipts->>Store: Store receipt by ID
     Client->>API: GET /orders/{id}
     API->>Store: Look up receipt
     Store-->>API: Result or missing
@@ -88,7 +90,7 @@ sequenceDiagram
 
 [APIWeaver](https://github.com/DrBlury/apiweaver) validates the request. The [server adapter](../internal/scaffold/templates/project/internal/server/config.go.tmpl) carries the server-issued request ID in a Protoflow context. The publisher preserves that correlation ID through pricing and persistence. The receipt includes it alongside the order ID. Each GET receives a new HTTP request ID. See [the full walkthrough](WORKFLOW.md).
 
-The pricing function validates again because other producers can publish directly. Amounts use integer cents with bounded inputs. Memory stores the latest 1,000 receipt IDs per process. SQL and MongoDB upsert receipts by ID so subsequent reads work across process restarts.
+The pricing function validates again because other producers can publish directly. Amounts use integer cents with bounded inputs. Memory stores the latest 1,000 receipt IDs per process. The local SQL and MongoDB adapters upsert receipts by ID. On shared and Kubernetes targets a [transactional insert](../internal/scaffold/templates/project/internal/database/sql.go.tmpl) rejects an existing receipt ID. Even a new message ID cannot repeat the sales increment for that receipt. The failed transaction rolls back.
 
 ### Delivery and recovery
 
@@ -108,7 +110,7 @@ The [scenario catalog](../internal/scaffold/scenarios.go) combines a domain, HTT
 4. The worker verifies the envelope against SQL before deciding. A rejection saves the reason and advances the cursor without mutating the projection. A storage error or invalid projection leaves the command pending. The resource-change outbox described above is a separate mechanism.
 5. [Exercise verification](../internal/commands/exercise.go) compares command digests, ordered receipts and the final snapshot. Only the write run tests key reuse. `--check` is GET-only.
 
-[Run the warehouse](SCENARIOS.md) and see the [journal design](https://github.com/DrBlury/protoflow/blob/main/docs/command-journal.md) for failure semantics.
+[Run the warehouse](SCENARIOS.md) and see the [journal design](https://github.com/DrBlury/protoflow/blob/v1.0.0/docs/command-journal.md) for failure semantics.
 
 ## API and storage
 
@@ -128,7 +130,7 @@ When configured, [the store adapter](../internal/scaffold/templates/project/inte
 
 ## Monitoring
 
-The application mounts [Protoflow’s dashboard](https://github.com/DrBlury/protoflow/tree/main/dashboard) when enabled. The [trace command](TRACE.md) uses the protected events endpoint on loopback. Activity is separate from the business journal. Shared targets persist a bounded window in PostgreSQL. Local targets retain recent events per process. Native SQL queue inspection and replay require separate transport support and the appropriate dashboard role.
+The application mounts [Protoflow’s dashboard](https://github.com/DrBlury/protoflow/tree/v1.0.0/dashboard) when enabled. The [trace command](TRACE.md) uses the protected events endpoint on loopback. Activity is separate from the business journal. Shared targets persist a bounded window in PostgreSQL. Local targets retain recent events per process. Native SQL queue inspection and replay require separate transport support and the appropriate dashboard role.
 
 The dashboard samples Protoflow's `/api/handlers` every two seconds and computes rates from consecutive counts. The chart covers the most recent minute of active sampling. Counts refer to handler invocations, so one event can cause several increments. CloudEvents counters unavailable from the underlying library appear as dashes. Prometheus runs on a separate listener. OpenTelemetry uses HTTP/protobuf for the enabled signals.
 

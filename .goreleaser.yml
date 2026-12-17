@@ -1,9 +1,13 @@
 version: 2
 project_name: hatch
+# GoReleaser empties its own output after the before hooks. Keep the
+# standalone Starter alongside that directory until it has been uploaded.
+dist: dist/packages
 
 before:
   hooks:
     - go mod verify
+    - node tools/release.mjs {{ .Commit }}
 
 builds:
   - id: hatch
@@ -15,7 +19,7 @@ builds:
     flags: [-trimpath, -mod=readonly]
     ldflags:
       - -s -w
-      - -X main.version={{ .Version }}
+      - -X main.version=v{{ .Version }}
       - -X main.commit={{ .Commit }}
       - -X main.date={{ .Date }}
 
@@ -27,10 +31,26 @@ archives:
       - goos: windows
         formats: [zip]
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
-    files: [LICENSE, README.md, CONTRIBUTING.md, "assets/*", "docs/*.md", "examples/*.yaml"]
+    files:
+      - LICENSE
+      - src: dist/NOTICES.txt
+        strip_parent: true
+      - src: "dist/guides/*.md"
+        strip_parent: true
+      - src: "dist/guides/docs/*.md"
+        dst: docs
+        strip_parent: true
+      - "assets/*.*"
+      - "assets/brand/*"
+      - "examples/*.yaml"
+      - "examples/settlement/*"
+      - "examples/testdata/*"
+      - "tests/browser/testdata/*.yaml"
 
 checksum:
   name_template: checksums.txt
+  extra_files:
+    - glob: dist/hatch-start.html
 
 snapshot:
   version_template: "{{ .Version }}-snapshot"
@@ -45,6 +65,8 @@ release:
     owner: DrBlury
     name: hatch
   draft: true
+  extra_files:
+    - glob: dist/hatch-start.html
 
 nfpms:
   - id: default
@@ -56,4 +78,9 @@ nfpms:
     description: Create and extend event-driven Go services with Protoflow
     license: MIT
     maintainer: DrBlury
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/hatch/LICENSE
+      - src: dist/NOTICES.txt
+        dst: /usr/share/doc/hatch/NOTICES.txt
     file_name_template: "{{ .ConventionalFileName }}"

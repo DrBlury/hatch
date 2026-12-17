@@ -11,9 +11,10 @@ import { gzipSync } from "node:zlib";
 
 // A copied command must keep reading this page's recipes even when a proxy
 // has cached an earlier main, or a team reopens the HTML months later.
-// Update after publishing CLI support for any new recipe syntax.
+// Keep this release pin in sync with the install guides. The release workflow
+// checks it against the tag before packaging this page.
 export const starterModule =
-  "github.com/drblury/hatch/cmd/hatch@v0.0.0-20261217002301-dc783d22e5dc";
+  "github.com/drblury/hatch/cmd/hatch@v1.0.0";
 
 const root = resolve(import.meta.dirname, "../..");
 const app = join(root, "tools/starter");
@@ -44,6 +45,14 @@ async function notices(goroot) {
     "{{with .Module}}{{.Path}} {{.Version}}\t{{.Dir}}{{end}}",
     "./tools/starter",
   );
+  return (await collectNotices(goroot, modules))
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+// Share the source notices between the standalone page and native archives.
+export async function collectNotices(goroot, modules) {
   const blocks = [];
   const list = [
     ["Go " + run("env", "GOVERSION"), goroot],
@@ -56,6 +65,14 @@ async function notices(goroot) {
     list.push([name.trim(), dir]);
   }
   for (const [name, dir] of list) {
+    // This version records its license and author in the README only.
+    if (name === "github.com/mattn/go-localereader v0.0.1") {
+      const readme = await read(dir, "README.md");
+      const notice = readme.match(/## License\n+MIT\n+## Author\n+.+/);
+      if (!notice) throw Error("Missing README notice for " + name);
+      blocks.push(name, notice[0]);
+      continue;
+    }
     const files = (await readdir(dir))
       .filter((n) =>
         /^(?:licen[cs]e|notice|copyright|patents)(?:\.(?:txt|md))?$/i.test(n),
@@ -65,11 +82,7 @@ async function notices(goroot) {
       throw Error("No license for " + name);
     blocks.push(name, ...(await Promise.all(files.map((n) => read(dir, n)))));
   }
-  return blocks
-    .join("\n\n")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+  return blocks.join("\n\n");
 }
 
 export async function buildStarter(destination) {

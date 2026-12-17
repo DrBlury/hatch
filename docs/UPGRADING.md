@@ -1,5 +1,20 @@
 # Updating an existing Hatch service
 
+## Match the v1.0.0 tools
+
+Run `go install github.com/drblury/hatch/cmd/hatch@v1.0.0` to reproduce these templates. Updating Hatch leaves existing projects, dependencies, secrets and data untouched. Commit your changes on a separate branch before merging generated code. [Compare first](#compare-first).
+
+Once the matching source changes are in place, run these commands **inside the application**. Omit the APIWeaver command for a worker without HTTP.
+
+```sh
+go get github.com/drblury/protoflow@v1.0.0
+go get github.com/drblury/apiweaver@v1.0.0
+go mod tidy
+go list -m all
+```
+
+Review `go.mod` and `go.sum` for incidental upgrades or downgrades. Resolve version conflicts and test all callers before rollout. The [deployment checks](#validate-before-switching) cover only the features present in the generated service.
+
 ## Upgrade a shared PostgreSQL service
 
 1. Preserve the running binary, original service name, schema history and a full restorable backup. Generate into a separate directory and review the [source changes](#compare-first) alongside your handwritten business logic. A recipe cannot reproduce those edits.
@@ -13,16 +28,14 @@ Preview a separate baseline with `hatch init staging --from ../shop/hatch.yaml -
 
 Compare the generated service to your current code. Move writes to the supplied transaction. Test concurrent retries with stable keys, contracts, rejection paths, worker death and the business totals. Introduce `Idempotency-Key` to callers before cutover. Drain old publishers, command relays, consumers and outstanding deliveries. Preserve identities, receipts and prior deduplication decisions during an explicit data migration. Never run two different admission or relay protocols against one backlog. Rehearse rollback and restore together before switching production traffic. See [deployment and retention](KUBERNETES.md).
 
-A generated module is your application. Updating the CLI leaves that application, its dependencies, local secrets and data untouched. Use a clean branch and review any local edits before bringing in newer templates.
-
 ## Adopt the new dashboard and routes
 
 Generated Go code stays at the versions you installed. To compare a project with a clean render, use `hatch diff` first. In a separate directory, run `hatch init preview --from ../service/hatch.yaml --operations read`, adjusting the path to your existing recipe. Review the dependency pins and your changes to the runtime configuration, service environment, Compose files, dashboard registration, HTTP explorer and tests together.
 
-- The shared environment parser and configuration types now live in [rules.go](../internal/serviceconfig/rules.go). If you bring the latest [config.go](../internal/serviceconfig/config.go) into an older project, review and move both files together.
+- The shared environment parser and configuration types now live in [rules.go](https://github.com/DrBlury/hatch/blob/v1.0.0/internal/serviceconfig/rules.go). If you bring the latest [config.go](https://github.com/DrBlury/hatch/blob/v1.0.0/internal/serviceconfig/config.go) into an older project, review and move both files together.
 - Older generated projects can have a local dashboard HTML file and embed directive. The current service uses `dashboard.WithGuide` from the pinned Protoflow module to explain how to open the dashboard and send a first message. Adding a publisher can update those hints and the generated README. Hatch leaves customized versions of those files alone. Remove a stale file only after checking for local customizations.
 - Keep existing data credentials. Generate independent random reader and operator keys for the selected mode and provision them outside version control. Neither the old dashboard nor a change to the CLI alone enables protected routes. [Check access and transport requirements](SETUP.md#follow-messages-and-handle-dead-letters) before rollout.
-- For native SQL queues, drain and upgrade every worker on that queue. Mixing worker versions prevents reliable lease ownership checks on long deliveries. Review [Protoflow’s recovery notes](https://github.com/DrBlury/protoflow/blob/main/docs/operations.md#slow-workers-and-restarts).
+- For native SQL queues, drain and upgrade every worker on that queue. Mixing worker versions prevents reliable lease ownership checks on long deliveries. Review [Protoflow’s recovery notes](https://github.com/DrBlury/protoflow/blob/v1.0.0/docs/operations.md#slow-workers-and-restarts).
 - Before adding a [multi-topic route](EVENTS.md), make sure the dependency supports `Register*Routes`. Test every source, partial delivery and duplicate processing in each destination. Compare embedded contracts with `hatch contracts --live` after a restart.
 
 ## Adopt typed publishing
@@ -86,7 +99,7 @@ This creates a separate project and **new** local credentials. Leave its environ
 
 | Area | Merge and verify |
 | --- | --- |
-| Go modules | Review `hatch diff --file go.mod` for the tested library pair. Update the two required versions in the application, retain unrelated dependencies and run `go mod tidy`. |
+| Go modules | Review `hatch diff --file go.mod` for the [applicable library versions](#match-the-v100-tools). Retain unrelated dependencies. |
 | RabbitMQ | Check `hatch diff --file docker-compose.yml`. For the standard container, use `["CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", "5672"]` as the broker health test, keeping `service_healthy` on its dependent service. Match a custom AMQP listener’s internal port. A node can answer a ping before it accepts AMQP. See the [RabbitMQ diagnostics guide](https://www.rabbitmq.com/docs/4.1/man/rabbitmq-diagnostics.8). |
 | Worker lifecycle | Review `internal/app`, `internal/events` and `main.go` together. The host owns process signals. The worker reports readiness and remains available to requests already admitted during HTTP draining. |
 | HTTP | Compare `internal/server`, `api/spec.go` and `internal/apicontract`. Preserve custom routes and allowed origins. Migrate authentication to the router options and register both explorers when using probes. |

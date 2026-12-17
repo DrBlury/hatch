@@ -135,14 +135,26 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: tests/browser/package-lock.json
-      - name: Enable the SQLite driver in the generated inventory service
+      - name: Enable the SQLite driver and Git module downloads
         run: |
-          if ! command -v cc >/dev/null || ! test -f /usr/include/stdlib.h; then
+          if ! command -v cc >/dev/null || ! test -f /usr/include/stdlib.h || ! command -v git >/dev/null; then
             apt-get update
-            apt-get install -y --no-install-recommends gcc libc6-dev
+            apt-get install -y --no-install-recommends gcc libc6-dev git ca-certificates
           fi
       - run: npm ci --ignore-scripts
         working-directory: tests/browser
+      - name: Select the published candidate while its release tag is pending
+        if: github.repository == 'DrBlury/hatch' && github.event_name != 'pull_request'
+        shell: bash
+        working-directory: tests/browser
+        run: |
+          tag="$(node --input-type=module -e 'import {starterModule} from "./build-starter.js"; console.log(starterModule.split("@")[1])')"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          refs="$(git ls-remote --refs https://github.com/DrBlury/hatch.git "refs/tags/$tag")"
+          if [[ -z "$refs" ]]; then
+            echo "Validating the published commit $GITHUB_SHA before tagging $tag"
+            echo "HATCH_TEST_STARTER_COMMIT=$GITHUB_SHA" >> "$GITHUB_ENV"
+          fi
       - run: npm test
         working-directory: tests/browser
         env:

@@ -33,7 +33,7 @@ func render(t *testing.T, name string) Files {
 }
 
 func TestTemplatesAndTransports(t *testing.T) {
-	version := hatchProtoflowVersion(t)
+	versions := hatchLibraryVersions(t)
 	for _, s := range Starters {
 		for _, transport := range serviceconfig.Transports {
 			t.Run(s.Name+"/"+transport, func(t *testing.T) {
@@ -43,7 +43,7 @@ func TestTemplatesAndTransports(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				checkLibraryVersions(t, p, f, version)
+				checkLibraryVersions(t, p, f, versions)
 				checkGeneratedGuides(t, f)
 				for _, name := range []string{"main.go", "go.mod", "internal/eventcontract/contract_test.go", AsyncAPIFile, ".gitignore", ".dockerignore", "taskfile.yml", ".pre-commit-config.yaml", "Dockerfile", "docker-compose.yml", ".github/workflows/ci.yml", Manifest, ".env", ".env.example", registry, "internal/app/app.go", "internal/app/bootstrap.go", "internal/app/config.go", "internal/usecase/usecase.go", "internal/events/events_setup.go", "internal/events/config.go", "internal/events/validator.go", "cmd/try/main.go", "internal/tryflow/try_test.go"} {
 					if len(f[name]) == 0 {

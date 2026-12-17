@@ -10,7 +10,7 @@ jobs:
   release:
     name: Package tagged sources
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
@@ -18,11 +18,39 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: "1.26.x"
-      - run: go test -count=1 ./...
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: tests/browser/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: tests/browser
+      - name: Verify the Starter install command against the public tag
+        env:
+          GONOPROXY: github.com/drblury/hatch
+        run: |
+          cli="$(node --input-type=module -e 'import {starterModule} from "./tests/browser/build-starter.js"; console.log(starterModule)')"
+          test "$cli" = "github.com/drblury/hatch/cmd/hatch@$GITHUB_REF_NAME"
+          go run "$cli" --version | grep -F "$GITHUB_REF_NAME"
+      - run: go test -count=1 -timeout=18m ./...
       - uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
-          version: "~> v2"
+          version: v2.14.1
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify the draft packages and build a fresh service
+        run: |
+          cp dist/hatch-start.html dist/packages/
+          python3 tests/release.py
+          mkdir "$RUNNER_TEMP/archive"
+          tar -xzf dist/packages/hatch_linux_amd64.tar.gz -C "$RUNNER_TEMP/archive"
+          export PATH="$RUNNER_TEMP/archive:$PATH"
+          cd "$RUNNER_TEMP"
+          hatch --version | grep -F "$GITHUB_REF_NAME"
+          hatch init dispatch --template minimal --with-api --module example.org/dispatch
+          cd dispatch
+          hatch validate
+          hatch contracts
+          go test -mod=readonly ./...

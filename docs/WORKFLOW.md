@@ -9,7 +9,7 @@ Use this walkthrough to see where a submitted order goes, test one handler in is
 Use Go 1.26 or newer and Docker Compose v2. The backend profile starts a protected orders API, NATS JetStream, PostgreSQL and Redis on local ports.
 
 ```sh
-go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261217002301-dc783d22e5dc
+go install github.com/drblury/hatch/cmd/hatch@v1.0.0
 hatch init storefront --profile backend --secret SESSION_KEY --up
 cd storefront
 hatch status --wait 30s
@@ -145,7 +145,7 @@ hatch contracts --live
 hatch smoke
 ```
 
-The clients normally reconnect on their own after a short outage. The final command creates a new order and verifies its receipt. If you already have a receipt URL, check it again with `hatch receipt /orders/<id>` using the real ID. Retrying a POST creates another order.
+The clients normally reconnect on their own after a short outage. The final command creates a new order and verifies its receipt. If you already have a receipt URL, check it again with `hatch receipt /orders/<id>` using the real ID. Repeating a successful POST on this local profile creates another order. For persistent admission keys across replicas, follow the [shared PostgreSQL workflow](KUBERNETES.md#what-commits-together).
 
 ## Stop and investigate
 

@@ -28,13 +28,13 @@ Choose **Independent copy** in Studio or give the handler a subscription name in
 
 Publish once to `payments.authorized`. A committed publish writes both copies together. Failed billing attempts leave audit free to progress. For permissions, alerts, [review](QUEUES.md), [external deliveries](DESTINATIONS.md) and scaling, look for the actual queues `payments.authorized.pfsub.billing` and `payments.authorized.pfsub.audit`. Their IDs differ. Metadata preserves `pf_source_id`, `pf_source_topic` and `pf_subscription`. Keep a correlation ID for the wider operation. Inspect `x-hatch-subscriptions` in the generated AsyncAPI document. The plain publisher address remains the logical topic.
 
-Use up to 64 names per source, each starting with a lowercase ASCII letter and containing up to 63 lowercase letters, digits, underscores or hyphens. Keep the final address within 255 bytes. Leave `pfsub` and the `pf.clock.` prefix to Protoflow. Treat the names as persisted data. Replicas share CPU, database pools and connection limits. One saturated resource can still delay both handlers.
+Use up to 64 names per source. Each name has 1–63 characters. Start with a lowercase ASCII letter and use only lowercase ASCII letters, digits, underscores and hyphens. Keep the final address within 255 bytes. Leave `pfsub` and the `pf.clock.` prefix to Protoflow. Treat the names as persisted data. Replicas share CPU, database pools and connection limits. One saturated resource can still delay both handlers.
 
 **Plan the cutover.** Pause writers. Drain and resolve plain deliveries and their dead letters before activating subscriptions. Run [preflight](POSTGRES.md#4-check-the-actual-target). Start the new consumers, verify the catalog, then resume publishers that understand subscriptions. Every publisher must use the same catalog. New names receive future publications only. Removing a name from a recipe leaves its persisted subscription active and copies can accumulate. Keep the consumer until a reviewed database migration retires the subscription. There is no automatic history backfill.
 
 ## Wait for two replies
 
-Enable **Timers and joins** in the builder. Hatch wires `logic.Workflows` and passes `flow *protoflow.Workflows` to the generated handlers. The dedicated `pf.clock.<scope>` input is included in the chart. The scope comes from the service name. Changing names or disabling the clock while work is pending can orphan deadlines. Keep a worker available or configure scale-up on due messages. Give operators permission to review the clock topic too.
+In guided Studio, expand **Timers and crash recovery** and check **Wait for several replies or schedule future work**. In the full builder, select **Timers and joins**. The CLI flag is `--with-workflows`. Hatch wires `logic.Workflows` and passes `flow *protoflow.Workflows` to the generated handlers. The dedicated `pf.clock.<scope>` input is included in the chart. The scope comes from the service name. Changing names or disabling the clock while work is pending can orphan deadlines. Keep a worker available or configure scale-up on due messages. Give operators permission to review the clock topic too.
 
 In an admission or delivery transaction, start the join **before dispatch**. Pass the original `ctx`, choose a stable ID and deadline, and return errors to the caller. Include the authenticated tenant in the business identity when applicable.
 
@@ -72,4 +72,4 @@ Add a consumer for `reports.generate`. To change the schedule later, inspect `s,
 - A call outside the original transaction commits separately. Keep the business write, the decision and its queued consequences together. A remote payment still requires [receiver cooperation](DESTINATIONS.md).
 - `hatch try` runs an isolated preview with `flow == nil`. Guard it explicitly. It can show the independent routes. Only a live PostgreSQL test exercises deduplication, clocks and restart recovery.
 
-See [Protoflow’s workflow reference](https://github.com/DrBlury/protoflow/blob/1aecbd6f83e8ee0ec1e764836e2317c6d9026678/docs/workflows.md) for timer limits, revision handling, message metadata and the underlying tests.
+See [Protoflow’s workflow reference](https://github.com/DrBlury/protoflow/blob/v1.0.0/docs/workflows.md) for timer limits, revision handling, message metadata and the underlying tests.

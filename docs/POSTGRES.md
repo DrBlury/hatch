@@ -2,10 +2,14 @@
 
 Use this guide for a **shared** service or a **Kubernetes** release. Start in the generated service directory with the matching Hatch CLI. A new CLI cannot upgrade handwritten handlers, a running worker or an old chart by itself. [Compare the generated files first](UPGRADING.md).
 
+**Shared server.** Use `cluster migrate`, `cluster grants`, `cluster preflight --database-only` and `cluster retention`. Prepare the owner and runtime login files below. The bare `hatch cluster` command, connection budget and Secret file helpers require a Kubernetes chart.
+
+**Kubernetes.** Prepare the Secret files too. Use the same context, namespace, values and credential references for preflight and installation.
+
 | Question | Command | Changes the target? |
 | --- | --- | --- |
 | What do I need to provision? | `hatch cluster` or `hatch cluster --budget 64` | Offline estimate for Kubernetes |
-| Is the file complete? | `hatch cluster --check ../service.env` | Offline format check |
+| Is the file complete? | `hatch cluster --check ../service.env` | Offline format check for Kubernetes |
 | What schema is pending? | `hatch cluster migrate --database-file ../owner.env` | Reads the selected writer |
 | Which permissions does the runtime need? | `hatch cluster grants --role orders_app` | Prints SQL for review |
 | Is this deployment ready to try? | `hatch cluster preflight` with the flags below | Reads PostgreSQL and checks the chosen Kubernetes namespace |
@@ -32,7 +36,7 @@ hatch cluster migrate --database-file ../owner.env --apply "$REVIEWED_DIGEST"
 hatch cluster migrate --database-file ../owner.env
 ```
 
-An empty database and a legacy database can both have pending steps. Inspect [the emitted application plan](../internal/dbplan/plan.go) and [the queue migrations](https://github.com/DrBlury/protoflow/blob/1aecbd6f83e8ee0ec1e764836e2317c6d9026678/docs/postgres-upgrades.md). Hatch binds the plan to the endpoint, current database, login, service and enabled components. A DNS name can still point to a different physical server. Verify the destination yourself.
+An empty database and a legacy database can both have pending steps. Inspect [the emitted application plan](https://github.com/DrBlury/hatch/blob/v1.0.0/internal/dbplan/plan.go) and [the queue migrations](https://github.com/DrBlury/protoflow/blob/v1.0.0/docs/postgres-upgrades.md). Hatch binds the plan to the endpoint, current database, login, service and enabled components. A DNS name can still point to a different physical server. Verify the destination yourself.
 
 Apply rechecks the digest under advisory locks and commits the queue, storage, delivery ledger and applicable sales or command tables in one transaction. Schema history, required columns and unique keys are checked. Custom tables, trigger behavior, data quality and every possible type or index change remain your responsibility. A changed plan requires another review. After a lost connection inspect again before retrying. If a legacy relation is incompatible, repair it through a reviewed migration on a restored copy first. Never edit history or delete pending rows just to make a check green. Use `--timeout 2m` if the default 45 seconds is too short. The maximum is five minutes.
 

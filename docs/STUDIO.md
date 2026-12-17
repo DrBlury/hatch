@@ -12,12 +12,12 @@ In the current local Studio, select **Where will the service run?** after descri
 - **Wait for multiple replies or a deadline?** Enable timers and joins on a shared target to add the durable clock and Go API. Define the actual schedule or decision in a handler. Under the full builder, use **Independent copy** for handlers that each need the same publication. [See the complete example](WORKFLOWS.md).
 - **Review service** shows which parts share a transaction and what still needs to be configured. In a Kubernetes project run `hatch cluster` to list the required keys without exposing values. See [the deployment guide](KUBERNETES.md) for private setup, sizing, rollout and verification.
 
-The published Starter is a separate downloadable build. If its form lacks these controls, start the current `hatch studio` locally. Downloaded source and Helm templates never apply changes to a cluster.
+The [v1.0.0 release](https://github.com/DrBlury/hatch/releases/tag/v1.0.0) includes a standalone `hatch-start.html`. The [hosted Starter](https://csr.sh/hatch) is built separately and can differ. Downloaded source and Helm templates never apply changes to a cluster.
 
-[Hatch Starter](https://csr.sh/hatch) builds a downloadable project in your browser. [Try it without installing Hatch](#download-a-source-project). Use local Studio to design a Go service, inspect its files and share the recipe. In an existing project, Studio can also configure that checkout’s private environment.
+[Hatch Starter](https://github.com/DrBlury/hatch/releases/download/v1.0.0/hatch-start.html) builds a downloadable project in your browser. [Try it without installing Hatch](#download-a-source-project). Use local Studio to design a Go service, inspect its files and share the recipe. In an existing project, Studio can also configure that checkout’s private environment.
 
 ```sh
-go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261217002301-dc783d22e5dc
+go install github.com/drblury/hatch/cmd/hatch@v1.0.0
 hatch studio
 ```
 
@@ -25,14 +25,14 @@ Run this from the directory where you want the new folder. Use **Hatch Studio** 
 
 ## Download a source project
 
-[Follow one request](https://csr.sh/hatch/guide) from a client to its handler. In Starter, open **How to run** for the same walkthrough. In Studio, open **Guide**. It opens in a separate tab and leaves your draft in place. The online guide receives a fixed chapter link. In the extracted developer kit, keep `start.html` and `first-request.html` together to use the guide offline.
+[Follow one request](https://csr.sh/hatch/guide) from a client to its handler. In Starter, open **How to run** for the same walkthrough. In Studio, open **Guide**. It opens in a separate tab and leaves your draft in place. The online guide receives a fixed chapter link. The standalone release file `hatch-start.html` links to the online guide. If you have the separate developer kit, keep `start.html` and `first-request.html` together to use the guide offline.
 
-1. Open [Hatch Starter](https://csr.sh/hatch). Choose **Save and edit records**, give the service a name and leave the suggested `title` field in place. Or [use a request from your app](#use-a-request-from-your-app). Choose **Review service** and check the route and storage.
+1. Open `hatch-start.html` in a browser. Choose **Save and edit records**, give the service a name and leave the suggested `title` field in place. Or [use a request from your app](#use-a-request-from-your-app). Choose **Review service** and check the route and storage.
 2. **Download ZIP** gives you a new folder containing Go source, tests, `go.mod`, `go.sum`, a GitHub Actions workflow and a README. Extract it and open the directory that contains `go.mod`. You need Go 1.26+ to run the service. Keeping records on disk requires CGO and a C compiler. Uncheck **Keep records after restart** in step two for an in-memory service.
 3. Copy **Start the service** from the download window. It uses a specific version of Hatch that understands this project, even when your Go proxy has cached an earlier build. If you have a compatible CLI, **Use my installed Hatch** switches the commands to `hatch dev` and related shortcuts.
 
 ```sh
-go run github.com/drblury/hatch/cmd/hatch@v0.0.0-20261217002301-dc783d22e5dc dev
+go run github.com/drblury/hatch/cmd/hatch@v1.0.0 dev
 ```
 
 4. When you see **running**, press `o` to [edit your own request in the API explorer](CHARM_INTEGRATION.md#use-your-own-request). For a quick test in the terminal instead, press `t` to review a sample. Press `Enter` to send it once or `Esc` to cancel. A successful record creation returns HTTP 201. For a webhook expect HTTP 202. Use `f` to [follow a publication](CHARM_INTEGRATION.md#test-a-request), `Tab` for addresses and `q` to stop. If the shortcut is missing, expand **Use a second terminal instead** after download. If you disabled HTTP, the suggested `try` command runs in isolation.
@@ -129,7 +129,7 @@ The checker accepts one JSON object up to 512 KiB. It checks the reviewed fields
 
 **Match your client.** The review shows the response the new service will send. For example, an OpenAPI operation that returns HTTP 200 with a price can supply the request for a webhook. The webhook returns HTTP 202 after publishing. Keep the calculator in place for clients that need a price. Add the generated handler’s business logic under `internal/usecase`.
 
-**Match the input rules.** [Compare three applications](https://csr.sh/hatch/guide#compare) using 43 recorded inputs before and after a review. A sample cannot describe all constraints. For an order such as `{"id":"A-1042"}`, keep **Required** checked and open **Add limits** under the text field. Check **Reject empty or whitespace-only text** to reject `" "` as well as `""`. Surrounding whitespace in other values stays intact. For a service-wide body cap, expand **HTTP limit** and enter `16` for 16 KiB. It maps to `body-limit=16384`. A larger body returns HTTP 413, which some existing clients may handle differently from HTTP 400. The full builder and `hatch setup` use bytes.
+**Match the input rules.** Compare a known good input with one your app rejects before and after a review. A sample cannot describe all constraints. For an order such as `{"id":"A-1042"}`, keep **Required** checked and open **Add limits** under the text field. Check **Reject empty or whitespace-only text** to reject `" "` as well as `""`. Surrounding whitespace in other values stays intact. For a service-wide body cap, expand **HTTP limit** and enter `16` for 16 KiB. It maps to `body-limit=16384`. A larger body returns HTTP 413, which some existing clients may handle differently from HTTP 400. The full builder and `hatch setup` use bytes.
 
 **Review the scope.** Studio reads the source in this tab. The reviewed shape and chosen path enter the plan. Example values, unrelated operations and the source file stay out of the service and its recipe. Keep private values out of the samples. Hatch generates new routes and handlers. Review application behavior, formats, headers, authentication, responses and compatibility independently before connecting live traffic.
 
@@ -198,7 +198,7 @@ Look for HTTP 201 and a record with the submitted values under `data`. With **Ke
 
 ### Add a database, a queue and a cache later
 
-Start with the form above. Keep SQLite if you just want to try your client. For a local test with separate services, install [Hatch](https://github.com/DrBlury/hatch#quick-start) and Docker Compose v2.
+Start with the form above. Keep SQLite if you just want to try your client. For a local test with separate services, install [Hatch](https://github.com/DrBlury/hatch/tree/v1.0.0#quick-start) and Docker Compose v2.
 
 1. On the review screen in Starter, choose **Save hatch.yaml for Studio**. Run `hatch studio` in a folder where `estimate-plans/` does not exist. Choose **Open recipe or ZIP**, select the file, then choose **Check service → Use recipe → Continue**. If you started in local Studio, **Full builder** takes your draft straight to the stack.
 2. In **Stack**, set **Message transport** to **RabbitMQ**, **Application storage** to **PostgreSQL** and **Key-value store** to **Redis**. Enable **Key-value API** if you want to test expiring keys. Leave **Dashboard access** on **Read only**.
@@ -296,7 +296,7 @@ The last screen shows the exact command to start in the parent directory. Send a
 3. Open **API explorer** and use `HATCH_API_TOKEN` from the same file for protected routes. The field editor starts with synthetic values. Send a request, then open **Copy a client example**. Choose Go, curl, Node.js or Python to save a caller for an existing app. Request data requires an explicit choice on each export. Review the file, supply its bearer credential through the environment and run it outside the generated module. A write sends another request.
 4. Replace the logging handlers with your business logic in `internal/usecase`. Check `hatch contracts` and `go test ./...` in the generated module. In an enclosing Go workspace set `GOWORK=off` for a standalone test, or register the module yourself.
 
-The links use the assigned local ports. If shell overrides change them, run `hatch config`. **Run and test this service** also appears in local settings when you reopen Studio from the generated project. [The browser test](../tests/browser/onboarding.js) creates a service beside [a separate Go client](../tests/browser/testdata/caller.go). [The running-service check](../tests/browser/studio.js) sends requests from both programs and opens the delivery timeline.
+The links use the assigned local ports. If shell overrides change them, run `hatch config`. **Run and test this service** also appears in local settings when you reopen Studio from the generated project. [The browser test](https://github.com/DrBlury/hatch/blob/v1.0.0/tests/browser/onboarding.js) creates a service beside [a separate Go client](https://github.com/DrBlury/hatch/blob/v1.0.0/tests/browser/testdata/caller.go). [The running-service check](https://github.com/DrBlury/hatch/blob/v1.0.0/tests/browser/studio.js) sends requests from both programs and opens the delivery timeline.
 
 ## Browse the included recipes
 

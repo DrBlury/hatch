@@ -17,9 +17,9 @@ hatch cluster migrate --database-file ../owner.env --apply "$REVIEWED_DIGEST"
 hatch cluster grants --role service_app
 ```
 
-Replace `service_app` with your existing service login. Add `--scaler-role scaler` when using KEDA{{if ne .Operations "off"}} and `--oidc` for individual sign-in{{end}}. Review and apply the printed SQL through your database change process. Include privileges for your own business tables. Set `transactions.requireSchema: true` for this rollout. The development default permits automatic migration if the process has sufficient rights. See [the upgrade, restore and retention guide](https://github.com/DrBlury/hatch/blob/main/docs/POSTGRES.md).
+Replace `service_app` with your existing service login. Add `--scaler-role scaler` when using KEDA{{if ne .Operations "off"}} and `--oidc` for individual sign-in{{end}}. Review and apply the printed SQL through your database change process. Include privileges for your own business tables. Set `transactions.requireSchema: true` for this rollout. The development default permits automatic migration if the process has sufficient rights. See [the upgrade, restore and retention guide](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/POSTGRES.md).
 
-Use a URL in this form, with percent-encoded credentials. Verify the hostname and the issuing CA. For a private CA, mount a ConfigMap with a `ca.crt` key using `--set databaseCA=database-ca` and add `&sslrootcert=/etc/hatch/db/ca.crt` to the URL. No second `POSTGRES_URL` is used.
+Use a URL in this form, with percent-encoded credentials. Verify the hostname and the issuing CA. For a private CA, use `--ca FILE` for local database checks and mount a ConfigMap with a `ca.crt` key using `--set databaseCA=database-ca` and add `&sslrootcert=/etc/hatch/db/ca.crt` to the URL. No second `POSTGRES_URL` is used.
 
 ```text
 postgres://app:REDACTED@db.example.org:5432/service?sslmode=verify-full
@@ -33,9 +33,12 @@ For a concrete limit try `hatch cluster --budget 64`. Replace 64 with the number
 
 ## 2. Supply secrets outside the chart
 
+Replace `staging` and `apps` with your Kubernetes context and namespace. Verify both before creating Secrets. Keep `CONTEXT`, `NS` and `PRIVATE_DIR` set in the same shell through preflight and installation.
+
 Use an existing Secret in `$NS`, named `hatch-service` by default. In production, supply it with your secret manager. {{if ne .Operations "off"}}Choose **[individual operator accounts](#individual-operator-accounts)** for topic permissions and named audit records. That option has its own instructions below. The next steps use shared operator tokens. {{end}}For a first private test, run the following from the service root.
 
 ```sh
+export CONTEXT=staging
 export NS=apps
 export PRIVATE_DIR="$HOME/.config/{{.ProjectName}}"
 mkdir -p -m 700 "$PRIVATE_DIR"
@@ -53,11 +56,11 @@ Edit the new file in a private editor. Fill the blank entries, including `DATABA
 {{end}}
 ```sh
 hatch cluster --check "$PRIVATE_DIR/cluster.env"
-kubectl config current-context
+kubectl --context "$CONTEXT" get namespace "$NS"
 # Confirm the displayed cluster and namespace are the intended ones before continuing
-kubectl -n "$NS" create secret generic hatch-service --from-env-file="$PRIVATE_DIR/cluster.env"
+kubectl --context "$CONTEXT" -n "$NS" create secret generic hatch-service --from-env-file="$PRIVATE_DIR/cluster.env"
 # Only for a private CA
-# kubectl -n "$NS" create configmap database-ca --from-file=ca.crt=/path/to/ca.crt
+# kubectl --context "$CONTEXT" -n "$NS" create configmap database-ca --from-file=ca.crt=/path/to/ca.crt
 ```
 
 The offline check verifies the keys and their syntax. Verify server access, privileges and certificate trust separately. Change `existingSecret` to reference another Secret. Update your secret manager first and restart pods after rotating environment variables. A single bearer token identifies one principal. Add per-user authorization and include tenant and actor in the idempotency scope before sharing a database across trust boundaries.
@@ -67,6 +70,7 @@ The offline check verifies the keys and their syntax. Verify server access, priv
 For OpenID Connect (OIDC), use these steps in place of the shared token setup above. Register a confidential web client with a dedicated HTTPS console origin and the exact callback path `/api/auth/callback`. Use an identity provider that supports signed ID tokens and S256 PKCE.
 
 ```sh
+export CONTEXT=staging
 export NS=apps
 export PRIVATE_DIR="$HOME/.config/{{.ProjectName}}"
 mkdir -p -m 700 "$PRIVATE_DIR"
@@ -75,17 +79,17 @@ hatch cluster --for oidc --init "$PRIVATE_DIR/oidc.env"
 # Fill in both files privately before running the checks
 hatch cluster --oidc --check "$PRIVATE_DIR/cluster.env"
 hatch cluster --for oidc --check "$PRIVATE_DIR/oidc.env"
-kubectl config current-context
+kubectl --context "$CONTEXT" get namespace "$NS"
 # Confirm the cluster and namespace before creating either Secret
-kubectl -n "$NS" create secret generic hatch-service --from-env-file="$PRIVATE_DIR/cluster.env"
-kubectl -n "$NS" create secret generic hatch-oidc --from-env-file="$PRIVATE_DIR/oidc.env"
+kubectl --context "$CONTEXT" -n "$NS" create secret generic hatch-service --from-env-file="$PRIVATE_DIR/cluster.env"
+kubectl --context "$CONTEXT" -n "$NS" create secret generic hatch-oidc --from-env-file="$PRIVATE_DIR/oidc.env"
 ```
 
 Keep the database and application keys in `cluster.env`. The `--oidc` flag omits static operator tokens. In `oidc.env` supply `HATCH_OIDC_CLIENT_SECRET` and fill the one-line `HATCH_OIDC_CONFIG` JSON policy. Use service `{{.ProjectName}}`, the exact issuer and client ID, and a subject or provider-managed group on each grant. Start with `read` on the necessary physical topics. {{if eq .Operations "replay"}}The `replay` role also permits reviewed replay, hold and release{{if .RecipientNames}} and named recipient decisions{{end}}. Review `topics_without_replay_grant` in the output of `hatch cluster --for oidc --check "$PRIVATE_DIR/oidc.env" --json`. A grant on a source topic does not cover its named subscriptions. Plan how the responsible team will recover those queues.{{else}}This service rejects replay grants.{{end}}
 
 Set `operations.oidc.enabled: true` in the rollout values used by preflight and Helm. For a private issuer, set `operations.oidc.ca` to a ConfigMap with key `ca.crt`. Only {{if .WithAPIWeaver}}API{{else}}worker{{end}} pods mount the credentials. Use the HTTPS console for sign-in. Static operator tokens and token-based CLI access are disabled in this mode.
 
-The listener stays on loopback unless you set both `operations.oidc.proxyNamespace` and `operations.oidc.proxyName`. They select a trusted TLS proxy by namespace and pod label `app.kubernetes.io/name`. This creates a `shop-operators` ClusterIP on HTTP port 8081 and a NetworkPolicy for that proxy. Preserve the external `Host`, protect the internal hop and verify that the cluster enforces the policy. Configure the proxy and TLS separately. Follow the [Hatch OIDC guide](https://github.com/DrBlury/hatch/blob/main/docs/OIDC.md) for a complete policy, checks and rotation.
+The listener stays on loopback unless you set both `operations.oidc.proxyNamespace` and `operations.oidc.proxyName`. They select a trusted TLS proxy by namespace and pod label `app.kubernetes.io/name`. This creates a `shop-operators` ClusterIP on HTTP port 8081 and a NetworkPolicy for that proxy. Preserve the external `Host`, protect the internal hop and verify that the cluster enforces the policy. Configure the proxy and TLS separately. Follow the [Hatch OIDC guide](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/OIDC.md) for a complete policy, checks and rotation.
 
 {{end}}{{if .RecipientNames}}### Prepare named HTTPS recipients
 
@@ -97,7 +101,7 @@ Only the workers receive each URL and token. All workers handle all of this serv
 hatch cluster --recipient {{.}} --init "$PRIVATE_DIR/{{.}}.env"
 # Fill in the two values privately.
 hatch cluster --recipient {{.}} --check "$PRIVATE_DIR/{{.}}.env"
-kubectl -n "$NS" create secret generic hatch-recipient-{{.}} --from-env-file="$PRIVATE_DIR/{{.}}.env"
+kubectl --context "$CONTEXT" -n "$NS" create secret generic hatch-recipient-{{.}} --from-env-file="$PRIVATE_DIR/{{.}}.env"
 ```
 
 Override the Secret name with `worker.recipients.{{.}}.secret`. For a private issuing CA, set `worker.recipients.{{.}}.ca` to a ConfigMap with key `ca.crt`.
@@ -116,7 +120,7 @@ Confirm that the recipient atomically saves `Idempotency-Key` with its effect, r
 hatch cluster --for recipient --init "$PRIVATE_DIR/recipient.env"
 # Fill HATCH_DELIVERY_URL and HATCH_DELIVERY_TOKEN from your recipient
 hatch cluster --for recipient --check "$PRIVATE_DIR/recipient.env"
-kubectl -n "$NS" create secret generic hatch-recipient --from-env-file="$PRIVATE_DIR/recipient.env"
+kubectl --context "$CONTEXT" -n "$NS" create secret generic hatch-recipient --from-env-file="$PRIVATE_DIR/recipient.env"
 ```
 
 The chart references `hatch-recipient` only from worker pods. Set `worker.deliverySecret` to choose another name. For a private issuing CA, create a ConfigMap with key `ca.crt` and set `worker.deliveryCA` to its name. Restrict egress to trusted destinations. Missing credentials block worker startup. Review the [delivery code](../internal/delivery/http.go) for timeouts and retry behavior.
@@ -156,7 +160,6 @@ worker:
 IMAGE=registry.example.org/team/service:v1.0.0
 docker build -t "$IMAGE" .
 docker push "$IMAGE"
-CONTEXT=staging
 VALUES="$PRIVATE_DIR/rollout.yaml"
 helm lint deploy/helm --strict -f "$VALUES"
 helm template shop deploy/helm --namespace "$NS" -f "$VALUES"
@@ -169,7 +172,7 @@ kubectl --context "$CONTEXT" -n "$NS" get deployment,pods,svc,pdb -l app.kuberne
 
 Preflight checks required key names, local access to the writer, database capacity and selected cluster permissions. It cannot prove the Secret values match the local file or that pods can reach every dependency. Confirm the image, pod readiness and a real disposable business write before serving traffic.
 
-{{if .WithAPIWeaver}}The API Service is internal. Forward it for a local check with `kubectl -n "$NS" port-forward service/shop-api 8080:8080`. The default service uses HTTP. Terminate TLS at an authenticated gateway or supply `--set api.tlsSecret=shop-tls` for HTTPS directly on port 8080. This existing `kubernetes.io/tls` Secret needs keys `tls.crt` and `tls.key` with a certificate for the service DNS name. Only API pods mount the key. Clients must verify the hostname and trust the issuer. Restart pods after certificate rotation.
+{{if .WithAPIWeaver}}The API Service is internal. Forward it for a local check with `kubectl --context "$CONTEXT" -n "$NS" port-forward service/shop-api 8080:8080`. The default service uses HTTP. Terminate TLS at an authenticated gateway or supply `--set api.tlsSecret=shop-tls` for HTTPS directly on port 8080. This existing `kubernetes.io/tls` Secret needs keys `tls.crt` and `tls.key` with a certificate for the service DNS name. Only API pods mount the key. Clients must verify the hostname and trust the issuer. Restart pods after certificate rotation.
 
 {{end}}The ingress NetworkPolicy allows same-namespace callers{{if .WithAPIWeaver}}, plus API callers in explicitly listed `networkPolicy.allowNamespaces`{{end}} when supported by the CNI. Set your own egress, workload identity and telemetry policies. No Ingress, service mesh, external databases, secrets or backup jobs are provisioned.
 {{if .ConsumerTopics}}
@@ -202,12 +205,12 @@ Watch the worker count and the oldest due message through a quiet period and a n
 ## 5. Verify, drain and recover
 
 - Startup and readiness check both PostgreSQL pools for a writable primary{{if .HasKV}} and check the KV store{{end}} on `/readyz`. Liveness checks `/healthz` independently. Existing pods can wait out an outage. New pods need a writable primary to start. After a read-only error, timeout or lost response, retry with the original identity and unchanged request. Pods run without root, a writable root filesystem or a mounted service-account token. Topology spread is best effort. Fixed deployments with more than one replica have a disruption budget of one available pod. Reserve room for a surge pod per deployment.
-{{if .WebUIEnabled}}- {{if ne .Operations "off"}}For OIDC, visit your dedicated HTTPS origin and select **Sign in with SSO**. For shared tokens, forward{{else}}Forward{{end}} `kubectl -n "$NS" port-forward deployment/shop-{{if .WithAPIWeaver}}api{{else}}worker{{end}} 8081:8081`, then visit `http://127.0.0.1:8081`. {{if ne .Operations "off"}}Use read access to search the original correlation ID across pods. Recent activity is a bounded diagnostic window. {{if eq .Operations "replay"}}Review the failure, fix its cause and use replay access for the specific entry. Recheck the audit log and receipt.{{else}}Read-only access cannot replay.{{end}}{{else}}Only local counters are enabled.{{end}}
+{{if .WebUIEnabled}}- {{if ne .Operations "off"}}For OIDC, visit your dedicated HTTPS origin and select **Sign in with SSO**. For shared tokens, forward{{else}}Forward{{end}} `kubectl --context "$CONTEXT" -n "$NS" port-forward deployment/shop-{{if .WithAPIWeaver}}api{{else}}worker{{end}} 8081:8081`, then visit `http://127.0.0.1:8081`. {{if ne .Operations "off"}}Use read access to search the original correlation ID across pods. Recent activity is a bounded diagnostic window. {{if eq .Operations "replay"}}Review the failure, fix its cause and use replay access for the specific entry. Recheck the audit log and receipt.{{else}}Read-only access cannot replay.{{end}}{{else}}Only local counters are enabled.{{end}}
 {{end}}- A rolling update stops admission and drains in-flight work within a 60-second termination budget. A crash skips drain. The default lease is 30 seconds with renewal. After expiry another worker can retry. A killed attempt can run again. Database statements issued through `postgres.Tx(ctx)`, the inbox row and all outgoing queue rows commit together. Preserve the message ID for retries. Do not call an external system inside that transaction without a separate idempotency plan.
 {{if .Scenario}}- A committed command waits for the API journal relay and a worker. Only the next command in a scope can run. A dead letter blocks later commands in that scope until recovery. Inspect its history, fix the failure, then replay the original delivery with its identity intact. Other scopes can continue.
-{{end}}{{if .WithAPIWeaver}}- For a write that advertises `Idempotency-Key`, reuse the exact key, method, URL, body, content type and preconditions after a timeout. Compare `Hatch-Submission-ID` and the original response. A changed write under that key returns 409. An acceptance response confirms durable admission. The business outcome can still fail. Check the receipt or your application state.{{if .Scenario}} Command endpoints use their own per-scope journal.{{end}}{{if .WithKVAPI}} Key-value writes are outside the SQL guarantee.{{end}}
+{{end}}{{if .WithAPIWeaver}}- For a write that advertises `Idempotency-Key`, reuse the exact key, method, URL including query, body bytes, content type, declared request headers and preconditions after a timeout. Compare `Hatch-Submission-ID` and the original response. A different valid write under a retained, committed key returns 409. An acceptance response confirms durable admission. The business outcome can still fail. Check the receipt or your application state.{{if .Scenario}} Command endpoints use their own per-scope journal.{{end}}{{if .WithKVAPI}} Key-value writes are outside the SQL guarantee.{{end}}
 {{end}}- Load [the queue rules](../ops/queue-alerts.yml) in your monitoring system. Label the scrape `service="{{.ProjectName}}"` and include cluster, environment and namespace. Monitor absent scrapes separately.{{if ne .Operations "off"}} Inspect **Interruptions** for repeated lease loss.{{if eq .Operations "replay"}} Set `worker.maxInterruptions` above zero only with staffed review. A held message stays out of the due backlog. Verify external effects before release.{{end}}{{end}}
 - Alert on oldest pending work, dead letters, failed readiness, saturation and database growth. Inbox entries and cached responses are retained until an operator removes them. Protect them as application data. Retain them beyond the longest client retry, replay and restore windows. Back up and restore the inbox, queue, journal and business tables together. A lost database or early pruning invalidates duplicate protection.
-- Use `helm history shop -n "$NS"` and `helm rollback shop REVISION -n "$NS" --wait` for a compatible rollback. Rollback does not restore data or reverse external actions.
+- Use `helm history shop --kube-context "$CONTEXT" -n "$NS"` and `helm rollback shop REVISION --kube-context "$CONTEXT" -n "$NS" --wait` for a compatible rollback. Rollback does not restore data or reverse external actions.
 
-See the [Hatch Kubernetes guide](https://github.com/DrBlury/hatch/blob/main/docs/KUBERNETES.md) for fault tests and limitations.
+See the [Hatch Kubernetes guide](https://github.com/DrBlury/hatch/blob/v1.0.0/docs/KUBERNETES.md) for fault tests and limitations.

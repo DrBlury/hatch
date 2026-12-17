@@ -55,7 +55,12 @@ func (f Files) deliveryModule() (string, error) {
 	return mod, nil
 }
 
-const routeVersion = "v0.5.2-0.20261215231551-e11bf3e9a311"
+// Existing pre-v1 projects may already support routing. Keep recognizing those
+// commits, but give older projects a released version they can install.
+const (
+	routeVersion = "v0.5.2-0.20261215231551-e11bf3e9a311"
+	routeUpgrade = "v1.0.0"
+)
 
 func checkRouteVersion(raw []byte) error {
 	const module = "github.com/drblury/protoflow"
@@ -75,12 +80,12 @@ func checkRouteVersion(raw []byte) error {
 		}
 		// Local paths and forks may already implement routing.
 		if r.New.Path == module && semver.Compare(r.New.Version, routeVersion) < 0 {
-			return fmt.Errorf("multi-topic handlers need Protoflow %s or newer, update the replace directive in go.mod", routeVersion)
+			return fmt.Errorf("multi-topic handlers need Protoflow routing support, update the replace directive in go.mod to %s or newer", routeUpgrade)
 		}
 		return nil
 	}
 	if semver.Compare(version, routeVersion) < 0 {
-		return fmt.Errorf("multi-topic handlers need Protoflow %s or newer, run go get %s@%s and go mod tidy before retrying", routeVersion, module, routeVersion)
+		return fmt.Errorf("multi-topic handlers need Protoflow routing support, run go get %s@%s and go mod tidy before retrying", module, routeUpgrade)
 	}
 	return nil
 }

@@ -4,11 +4,11 @@
 
 `hatch init warehouse --scenario inventory --target kubernetes --operations replay` generates a journal backed by the same PostgreSQL database as the durable queue. Start locally with `hatch dev --deps`. Run `hatch exercise --scope loading-bay` and later `hatch exercise --check loading-bay`. See the [installation and recovery guide](KUBERNETES.md) before deployment.
 
-In this mode API replicas relay only the oldest undecided command for each scope. Marking it dispatched and inserting the queue row commit together. With zero workers that row waits without being republished. The worker commits the state, decision, inbox entry and outputs together. A rejection completes a command. A technical fault can lead to a dead letter. Fix and replay the **original identity** to unblock that scope. Other scopes can continue. Switching relay modes on a live backlog needs a drain or a versioned migration. See [the PostgreSQL command protocol](https://github.com/DrBlury/protoflow/blob/main/docs/command-journal.md#run-replaceable-workers).
+In this mode API replicas relay only the oldest undecided command for each scope. Marking it dispatched and inserting the queue row commit together. With zero workers that row waits without being republished. The worker commits the state, decision, inbox entry and outputs together. A rejection completes a command. A technical fault can lead to a dead letter. Fix and replay the **original identity** to unblock that scope. Other scopes can continue. Switching relay modes on a live backlog needs a drain or a versioned migration. See [the PostgreSQL command protocol](https://github.com/DrBlury/protoflow/blob/v1.0.0/docs/command-journal.md#run-replaceable-workers).
 
 An order competes for the last unit. A refund arrives after the receipt was reversed. Telemetry for a canary arrives out of sequence. A useful test needs to show which commands took effect and what survived a restart.
 
-Hatch generates complete Go modules for three bounded examples. Each uses [APIWeaver](https://github.com/DrBlury/apiweaver) to validate HTTP requests and [Protoflow](https://github.com/DrBlury/protoflow/blob/main/docs/command-journal.md) to deliver commands through a SQL journal. Start with `hatch scenarios` or choose **Business scenarios** in the terminal.
+Hatch generates complete Go modules for three bounded examples. Each uses [APIWeaver](https://github.com/DrBlury/apiweaver) to validate HTTP requests and [Protoflow](https://github.com/DrBlury/protoflow/blob/v1.0.0/docs/command-journal.md) to deliver commands through a SQL journal. Start with `hatch scenarios` or choose **Business scenarios** in the terminal.
 
 ![Three cases in the Hatch launcher](../assets/scenarios.png)
 
@@ -31,7 +31,7 @@ hatch request /warehouses/night-shift
 hatch request '/warehouses/night-shift/history?limit=5&after=0'
 ```
 
-The inventory exercise accepts 16 commands. Twelve succeed and four are rejected by the business rules. A failed multi-item hold must not consume any stock. The resulting balances are independently specified in [expected.json](../internal/scaffold/templates/scenarios/inventory/expected.json.tmpl).
+The inventory exercise accepts 16 commands. Twelve succeed and four are rejected by the business rules. A failed multi-item hold must not consume any stock. The resulting balances are independently specified in [expected.json](https://github.com/DrBlury/hatch/blob/v1.0.0/internal/scaffold/templates/scenarios/inventory/expected.json.tmpl).
 
 | SKU | Received | Available | On hold | Committed |
 | --- | ---: | ---: | ---: | ---: |
@@ -48,9 +48,9 @@ The recipes fix the infrastructure for repeatable testing. Use `--scenario` with
 
 | Generated recipe | Expected result | Rules and limitations |
 | --- | --- | --- |
-| [Warehouse on SQLite](../examples/inventory.yaml) | 12 applied, 4 rejected. A canceled order cannot claim a late hold. | [Inventory](../internal/scaffold/templates/scenarios/inventory/CASE.md.tmpl) |
-| [Settlement on PostgreSQL](../examples/reconciliation.yaml) | 11 applied, 4 rejected. Of 16,800 EUR cents invoiced, 13,800 have been applied. The remaining balance is 3,000, with 500 pending an invoice. | [Reconciliation](../internal/scaffold/templates/scenarios/reconciliation/CASE.md.tmpl) |
-| [Canary with monitoring tools](../examples/rollout.yaml) | 9 applied, 5 rejected. Two failures in 200 requests pass the 5% stage. Six in 500 at 25% trigger rollback and zero simulated traffic. | [Rollout](../internal/scaffold/templates/scenarios/rollout/CASE.md.tmpl) |
+| [Warehouse on SQLite](../examples/inventory.yaml) | 12 applied, 4 rejected. A canceled order cannot claim a late hold. | [Inventory](https://github.com/DrBlury/hatch/blob/v1.0.0/internal/scaffold/templates/scenarios/inventory/CASE.md.tmpl) |
+| [Settlement on PostgreSQL](../examples/reconciliation.yaml) | 11 applied, 4 rejected. Of 16,800 EUR cents invoiced, 13,800 have been applied. The remaining balance is 3,000, with 500 pending an invoice. | [Reconciliation](https://github.com/DrBlury/hatch/blob/v1.0.0/internal/scaffold/templates/scenarios/reconciliation/CASE.md.tmpl) |
+| [Canary with monitoring tools](../examples/rollout.yaml) | 9 applied, 5 rejected. Two failures in 200 requests pass the 5% stage. Six in 500 at 25% trigger rollback and zero simulated traffic. | [Rollout](https://github.com/DrBlury/hatch/blob/v1.0.0/internal/scaffold/templates/scenarios/rollout/CASE.md.tmpl) |
 
 Start another case with `hatch init settlement --scenario reconciliation --profile backend --up` or `hatch init canary --scenario rollout --profile local --dev`. From inside the corresponding module use `hatch exercise` to create a fresh scope. The collection is `/accounts` for payments and `/deployments` for releases. Each generated `CASE.md` lists the supported actions and limits.
 
@@ -86,4 +86,4 @@ The service uses a shared local credential by default. A scope orders work and s
 
 With a separate transport, the relay can publish a command more than once. The journal commits the decision and projection together. External calls made by your own code need separate idempotency and recovery handling. Plan retention for commands, closed business references and replay keys. Review each example's explicit capacity limits before changing storage or deleting history.
 
-The [native restart test](../internal/commands/scenarios_e2e_test.go) checks the real CLI and generated services. The [Compose test](../internal/commands/scenarios_backend_test.go) rejects changed keys during an outage, checks recovery with and without process restart and races two orders for the last unit. Run `task integration TRANSPORTS=nats-jetstream` from the Hatch repository to exercise the backend locally.
+The [native restart test](https://github.com/DrBlury/hatch/blob/v1.0.0/internal/commands/scenarios_e2e_test.go) checks the real CLI and generated services. The [Compose test](https://github.com/DrBlury/hatch/blob/v1.0.0/internal/commands/scenarios_backend_test.go) rejects changed keys during an outage, checks recovery with and without process restart and races two orders for the last unit. Run `task integration TRANSPORTS=nats-jetstream` from the Hatch repository to exercise the backend locally.

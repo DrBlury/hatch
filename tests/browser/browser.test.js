@@ -4,7 +4,7 @@ import { testStudio } from "./studio.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { servicePorts } from "./ports.js";
 import { createServer as createHTTPServer } from "node:http";
 import { tmpdir, userInfo } from "node:os";
@@ -570,7 +570,12 @@ test("generated monitoring and API pages", async (t) => {
   const { api, web, token, reader, frontendOrigin, hatch, cwd } = await startService(t);
   const inventory = await startService(t, true);
   const starter = join(cwd, "..", "starter.html");
-  await buildStarter(starter);
+  if (process.env.HATCH_TEST_STARTER_HTML) {
+    // Test a verified release asset in the same isolated directory as local builds.
+    await copyFile(process.env.HATCH_TEST_STARTER_HTML, starter);
+  } else {
+    await buildStarter(starter);
+  }
   const unlisted = await fetch(api + "/orders", {
     method: "OPTIONS",
     headers: { Origin: "https://other.invalid", "Access-Control-Request-Method": "POST" },

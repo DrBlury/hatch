@@ -183,7 +183,7 @@ export async function testStarter(t, browser, hatch, pagePath) {
   await checkLink("#modal");
   assert.match(
     starterModule,
-    /^github\.com\/drblury\/hatch\/cmd\/hatch@v\d+\.\d+\.\d+(?:-\d{14}-[a-f0-9]{12})?$/,
+    /^github\.com\/drblury\/hatch\/cmd\/hatch@v\d+\.\d+\.\d+$/,
   );
   for (const name of [
     "README.md",
@@ -713,15 +713,24 @@ export async function testStarter(t, browser, hatch, pagePath) {
   file = await download("next", "shipments-intake.zip");
   await compare(hatch, dir, file, recipe);
   assert.equal(await l("#run-local").textContent(), go + " dev");
-  // Exercise the published CLI with the downloaded recipe, independently
-  // of the current checkout. Older releases cannot decode nested fields.
+  // Validate both the checkout and an independent module download. Before
+  // tagging, CI can select the exact public candidate for the second check.
+  // Never substitute that commit into the page or fall back on download errors.
   if (browser.browserType().name() === "chromium") {
-    execFileSync("go", ["run", starterModule, "validate"], {
+    const options = {
       cwd: join(dir, "shipments-intake"),
       env,
       timeout: 240_000,
       stdio: ["ignore", "pipe", "pipe"],
-    });
+    };
+    execFileSync(hatch, ["validate"], options);
+    const commit = env.HATCH_TEST_STARTER_COMMIT;
+    if (commit) assert.match(commit, /^[0-9a-f]{40}$/);
+    const cli = commit
+      ? starterModule.split("@")[0] + "@" + commit
+      : starterModule;
+    console.log("Validating downloaded project with " + cli);
+    execFileSync("go", ["run", cli, "validate"], options);
   }
   await l("#close").click();
 

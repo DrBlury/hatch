@@ -77,12 +77,14 @@ The checks compare the policy to the local recipe. They cannot verify a person's
 
 ## Mount credentials and route traffic
 
-Use your secret manager in production. For a private test, confirm that `kubectl config current-context` and the existing namespace match your intended deployment before creating anything. Follow [Kubernetes Secret guidance](https://kubernetes.io/docs/concepts/security/secrets-good-practices/) for access control and encryption at rest.
+Use your secret manager in production. For a private test, replace `staging` and `apps` with the target context and existing namespace. Verify both before creating Secrets. Follow [Kubernetes Secret guidance](https://kubernetes.io/docs/concepts/security/secrets-good-practices/) for access control and encryption at rest.
 
 ```sh
+export CONTEXT=staging
 export NS=apps
-kubectl -n "$NS" create secret generic hatch-service --from-env-file="$PRIVATE_DIR/service.env"
-kubectl -n "$NS" create secret generic hatch-oidc --from-env-file="$PRIVATE_DIR/oidc.env"
+kubectl --context "$CONTEXT" get namespace "$NS"
+kubectl --context "$CONTEXT" -n "$NS" create secret generic hatch-service --from-env-file="$PRIVATE_DIR/service.env"
+kubectl --context "$CONTEXT" -n "$NS" create secret generic hatch-oidc --from-env-file="$PRIVATE_DIR/oidc.env"
 ```
 
 Keep the OIDC Secret distinct from the database, TLS key, scaler and recipient Secrets. For a private issuer, create a ConfigMap with key `ca.crt` containing trusted PEM certificates and set `operations.oidc.ca` to its name. This bundle replaces the system roots **for issuer requests**. Include all roots needed by discovery, token and signing-key endpoints. Never mount a CA private key.
@@ -113,7 +115,7 @@ helm template packing deploy/helm -n "$NS" -f operators.yaml \
   --set image.repository=registry.example.org/team/packing,image.tag=v1.0.0
 ```
 
-For a live preflight use `hatch cluster preflight --context staging --namespace "$NS" --service-file "$PRIVATE_DIR/service.env" --values operators.yaml` with your intended context. Use the same values on installation. This check reads the required Secret key names and inspects database access and migrations. Verify the policy separately with `hatch cluster --for oidc --check`. On a new database review pending migrations before deploying.
+For a live preflight use `hatch cluster preflight --context "$CONTEXT" --namespace "$NS" --service-file "$PRIVATE_DIR/service.env" --values operators.yaml` with your intended context. Use the same values on installation. This check reads the required Secret key names and inspects database access and migrations. Verify the policy separately with `hatch cluster --for oidc --check`. On a new database review pending migrations before deploying.
 
 Only API pods receive the read-only [projected credentials](https://kubernetes.io/docs/concepts/storage/projected-volumes/). Split workers write shared activity history without operator keys or a console. For worker-only services, the workers host the console and receive its credentials. Scaling those workers to zero also stops the console. Keep one worker available if people need immediate access.
 
@@ -141,7 +143,7 @@ Optionally set `HATCH_OIDC_CA_FILE` to the absolute path of a PEM bundle. The lo
 
 Queue audit records cover submitted decisions. Passive views leave no entry, and the log cannot establish two-person approval. Failure records are best effort. Restrict direct database access, protect identity data in backups and define independent retention and archival controls. The database audit is mutable by privileged users.
 
-Sessions expire at the earlier of ID-token expiry or 15 minutes. A provider membership change may take that long to apply. Roll every console replica after policy, client secret or CA changes. Old pods can still honor old grants. For urgent revocation see [Protoflow session management and audit](https://github.com/DrBlury/protoflow/blob/main/docs/operations-access.md#session-lifetime-and-revocation).
+Sessions expire at the earlier of ID-token expiry or 15 minutes. A provider membership change may take that long to apply. Roll every console replica after policy, client secret or CA changes. Old pods can still honor old grants. For urgent revocation see [Protoflow session management and audit](https://github.com/DrBlury/protoflow/blob/v1.0.0/docs/operations-access.md#session-lifetime-and-revocation).
 
 ## Run the integration check
 

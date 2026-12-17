@@ -15,6 +15,7 @@ func TestHandlerRouteVersion(t *testing.T) {
 		ok  bool
 	}{
 		{strings.Replace(oldMod, "v0.5.1", routeVersion, 1), true},
+		{strings.Replace(oldMod, "v0.5.1", routeUpgrade, 1), true},
 		{strings.Replace(oldMod, "v0.5.1", "v0.6.0", 1), true},
 		{oldMod + "replace github.com/drblury/protoflow => ../protoflow\n", true},
 		{oldMod + "replace github.com/drblury/protoflow v0.4.0 => ../protoflow\n", false},

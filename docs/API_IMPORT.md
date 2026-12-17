@@ -17,7 +17,7 @@ The new API uses a generated bearer credential. Give the original test client th
 
 ## Try a versioned client
 
-From a Hatch checkout use [the inventory contract](../tests/browser/testdata/versioned-inventory.yaml). It has a tenant path, a required `X-Site` header, repeated query values, optional nested fields and several response codes.
+From a Hatch checkout or extracted native archive use [the inventory contract](../tests/browser/testdata/versioned-inventory.yaml). It has a tenant path, a required `X-Site` header, repeated query values, optional nested fields and several response codes.
 
 ```sh
 file=tests/browser/testdata/versioned-inventory.yaml
@@ -80,7 +80,7 @@ Run `hatch contracts` after changes. It compares parameters, request and respons
 
 - **Accept a message** with `--accept ID=TOPIC` only for POST, PUT or PATCH with a required, non-null JSON object and a declared 202. That reply must be empty or echo the same body schema, with no custom response headers. Hatch verifies the acknowledgment before publishing. A 202 says nothing about completion. Choose one of `--reply` and `--accept` for a given ID.
 - **This computer** uses a disposable channel by default. A new service includes one JSON consumer per selected topic. Pending channel work disappears when the process exits.
-- **Shared server and Kubernetes** use PostgreSQL. Writes require `Idempotency-Key`. A source that already requires this key needs one of these targets. Send a unique key for each write and retry with the same method, URL, declared headers and body. Reusing the key with a different write returns 409. This is a single-principal service. Scope the journal and authenticate callers before sharing it across tenants. See [Kubernetes](KUBERNETES.md) and [delivery destinations](DESTINATIONS.md).
+- **Shared server and Kubernetes** use PostgreSQL. Writes require `Idempotency-Key`. A source that already requires this key needs one of these targets. Send a unique key for each write and retry with the same method, URL including query, content type, preconditions, declared request headers and body bytes. Using a committed key for a different valid write returns 409 while the entry is retained. This is a single-principal service. Scope the journal and authenticate callers before sharing it across tenants. See [Kubernetes](KUBERNETES.md) and [delivery destinations](DESTINATIONS.md).
 
 To extend an existing Hatch API, run `hatch api import ../openapi.json --operation findInventory --dry-run` in its folder. Replace `--dry-run` with `--apply` after reviewing the diff. This requires a bearer-protected Hatch project. The edit checks route conflicts and refuses to replace modified support files it would need to update. With `--accept` an in-process channel gets a JSON consumer if missing. For an existing broker or database queue, arrange a matching consumer. Review `hatch events` and `hatch contracts` before starting.
 

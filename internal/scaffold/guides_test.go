@@ -32,29 +32,34 @@ func directVersions(t *testing.T, data []byte) map[string]string {
 	return versions
 }
 
-func hatchProtoflowVersion(t *testing.T) string {
+func hatchLibraryVersions(t *testing.T) map[string]string {
 	t.Helper()
 	raw, err := os.ReadFile("../../go.mod")
 	if err != nil {
 		t.Fatal(err)
 	}
-	version := directVersions(t, raw)[protoflowModule]
-	if version == "" {
-		t.Fatal("Hatch needs an explicit Protoflow version")
+	versions := directVersions(t, raw)
+	for _, module := range []string{protoflowModule, apiweaverModule} {
+		if versions[module] == "" {
+			t.Fatalf("Hatch needs an explicit %s version", module)
+		}
 	}
-	return version
+	return versions
 }
 
 // The CLI and generated worker must agree on transport defaults. HTTP is
 // optional: keeping APIWeaver out of worker-only modules is intentional.
-func checkLibraryVersions(t *testing.T, p Project, files Files, version string) {
+func checkLibraryVersions(t *testing.T, p Project, files Files, versions map[string]string) {
 	t.Helper()
 	pins := directVersions(t, files["go.mod"])
-	if pins[protoflowModule] != version {
-		t.Fatalf("Hatch pins Protoflow %s, template pins %s", version, pins[protoflowModule])
-	}
-	if (pins[apiweaverModule] != "") != p.WithAPIWeaver {
-		t.Error("APIWeaver dependency disagrees with HTTP configuration")
+	for _, module := range []string{protoflowModule, apiweaverModule} {
+		want := versions[module]
+		if module == apiweaverModule && !p.WithAPIWeaver {
+			want = ""
+		}
+		if got := pins[module]; got != want {
+			t.Errorf("generated %s version = %q, want %q", module, got, want)
+		}
 	}
 }
 

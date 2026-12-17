@@ -1,6 +1,6 @@
 # Recover one failed delivery
 
-**Testing pod loss?** This lab deliberately exercises a failed downstream branch. For abrupt termination before or after a database commit, run [the isolated cluster exercise](../tests/kubernetes/README.md). [Shared target guarantees](KUBERNETES.md#what-commits-together) apply only to participating SQL effects and retained identities.
+**Testing pod loss?** This lab deliberately exercises a failed downstream branch. For abrupt termination before or after a database commit, run [the isolated cluster exercise](https://github.com/DrBlury/hatch/blob/v1.0.0/tests/kubernetes/README.md). [Shared target guarantees](KUBERNETES.md#what-commits-together) apply only to participating SQL effects and retained identities.
 
 An order reached the audit log, but stock processing failed. Replaying the whole order could write a second audit entry. This lab uses a real Hatch service to recover just the stock delivery and verify its identity with [`hatch trace`](TRACE.md).
 

@@ -30,7 +30,7 @@ func TestMultiTopicUpgradeGuidance(t *testing.T) {
 	_, previewErr := preview(request)
 	_, cliErr := execute(t, "add", "Route", "-t", "json", "-c", "two,three")
 	for _, err := range []error{previewErr, cliErr} {
-		if err == nil || !strings.Contains(err.Error(), "go get github.com/drblury/protoflow@") {
+		if err == nil || !strings.Contains(err.Error(), "go get github.com/drblury/protoflow@v1.0.0") {
 			t.Errorf("no migration guidance: %v", err)
 		}
 	}

@@ -1,13 +1,22 @@
 # Run an order through two independent reviews
 
-Start in the Hatch repository. This lab uses a Go toolchain, Bash, Docker and Compose v2. It creates a new service in a temporary directory. It does not need a Kubernetes cluster.
+Start at the root of the Hatch repository or an extracted [native v1.0.0 archive](https://github.com/DrBlury/hatch/releases/tag/v1.0.0) on macOS or Linux. This lab uses a Go toolchain, Bash, Docker and Compose v2. It creates a new service in a temporary directory. It does not need a Kubernetes cluster.
 
 ```sh
 repo="$PWD"
 lab="$(mktemp -d)"
-go build -o "$lab/hatch" ./cmd/hatch
+if [ -f cmd/hatch/main.go ]; then
+  go build -o "$lab/hatch" ./cmd/hatch && export PATH="$lab:$PATH"
+else
+  export PATH="$repo:$PATH"
+fi
+hatch --version
+```
+
+Confirm that the intended binary is available before continuing in the same shell.
+
+```sh
 cd "$lab"
-export PATH="$lab:$PATH"
 export COMPOSE_PROJECT_NAME="settlement-lab-$$"
 bash "$repo/examples/settlement/build.sh"
 cd settlement
@@ -54,6 +63,6 @@ For the request above expect **one row**, revision **1**, outcome **completed**.
 
 ## Interrupt a decision
 
-With the [recovery lab tools](../../tests/kubernetes/README.md) installed, run `python3 -B tests/kubernetes/settlement.py` from the repository root. It creates and removes a separate local kind cluster. The test pauses billing until both audit replies were processed, kills the worker, then repeats the experiment with a shorter deadline. It kills the worker publishing the expiry before commit and replaces every worker. One decision completes and the other expires with billing missing. A late reply cannot change either decision.
+With the [recovery lab tools](https://github.com/DrBlury/hatch/blob/v1.0.0/tests/kubernetes/README.md) installed, run `python3 -B tests/kubernetes/settlement.py` from the repository root. It creates and removes a separate local kind cluster. The test pauses billing until both audit replies were processed, kills the worker, then repeats the experiment with a shorter deadline. It kills the worker publishing the expiry before commit and replaces every worker. One decision completes and the other expires with billing missing. A late reply cannot change either decision.
 
 This is a simulation. Billing echoes an amount and audit emits test events. It sends no money and performs no financial authorization. For your own service derive tenant identity from trusted authentication, validate every result, decide how to reconcile external effects and choose the deadline on the server. See [subscriptions and timers](../../docs/WORKFLOWS.md) and [external recipients](../../docs/DESTINATIONS.md).

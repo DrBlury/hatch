@@ -16,7 +16,7 @@ The preview shows local files and the GitHub baseline separately. It writes noth
 
 ## Publish from init
 
-Install Go, Git and the GitHub CLI (`gh`). Check the active account with `gh auth status --hostname github.com`. It needs permission to create the repository and push contents and workflows. A first push can start the generated [Service CI](../internal/scaffold/templates/project/.github/workflows/ci.yml.tmpl) workflow.
+Install Go, Git and the GitHub CLI (`gh`). Check the active account with `gh auth status --hostname github.com`. It needs permission to create the repository and push contents and workflows. A first push can start the generated [Service CI](https://github.com/DrBlury/hatch/blob/v1.0.0/internal/scaffold/templates/project/.github/workflows/ci.yml.tmpl) workflow.
 
 ```sh
 hatch init warehouse --scenario inventory --profile local \

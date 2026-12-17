@@ -8,10 +8,10 @@ To download a project first, try [Hatch Starter in your browser](STUDIO.md#downl
 
 ## Install
 
-Use Go 1.26 or newer. A working C compiler is also needed for native SQLite builds and Go's race detector. Docker Compose v2 and [Task](https://taskfile.dev) are optional for local development.
+Use Go 1.26 or newer to build a service. You can install Hatch from the [release archives](https://github.com/DrBlury/hatch/releases/tag/v1.0.0) or with the command below. A working C compiler is also needed for native SQLite builds and Go's race detector. Docker Compose v2 and [Task](https://taskfile.dev) are optional for local development.
 
 ```sh
-go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261217002301-dc783d22e5dc
+go install github.com/drblury/hatch/cmd/hatch@v1.0.0
 hatch --version
 hatch profiles
 hatch examples
@@ -21,9 +21,30 @@ hatch integrations
 
 If a module download gets interrupted, Hatch can retry dependency resolution twice on recognized proxy and checksum-service connection errors. It keeps your Go proxy and verification settings. An invalid version, checksum mismatch or certificate error needs investigation. Use `--skip-tidy` to generate offline, then run `go mod tidy` yourself once the dependency source is ready.
 
-The hosted browser builder is published separately. Its download includes a matching CLI command. If a teammate can open a project but your CLI reports an unknown field, check `hatch --version`. Keep `hatch.yaml` intact and use the version that generated it. A Go proxy may still have an older copy of `@main`.
+The hosted browser builder is published separately. Its download includes a matching CLI command. If a teammate can open a project but your CLI reports an unknown field, check `hatch --version`. Keep `hatch.yaml` intact and use the version that generated it. The [v1.0.0 browser download](https://github.com/DrBlury/hatch/releases/download/v1.0.0/hatch-start.html) uses the CLI version above.
 
 If the shell cannot find Hatch, check `go env GOBIN`. If empty, add the `bin` directory under `go env GOPATH` to your `PATH`. From a source checkout, use `go install ./cmd/hatch`.
+
+### Verify a download
+
+Pick a file from the [v1.0.0 downloads](https://github.com/DrBlury/hatch/releases/tag/v1.0.0) and save `checksums.txt` in the same directory. The checksums cover the six native archives, four Linux packages and `hatch-start.html`. The **Source code** links are GitHub’s repository exports.
+
+| Platform | Intel or AMD 64-bit | ARM 64-bit |
+| --- | --- | --- |
+| macOS | `hatch_darwin_amd64.tar.gz` | `hatch_darwin_arm64.tar.gz` |
+| Linux | `hatch_linux_amd64.tar.gz` | `hatch_linux_arm64.tar.gz` |
+| Windows | `hatch_windows_amd64.zip` | `hatch_windows_arm64.zip` |
+
+Match the SHA-256 digest before opening a file. On macOS or Linux with `shasum`, set `file` to the name you downloaded. The following example checks the standalone Starter.
+
+```sh
+file=hatch-start.html
+awk -v file="$file" '$2 == file { print }' checksums.txt | shasum -a 256 -c -
+```
+
+Look for `hatch-start.html: OK`. On Linux you can also use `sha256sum -c -` in place of `shasum -a 256 -c -`. On Windows, compare the output of `Get-FileHash .\hatch_windows_amd64.zip -Algorithm SHA256` with the matching line in `checksums.txt`. Stop if the line is missing or the hash differs.
+
+Extract the archive into a new directory. Check `./hatch --version` (PowerShell `.\hatch.exe --version`) before putting the executable on `PATH`. Expect `Hatch v1.0.0` followed by the revision and build time for packaged binaries. The release workflow supplies checksums without Apple notarization or Windows Authenticode signing. Follow your organization’s installation policy. The Go command above builds from source.
 
 ## Start a configured service
 
@@ -64,6 +85,8 @@ Run `hatch init` for the [terminal wizard](CHARM_INTEGRATION.md) or use flags fo
 | Flag | Effect |
 | --- | --- |
 | `--template` | `worker` (default), `minimal`, `pipeline`, `api`, `orders`, `catalog` or `cache` |
+| `--scenario` | Start a complete [journal example](SCENARIOS.md) for stock, invoices or rollout decisions. |
+| `--openapi`, `--operation` | Start from a [supported API contract](API_IMPORT.md). Use `--reply` for a preview or `--accept` for a real queue submission on a declared 202. |
 | `--module` | Go import path. Usually the project name. For a reserved name such as `log` Hatch suggests `example.com/log-service` to avoid an ambiguous import. |
 | `--transport` | Select a queue or broker and the matching local environment. |
 | `--with-api` | Mount an HTTP server with OpenAPI request validation. `minimal --with-api` starts with no sample business routes. |
@@ -81,6 +104,9 @@ Run `hatch init` for the [terminal wizard](CHARM_INTEGRATION.md) or use flags fo
 | `--operations read`, `--operations replay` | Enable protected [message inspection or SQL replay](SETUP.md#follow-messages-and-handle-dead-letters) with separate keys. |
 | `--github owner/repo` | Create and push a [new repository](GITHUB.md). Use `--dry-run` to preview offline. |
 | `--profile` | Start with `local`, `backend` or `full`. Override individual components with flags. |
+| `--target` | Choose a local setup or select [`shared` or `kubernetes`](KUBERNETES.md) for PostgreSQL-backed writes and delivery. Use separately from `--profile`. |
+| `--scaling` | For Kubernetes workers, choose `fixed` or supply KEDA for `queue` or `idle`. |
+| `--with-workflows` | Add the [timer and join API](WORKFLOWS.md) for shared or Kubernetes workers. Define the decisions in Go. |
 | `--auth`, `--secret` | Select `bearer` or `none` and generate app keys by name. |
 | `--set` | Choose runtime defaults such as `--set level=debug,timeout=20s`. |
 | `--dev`, `--up`, `--deps` | Choose a startup mode after writing the project. |
@@ -123,7 +149,7 @@ hatch inspect
 | `json` | Accept a JSON object and preserve its raw field values. Replace the input and output types with your own structs as the contract stabilizes. |
 | `raw` | Accept message bytes and metadata. An outgoing copy receives a fresh message ID. |
 | `proto` · default | Decode a Protobuf message using `structpb.Struct` or the Go type supplied by `--proto-type`. |
-| `cloudevents` | Consume by event type. Forwarding updates the ID, source, timestamp and type. |
+| `cloudevents` | Consume by event type. The single route below sets a new source. [Multi-topic forwarding](EVENTS.md) preserves the source. Both create fresh event IDs. |
 
 ```sh
 hatch add Notice --type cloudevents --consume device.online --publish device.seen
@@ -163,7 +189,7 @@ Use the returned `Location` for individual requests. An item has a server-genera
 
 Set `If-Match` on PUT or DELETE to the last ETag you read, including the quotes. A stale conditional change returns 412. Omit the header for an unconditional change or use `*` to require that the record exists.
 
-The starter emits `products.changed` events with `action` and `record` fields. The `inventory` handler consumes them. Storage happens first. When a notification is configured, the response header `Hatch-Event` reports `published` or `failed`. The two operations are separate. A failed notification can still mean the record was saved. Reconcile from storage before retrying.
+The starter emits `products.changed` events with `action` and `record` fields. The `inventory` handler consumes them. Storage happens first. When a notification is configured, the response header `Hatch-Event` reports `published` or `failed`. In this local example a failed notification can still mean the record was saved. Reconcile from storage before retrying. On [shared targets](KUBERNETES.md#what-commits-together), the generated record change and PostgreSQL queue insert commit together.
 
 To generate your own collection in any new API-enabled Hatch service, run the following and restart the service.
 
@@ -246,7 +272,7 @@ If Docker Hub resets or times out while resolving an image, `hatch stack up` and
 
 SNS/SQS physical names encode `_` as `__` and `.` as `_d`. The registry and dashboard use the original logical topics. Clearing `AWS_ENDPOINT_URL` selects the real AWS adapter, which requires an intentional account, credentials, permissions and infrastructure setup. Cloud usage can incur charges.
 
-Use `hatch stack down` to stop the stack and retain volumes. The generated Compose files bind published host ports to loopback. Native servers listen on their configured ports. Native listeners default to loopback. `--auth bearer` protects application routes. Probes, documentation, metrics and the dashboard stay open. Restrict access before deployment and replace development credentials.
+Use `hatch stack down` to stop the stack and retain volumes. The generated Compose files bind published host ports to loopback. Native servers listen on their configured ports. Native listeners default to loopback. `--auth bearer` protects application routes. Protect access to probes, documentation, metrics and the dashboard separately. [Operations credentials](QUEUES.md) control access to detailed activity and SQL queue actions. Restrict access before deployment and replace development credentials.
 
 ## Configure and diagnose
 

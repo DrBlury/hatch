@@ -88,6 +88,7 @@ tasks:
     cmds:
       - goreleaser check
       - goreleaser release --snapshot
+      - mv dist/hatch-start.html dist/packages/
   clean:
     desc: Remove the local CLI and coverage files
     cmds:
