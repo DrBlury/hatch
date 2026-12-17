@@ -19,6 +19,7 @@ func NewInitCmd() *cobra.Command {
 	var starter, transport, module, database, kv string
 	var from planSource
 	var imported importOptions
+	var subscription string
 	var tools, secrets []string
 	var auth, profile, scenario, operations, target, scaling string
 	var opts scaffold.SetupOptions
@@ -52,6 +53,7 @@ func NewInitCmd() *cobra.Command {
 	complete(cmd, "auth", []string{"none", "bearer"})
 	f.StringVar(&starter, "template", "worker", "Starter ("+strings.Join(scaffold.StarterNames(), ", ")+")")
 	f.StringVar(&imported.file, "openapi", "", "Create an authenticated API from a local OpenAPI document or - for stdin")
+	f.StringVar(&subscription, "subscription", "", "Name the first consumer on each --accept topic for --target shared or kubernetes. Use hatch add for more copies")
 	imported.flags(cmd)
 	from.flags(cmd, "Replay a saved hatch.yaml or the recipe in a verified .zip bundle")
 	f.StringVarP(&transport, "transport", "t", "", "Event transport ("+strings.Join(serviceconfig.Transports, ", ")+")")
@@ -111,6 +113,9 @@ func NewInitCmd() *cobra.Command {
 		if (profile != "" || target != "" && target != "local") && !f.Changed("template") {
 			starter = "orders"
 		}
+		if f.Changed("subscription") && (!f.Changed("openapi") || !f.Changed("accept") || subscription == "") {
+			return errors.New("use --subscription NAME with --openapi FILE and --accept ID=TOPIC for a shared or Kubernetes service")
+		}
 		if !f.Changed("openapi") && (f.Changed("operation") || f.Changed("reply") || f.Changed("accept")) {
 			return errors.New("--operation, --reply and --accept require --openapi FILE")
 		}
@@ -119,7 +124,7 @@ func NewInitCmd() *cobra.Command {
 			if len(args) != 1 || interactive {
 				return errors.New("provide a service name, for example hatch init inventory --openapi FILE")
 			}
-			p, err = imported.project(cmd)
+			p, err = imported.project(cmd, subscription)
 		} else if f.Changed("scenario") {
 			p, err = scaffold.ScenarioProject(scenario, profile)
 		} else if from.path != "" {
@@ -297,6 +302,9 @@ func createWithGitHub(cmd *cobra.Command, p scaffold.Project, dry, skip bool, la
 	}
 	if p.Distributed() {
 		cmd.Println("  " + p.DeploymentSummary())
+		if len(p.SubscriptionQueues()) != 0 {
+			cmd.Println("  Run hatch events to review independent deliveries. Declare all subscriptions before traffic.")
+		}
 		cmd.Println("  A single PostgreSQL transaction commits each handler's SQL and outgoing messages.")
 		if p.Kubernetes() {
 			cmd.Println("  deploy/README.md lists image, TLS and Secret requirements. No cluster is changed.")

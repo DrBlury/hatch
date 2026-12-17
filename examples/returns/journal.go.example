@@ -1,0 +1,30 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+
+	"github.com/drblury/protoflow"
+	"github.com/drblury/protoflow/transport/postgres"
+)
+
+func RegisterJournal(svc *protoflow.Service) error {
+	return protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*Return, *Return]{
+		Name: "journal", ConsumeQueue: "returns.new.pfsub.audit",
+		Handler: recordReturn,
+	})
+}
+
+func recordReturn(ctx context.Context, evt protoflow.JSONMessageContext[*Return]) ([]protoflow.JSONMessageOutput[*Return], error) {
+	event := evt.Payload
+	if event == nil || event.Path.Depot == "" || event.Headers.Desk == "" || event.Body.Ticket == "" {
+		return nil, protoflow.ErrUnprocessable
+	}
+	tx, ok := postgres.Tx(ctx)
+	if !ok {
+		return nil, errors.New("audit requires a transactional worker")
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO return_audit (depot, desk, inspected, ticket, submission)
+		VALUES ($1, $2, $3, $4, $5)`, event.Path.Depot, event.Headers.Desk, event.Query.Inspected, event.Body.Ticket, protoflow.CorrelationIDFromContext(ctx))
+	return nil, err
+}

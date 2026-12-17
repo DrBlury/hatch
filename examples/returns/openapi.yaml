@@ -1,0 +1,46 @@
+openapi: 3.0.3
+info:
+  title: Returns intake
+  version: 1.0.0
+paths:
+  /v1/depots/{depot}/returns:
+    post:
+      operationId: admitReturn
+      parameters:
+        - name: depot
+          in: path
+          required: true
+          schema: {type: string, minLength: 2, maxLength: 16}
+        - name: X-Desk
+          in: header
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 16}
+        - name: inspected
+          in: query
+          required: true
+          schema: {type: boolean}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticket, items]
+              additionalProperties: false
+              properties:
+                ticket: {type: string, minLength: 2, maxLength: 48}
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [sku, quantity, credit_cents]
+                    properties:
+                      sku: {type: string, minLength: 1, maxLength: 24}
+                      quantity: {type: integer, minimum: 1, maximum: 100}
+                      credit_cents: {type: integer, minimum: 1, maximum: 500000}
+      responses:
+        '202': {description: Accepted for processing}
+        '409': {description: Conflicting submission identity}

@@ -28,7 +28,7 @@ function archiveGuide(file, markdown) {
       guides.includes(target) ||
       target === "LICENSE" ||
       /^(assets|docs)(\/|$)/.test(target) ||
-      /^examples\/(settlement|testdata)(\/|$)/.test(target) ||
+      /^examples\/(returns|settlement|testdata)(\/|$)/.test(target) ||
       /^(examples|tests\/browser\/testdata)\/[^/]+\.yaml$/.test(target)
     ) return link;
     const ref = [kind, commit, ...target.split("/").map(encodeURIComponent)].join("/");

@@ -18,6 +18,9 @@ ARCHIVES = {
 REQUIRED = {
     "LICENSE", "NOTICES.txt", "README.md", "CONTRIBUTING.md", "ROADMAP.md", "docs/FEATURES.md",
     "docs/UPGRADING.md", "assets/brand/banner.svg", "assets/banner.gif",
+    "examples/returns/README.md", "examples/returns/check.py", "examples/returns/build.sh",
+    "examples/returns/accounting.go.example", "examples/returns/journal.go.example",
+    "examples/returns/openapi.yaml", "examples/returns/schema.sql",
     "examples/settlement/build.sh", "tests/browser/testdata/versioned-inventory.yaml",
     "tests/browser/testdata/shipping.yaml",
 }
@@ -48,7 +51,7 @@ def verify_archive(file: Path, pin: bytes) -> dict[str, bytes]:
     else:
         with tarfile.open(file) as package:
             names = package.getnames()
-            for exe in ("hatch", "examples/settlement/build.sh"):
+            for exe in ("hatch", "examples/returns/build.sh", "examples/settlement/build.sh"):
                 check(package.getmember(exe).mode & 0o111, f"{file.name} cannot run {exe}")
             files = {name: package.extractfile(name).read() for name in names if name != "hatch"}
     check(len(names) == len(set(names)), f"{file.name} has duplicate entries")

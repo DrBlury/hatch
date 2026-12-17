@@ -81,7 +81,7 @@ func eventsCmd() *cobra.Command {
 				}
 				return printJSON(cmd, data)
 			}
-			cmd.Printf("%s   /   EVENTS\n%s   ·   %d topics   ·   %d operations\n", p.ProjectName, p.Transport, len(doc.Channels), len(doc.Operations))
+			cmd.Printf("%s   /   EVENTS\n%s   ·   %s   ·   %s\n", p.ProjectName, p.Transport, contractCount(len(doc.Channels), "topic"), contractCount(len(doc.Operations), "operation"))
 			if len(doc.Channels) == 0 {
 				cmd.Println("\n  Add a handler with hatch add Worker --type json --consume jobs.in")
 			}

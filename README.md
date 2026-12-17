@@ -87,6 +87,8 @@ A worker can also freeze while a transaction is open. The [database-side time li
 
 [Build your own reservations API](docs/KUBERNETES.md#start-with-a-real-interface) · [Verify worker crashes and 10,000 orders](https://github.com/DrBlury/hatch/blob/v1.0.0/tests/kubernetes/README.md) · [Review the limits](docs/KUBERNETES.md#what-commits-together)
 
+**Try a lost response.** The [returns example](examples/returns/README.md) imports a warehouse API, drops an actual HTTP 202 and kills the API process. Retry with the same key and inspect the credit and audit records after both consumers run.
+
 ## Build a service that waits for two teams
 
 [Run the settlement example](examples/settlement/README.md) from an empty project. Billing and audit each receive a copy of the same event. One reply arrives twice. A deadline decides when to stop waiting. The example records a single outcome and lets you check the actual database revision.

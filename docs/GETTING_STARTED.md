@@ -87,6 +87,7 @@ Run `hatch init` for the [terminal wizard](CHARM_INTEGRATION.md) or use flags fo
 | `--template` | `worker` (default), `minimal`, `pipeline`, `api`, `orders`, `catalog` or `cache` |
 | `--scenario` | Start a complete [journal example](SCENARIOS.md) for stock, invoices or rollout decisions. |
 | `--openapi`, `--operation` | Start from a [supported API contract](API_IMPORT.md). Use `--reply` for a preview or `--accept` for a real queue submission on a declared 202. |
+| `--subscription` | Name the first consumer on each `--accept` topic for a shared or Kubernetes import. [Add independent copies](API_IMPORT.md#give-two-teams-the-same-submission) before sending traffic. |
 | `--module` | Go import path. Usually the project name. For a reserved name such as `log` Hatch suggests `example.com/log-service` to avoid an ambiguous import. |
 | `--transport` | Select a queue or broker and the matching local environment. |
 | `--with-api` | Mount an HTTP server with OpenAPI request validation. `minimal --with-api` starts with no sample business routes. |

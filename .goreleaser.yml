@@ -43,6 +43,7 @@ archives:
       - "assets/*.*"
       - "assets/brand/*"
       - "examples/*.yaml"
+      - "examples/returns/*"
       - "examples/settlement/*"
       - "examples/testdata/*"
       - "tests/browser/testdata/*.yaml"

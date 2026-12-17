@@ -161,8 +161,13 @@ func (h Handler) checkRouting(registered []registeredHandler) error {
 	for _, q := range h.DeliveryInputs() {
 		name, _, _ := strings.Cut(q, subscriptionMarker)
 		_, hasInputs := graph[name]
-		if occupied[q] || occupied[name] || h.Subscription == "" && hasInputs {
-			return fmt.Errorf("topic %s already has a consumer, give each independent consumer a distinct subscription", q)
+		switch {
+		case h.Subscription != "" && occupied[name]:
+			return fmt.Errorf("topic %s already has a plain consumer. For a new OpenAPI import, give the first consumer a name with hatch init --subscription. Drain existing work before changing a live topic", name)
+		case h.Subscription != "" && occupied[q]:
+			return fmt.Errorf("topic %s already has a consumer named %s. Choose a different --subscription for an independent copy", name, h.Subscription)
+		case h.Subscription == "" && hasInputs:
+			return fmt.Errorf("topic %s already has a consumer. Choose a different input or give every independent consumer its own --subscription", name)
 		}
 		inputs[name] = true
 	}

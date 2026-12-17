@@ -17,7 +17,7 @@ func bundleCmd() *cobra.Command {
 			return printJSON(cmd, summary)
 		}
 		cmd.Printf("%s   /   %s\n", summary.Project, action)
-		cmd.Printf("  %s   ·   %d files   ·   %d routes   ·   %d topics\n", terminalField(summary.Path), summary.Files, summary.Routes, summary.Topics)
+		cmd.Printf("  %s   ·   %s   ·   %s   ·   %s\n", terminalField(summary.Path), contractCount(summary.Files, "file"), contractCount(summary.Routes, "route"), contractCount(summary.Topics, "topic"))
 		cmd.Printf("  SHA-256   %s\n", summary.SHA256)
 		return nil
 	}

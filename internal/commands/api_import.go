@@ -128,7 +128,7 @@ func (o importOptions) selectRoutes(routes []scaffold.APIImportRoute) ([]scaffol
 	return endpoints, nil
 }
 
-func (o importOptions) project(cmd *cobra.Command) (scaffold.Project, error) {
+func (o importOptions) project(cmd *cobra.Command, subscription string) (scaffold.Project, error) {
 	p, err := scaffold.Preset("minimal")
 	if err != nil {
 		return p, err
@@ -143,7 +143,12 @@ func (o importOptions) project(cmd *cobra.Command) (scaffold.Project, error) {
 	}
 	p.WithAPIWeaver, p.WithInfraEndpoints, p.Runtime.Auth = true, true, "bearer"
 	p.WebUIEnabled, p.Runtime.Operations = true, "read"
+	// Group accepted operations by logical topic before assigning the first
+	// physical subscription. Multiple operations can share a destination.
 	p.AddRouteHandlers(p.Endpoints)
+	for i := range p.Handlers {
+		p.Handlers[i].Subscription = subscription
+	}
 	explainImport(cmd, routes, p.Endpoints)
 	return p, nil
 }

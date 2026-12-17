@@ -65,7 +65,7 @@ func (s planSource) initProject(cmd *cobra.Command) (scaffold.Project, error) {
 	if err != nil {
 		return scaffold.Project{}, fmt.Errorf("cannot regenerate the bundled recipe: %w", err)
 	}
-	cmd.Printf("  Verified bundle   ·   %d routes   ·   %d topics\n  SHA-256   %s\n", d.Summary.Routes, d.Summary.Topics, d.Summary.SHA256)
+	cmd.Printf("  Verified bundle   ·   %s   ·   %s\n  SHA-256   %s\n", contractCount(d.Summary.Routes, "route"), contractCount(d.Summary.Topics, "topic"), d.Summary.SHA256)
 	if changes := d.Differences(set.openAPI, set.asyncAPI); len(changes) != 0 {
 		cmd.PrintErrf("Warning: %s differs from a fresh render. Only the recipe is regenerated. Keep the original checkout for manual edits.\n", strings.Join(changes, ", "))
 	}

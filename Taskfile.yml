@@ -52,6 +52,15 @@ tasks:
       HATCH_TEST_STORES: '{{default "all" .STORES}}'
     cmds:
       - go test -count=1 -v -timeout=40m -run '^Test(StorageStacks|SharedDeliveryStack|NamedHTTPSStack|ClusterOIDCStack|ClusterRecoveryStack)$' ./internal/commands
+  returns:
+    desc: Check a lost HTTP response and two independent SQL effects with Docker Compose
+    cmds:
+      - |
+        set -eu
+        scratch="$(mktemp -d)"
+        trap 'rm -rf "$scratch"' EXIT
+        go build -mod=readonly -o "$scratch/hatch" ./cmd/hatch
+        HATCH_BIN="$scratch/hatch" python3 -B examples/returns/check.py
   recovery:
     desc: Exercise 250 orders, pod loss and custom services in a disposable kind cluster
     cmds:

@@ -1,0 +1,63 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+
+	"github.com/drblury/protoflow"
+	"github.com/drblury/protoflow/transport/postgres"
+)
+
+// Return is the imported request envelope. The HTTP contract is in openapi.yaml.
+type Return struct {
+	Path struct {
+		Depot string `json:"depot"`
+	} `json:"path"`
+	Headers struct {
+		Desk string `json:"X-Desk"`
+	} `json:"headers"`
+	Query struct {
+		Inspected bool `json:"inspected"`
+	} `json:"query"`
+	Body struct {
+		Ticket string `json:"ticket"`
+		Items  []struct {
+			SKU         string `json:"sku"`
+			Quantity    int64  `json:"quantity"`
+			CreditCents int64  `json:"credit_cents"`
+		} `json:"items"`
+	} `json:"body"`
+}
+
+func RegisterReceive1(svc *protoflow.Service) error {
+	return protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*Return, *Return]{
+		Name: "receive1", ConsumeQueue: "returns.new.pfsub.accounting",
+		Handler: credit,
+	})
+}
+
+func credit(ctx context.Context, evt protoflow.JSONMessageContext[*Return]) ([]protoflow.JSONMessageOutput[*Return], error) {
+	event := evt.Payload
+	if event == nil || event.Path.Depot == "" || event.Body.Ticket == "" || len(event.Body.Items) == 0 || len(event.Body.Items) > 20 {
+		return nil, protoflow.ErrUnprocessable
+	}
+	var units, cents int64
+	for _, item := range event.Body.Items {
+		if item.SKU == "" || item.Quantity < 1 || item.Quantity > 100 || item.CreditCents < 1 || item.CreditCents > 500000 {
+			return nil, protoflow.ErrUnprocessable
+		}
+		units += item.Quantity
+		cents += item.Quantity * item.CreditCents
+	}
+	tx, ok := postgres.Tx(ctx)
+	if !ok {
+		return nil, errors.New("credit requires a transactional worker")
+	}
+	// A repeated effect would be visible in the totals.
+	_, err := tx.ExecContext(ctx, `INSERT INTO depot_credit (depot, credits, units, cents)
+		VALUES ($1, 1, $2, $3) ON CONFLICT (depot) DO UPDATE SET
+		credits = depot_credit.credits + 1,
+		units = depot_credit.units + EXCLUDED.units,
+		cents = depot_credit.cents + EXCLUDED.cents`, event.Path.Depot, units, cents)
+	return nil, err
+}

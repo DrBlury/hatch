@@ -33,7 +33,7 @@ jobs:
           test "$cli" = "github.com/drblury/hatch/cmd/hatch@$GITHUB_REF_NAME"
           go run "$cli" --version | grep -F "$GITHUB_REF_NAME"
       - run: go test -count=1 -timeout=18m ./...
-      - uses: goreleaser/goreleaser-action@v6
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: v2.14.1

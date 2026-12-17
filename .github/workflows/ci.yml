@@ -67,7 +67,7 @@ jobs:
           cache-dependency-path: tests/browser/package-lock.json
       - run: npm ci --ignore-scripts
         working-directory: tests/browser
-      - uses: goreleaser/goreleaser-action@v6
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: v2.14.1
@@ -108,6 +108,10 @@ jobs:
         env:
           HATCH_TEST_STORES: ${{ github.event_name == 'pull_request' && 'sqlite,postgres' || 'all' }}
         run: go test -count=1 -timeout=40m -run '^Test(StorageStacks|SharedDeliveryStack|NamedHTTPSStack|ClusterOIDCStack|ClusterRecoveryStack)$' -v ./internal/commands
+      - name: Recover an imported submission after the client lost the response
+        run: |
+          go build -mod=readonly -o "$RUNNER_TEMP/returns-cli" ./cmd/hatch
+          HATCH_BIN="$RUNNER_TEMP/returns-cli" python3 -B examples/returns/check.py
 
   recovery:
     name: Kubernetes worker recovery

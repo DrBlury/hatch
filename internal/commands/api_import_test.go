@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,68 @@ func TestImportAPISelection(t *testing.T) {
 		t.Fatal("overwrote a collision")
 	}
 	check(4)
+}
+
+func TestImportedSubscriptions(t *testing.T) {
+	file := inventorySource(t)
+	const accept = "acceptScan=inventory.scans"
+	for _, args := range [][]string{
+		{"--subscription", "audit"},
+		{"--openapi", file, "--subscription", "audit"},
+		{"--openapi", file, "--accept", accept, "--subscription", "audit"},
+		{"--openapi", file, "--accept", accept, "--target", "shared", "--subscription", ""},
+		{"--openapi", file, "--accept", accept, "--target", "shared", "--subscription", "pfsub"},
+		{"--openapi", file, "--accept", accept, "--target", "shared", "--subscription", "Invalid"},
+	} {
+		if _, err := execute(t, append([]string{"init", "invalid", "--skip-tidy"}, args...)...); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
+		if _, err := os.Stat("invalid"); !os.IsNotExist(err) {
+			t.Fatal("invalid subscription created a service")
+		}
+	}
+
+	for _, target := range []string{"shared", "kubernetes"} {
+		t.Run(target, func(t *testing.T) {
+			args := []string{"init", "scanner-" + target, "--openapi", file, "--target", target, "--accept", accept, "--subscription", "stock"}
+			if testing.Short() {
+				args = append(args, "--skip-tidy")
+			}
+			runCLI(t, args...)
+			t.Chdir("scanner-" + target)
+			runCLI(t, "add", "Audit", "--consume", "inventory.scans", "--type", "json", "--subscription", "audit")
+			p, err := scaffold.LoadProject("hatch.yaml")
+			want := []string{"inventory.scans.pfsub.audit", "inventory.scans.pfsub.stock"}
+			if err != nil || len(p.Handlers) != 2 || !slices.Equal(p.ConsumerTopics(), want) {
+				t.Fatalf("expected two named copies, got %v, %v", p.ConsumerTopics(), err)
+			}
+			if output := runCLI(t, "contracts"); !strings.Contains(output, "1 linked publisher\n") {
+				t.Fatalf("expected one HTTP publisher, got %s", output)
+			}
+			runCLI(t, "events", "--check")
+			if !testing.Short() {
+				out := runCLI(t, "try", "inventory.scans", "--example")
+				for _, queue := range want {
+					if !strings.Contains(out, queue) {
+						t.Fatalf("missing delivery to %s in %s", queue, out)
+					}
+				}
+			}
+			for _, extra := range [][]string{nil, {"--subscription", "stock"}} {
+				if _, err := execute(t, append([]string{"add", "Another", "--consume", "inventory.scans", "--type", "json"}, extra...)...); err == nil {
+					t.Fatalf("accepted conflicting consumer %v", extra)
+				}
+			}
+			runCLI(t, "events", "--check")
+		})
+	}
+
+	runCLI(t, "init", "single", "--openapi", file, "--target", "shared", "--accept", accept, "--skip-tidy")
+	t.Chdir("single")
+	_, err := execute(t, "add", "Audit", "--consume", "inventory.scans", "--subscription", "audit", "--type", "json")
+	if err == nil || !strings.Contains(err.Error(), "inventory.scans already has a plain consumer") || strings.Contains(err.Error(), "pfsub.audit") {
+		t.Fatalf("explain the existing plain consumer, got %v", err)
+	}
 }
 
 // These are calls from the inventory client's original HTTP interface.

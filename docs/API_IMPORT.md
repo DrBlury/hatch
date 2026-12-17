@@ -84,6 +84,26 @@ Run `hatch contracts` after changes. It compares parameters, request and respons
 
 To extend an existing Hatch API, run `hatch api import ../openapi.json --operation findInventory --dry-run` in its folder. Replace `--dry-run` with `--apply` after reviewing the diff. This requires a bearer-protected Hatch project. The edit checks route conflicts and refuses to replace modified support files it would need to update. With `--accept` an in-process channel gets a JSON consumer if missing. For an existing broker or database queue, arrange a matching consumer. Review `hatch events` and `hatch contracts` before starting.
 
+### Give two teams the same submission
+
+For shared or Kubernetes services, name the first consumer during `hatch init`. From a checkout or extracted archive, try the inventory contract with the stock team and a separate audit trail.
+
+```sh
+hatch init receiving --openapi tests/browser/testdata/versioned-inventory.yaml \
+  --operation acceptScan --accept acceptScan=inventory.scans \
+  --target shared --subscription stock
+cd receiving
+hatch add Audit --type json --consume inventory.scans --subscription audit
+hatch contracts
+hatch try inventory.scans --example
+```
+
+The isolated run shows `inventory.scans.pfsub.stock` and `inventory.scans.pfsub.audit`. Each has its own delivery identity, retries and dead letters when running against PostgreSQL. Implement the actual work in `handlers/receive1.go` and `handlers/audit.go`. The generated handlers log the field count. Use `hatch dev --deps` to start the service with a development database.
+
+`--subscription` on `init` names one JSON consumer per distinct `--accept` topic. If you omit it, Hatch creates a plain consumer. Plain and named consumers cannot share an input. For different names by topic, start with `--template minimal --with-api --target shared`, add the named handlers, then use `hatch api import` with `--accept` and `--apply`. [Plan a cutover](WORKFLOWS.md#give-each-handler-its-own-copy) for existing traffic. Adding a name does not copy earlier deliveries.
+
+For a complete example with a nested return request and both SQL handlers implemented, [run the returns lab](../examples/returns/README.md). It checks what survives when a client loses its first response.
+
 ## What carries over
 
 | Area | Support | Review separately |

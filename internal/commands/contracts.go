@@ -147,6 +147,13 @@ type contractSet struct {
 	openAPI, asyncAPI []byte
 }
 
+func contractCount(n int, noun string) string {
+	if n != 1 {
+		noun += "s"
+	}
+	return fmt.Sprintf("%d %s", n, noun)
+}
+
 func contractsCmd() *cobra.Command {
 	var live, machine bool
 	var from planSource
@@ -185,9 +192,9 @@ func contractsCmd() *cobra.Command {
 				return printJSON(cmd, set)
 			}
 			cmd.Printf("%s   /   CONTRACTS\n", set.Project)
-			cmd.Printf("  ✓  AsyncAPI   %d topics   ·   %d operations\n", set.Topics, set.Operations)
+			cmd.Printf("  ✓  AsyncAPI   %s   ·   %s\n", contractCount(set.Topics, "topic"), contractCount(set.Operations, "operation"))
 			if set.HTTP {
-				cmd.Printf("  ✓  OpenAPI    %d routes   ·   %d linked publishers\n", set.Routes, set.Links)
+				cmd.Printf("  ✓  OpenAPI    %s   ·   %s\n", contractCount(set.Routes, "route"), contractCount(set.Links, "linked publisher"))
 			}
 			if live {
 				cmd.Println("  ✓  Both documents match the running service")
