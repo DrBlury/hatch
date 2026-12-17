@@ -62,7 +62,8 @@ func (p Project) renderEvents(out Files) ([]byte, error) {
 			channel := topics.channel(address)
 			channel.consumer = h.name
 			channel.forward = outputs
-			channel.input = p.handlerMessage(custom[h.name], address)
+			source, _, _ := strings.Cut(address, subscriptionMarker)
+			channel.input = p.handlerMessage(custom[h.name], source)
 		}
 		for _, address := range outputs {
 			msg := p.handlerMessage(custom[h.name], address)
@@ -113,11 +114,34 @@ func (p Project) renderEvents(out Files) ([]byte, error) {
 		}
 		e = e.defaults()
 		body := schemas[e.Request]
+		if e.Contract != nil {
+			body, err = routeEventBody(e.Contract)
+			if err != nil {
+				return nil, err
+			}
+		}
 		msg := jsonMessage(body.schema, body.example)
 		msg["x-hatch-operation-id"] = e.OperationID
 		topics.send(e.Publish, "http."+e.OperationID, msg, strings.ToUpper(e.Method)+" "+e.Path)
 	}
 
+	routes := p.SubscriptionQueues()
+	for source, queues := range routes {
+		parent := topics.channel(source)
+		if len(parent.messages) == 0 {
+			parent.messages["subscription"] = maps.Clone(topics[queues[0]].input)
+		}
+		for _, queue := range queues {
+			for key, msg := range parent.messages {
+				routed := maps.Clone(msg)
+				// HTTP publishes once to the logical topic. The queue makes the copies.
+				delete(routed, "x-hatch-operation-id")
+				delete(routed, "x-hatch-operation-ids")
+				routed["x-hatch-inputs"] = []string{source}
+				topics[queue].messages[key] = routed
+			}
+		}
+	}
 	channels, operations := object{}, object{}
 	for address, ch := range topics {
 		// If we only consume this topic, document the reader's input. When a
@@ -167,6 +191,9 @@ func (p Project) renderEvents(out Files) ([]byte, error) {
 		"x-hatch-transport": p.Transport,
 		"channels":          channels,
 		"operations":        operations,
+	}
+	if len(routes) > 0 {
+		doc["x-hatch-subscriptions"] = routes
 	}
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {

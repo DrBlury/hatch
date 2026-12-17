@@ -1,0 +1,191 @@
+package delivery
+
+import (
+ "bytes"
+ "context"
+ "crypto/sha256"
+ "crypto/tls"
+ "crypto/x509"
+ "database/sql"
+ "encoding/hex"
+ "encoding/json"
+ "errors"
+ "fmt"
+ "io"
+ "mime"
+ "net/http"
+ "os"
+ "strings"
+ "time"
+
+ "{{.Module}}/internal/serviceconfig"
+ "github.com/drblury/protoflow/transport/postgres"
+)
+
+// A Manager belongs to one service and borrows its application pool. Routes
+// are registered before startup. API replicas never need outbound credentials.
+type Manager struct {
+ db *sql.DB
+ role string
+ routes map[string]*Destination
+ preview io.Writer
+}
+
+func NewManager(db *sql.DB, role string)*Manager{
+ return &Manager{db:db,role:role,routes:make(map[string]*Destination)}
+}
+
+// NewPreview uses only the isolated channel runner's synchronized trace.
+ // No database, environment or HTTP client is available through this path.
+func NewPreview(out io.Writer)*Manager{return &Manager{preview:out}}
+
+func(m *Manager)Preview(route serviceconfig.DeliveryRoute, object map[string]json.RawMessage)error{
+ if m==nil||m.preview==nil{return errors.New("delivery preview requires hatch try")}
+ cfg,err:=route.Resolve()
+ if err!=nil{return err}
+ payload,err:=cfg.Project(object)
+ if err!=nil{return fmt.Errorf("HTTPS preview for %s: %w. Check --delivery-fields and supply a matching object with --data",cfg.Recipient,err)}
+ _,err=fmt.Fprintf(m.preview,"  ↳ HTTPS preview · %s · %s   %s\n",cfg.Recipient,cfg.Action,payload)
+ return err
+}
+
+type Destination struct {
+ db *sql.DB
+ topic string
+ route serviceconfig.DeliveryRoute
+ endpoint, bearer string
+ client *http.Client
+ api bool
+}
+
+func(d *Destination)Enabled()bool{return d.api||d.client!=nil}
+
+func (m *Manager) Register(topic string,spec serviceconfig.DeliveryRoute)(*Destination,error){
+ if m==nil||m.db==nil{return nil,errors.New("named deliveries require the application database pool")}
+ route,err:=spec.Resolve()
+ if err!=nil{return nil,err}
+ if topic==""||m.routes[topic]!=nil{return nil,errors.New("each named delivery needs a dedicated input topic")}
+ d:=&Destination{db:m.db,topic:topic,route:route,api:m.role=="api"}
+ if !d.api{
+  if err:=d.configure();err!=nil{return nil,fmt.Errorf("configure recipient %s: %w",route.Recipient,err)}
+ }
+ m.routes[topic]=d
+ return d,nil
+}
+
+func (d *Destination)configure()error{
+ prefix:=serviceconfig.RecipientPrefix(d.route.Recipient)
+ endpoint,bearer,ca:=os.Getenv(prefix+"_URL"),os.Getenv(prefix+"_TOKEN"),os.Getenv(prefix+"_CA_FILE")
+ if endpoint==""&&bearer==""&&ca==""&&os.Getenv("HATCH_IN_CLUSTER")!="1" {return nil}
+ target,err:=serviceconfig.ValidateRecipient(endpoint,bearer)
+ if err!=nil{return errors.New(strings.ReplaceAll(err.Error(),"HATCH_DELIVERY_",prefix+"_"))}
+ config:=&tls.Config{MinVersion:tls.VersionTLS12}
+ if ca!=""{
+  pem,err:=os.ReadFile(ca)
+  roots:=x509.NewCertPool()
+  if err!=nil||!roots.AppendCertsFromPEM(pem){return errors.New("could not load the recipient CA")}
+  config.RootCAs=roots
+ }
+ // No redirect, proxy inheritance, shared trust store or response body in logs.
+ // The review policy must not replay a POST on a reused connection.
+ protocols:=new(http.Protocols)
+ protocols.SetHTTP1(true)
+ transport:=&http.Transport{
+  TLSClientConfig:config,Protocols:protocols,DisableCompression:true,
+  DisableKeepAlives:d.route.Policy=="review",MaxResponseHeaderBytes:32<<10,
+  IdleConnTimeout:30*time.Second,
+ }
+ timeout,_:=time.ParseDuration(d.route.Timeout)
+ d.client=&http.Client{Timeout:timeout,Transport:transport,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
+ d.endpoint,d.bearer=target.String(),bearer
+ return nil
+}
+
+func digest(data []byte)string{
+ sum:=sha256.Sum256(data)
+ return hex.EncodeToString(sum[:])
+}
+
+// Send may run more than once. Record the intent even if the outer consumer
+// later rolls back. The protected queue still owns the original data.
+func(d *Destination)Send(ctx context.Context,correlation string,object map[string]json.RawMessage)error{
+ if d==nil||d.client==nil{return errors.New("named delivery needs a configured worker")}
+ identity,err:=postgres.DeliveryKey(ctx,"hatch/https/intent/v1")
+ if err!=nil{return err}
+ action:="hatch/{{.ProjectName}}/https/"+d.route.Recipient+"/"+d.route.Action
+ key,err:=postgres.DeliveryKey(ctx,action)
+ if err!=nil{return err}
+ payload,err:=d.route.Project(object)
+ if err!=nil{return err}
+ rec:=serviceconfig.DeliveryRecord{
+  ID:strings.TrimPrefix(identity,"pf1_"),Topic:d.topic,Key:key,SHA256:digest(payload),
+  Recipient:d.route.Recipient,Policy:d.route.Policy,Action:d.route.Action,
+ }
+ if correlation!=""{rec.CorrelationHash=digest([]byte(correlation))}
+ return d.dispatch(ctx,rec,payload)
+}
+
+// A lookup is opt-in. GET and POST use the same fixed URL and key. Accept
+// only an explicit response for the original key AND serialized body hash.
+// A proxy's 404, a stale receipt or an unavailable lookup proves nothing.
+func(d *Destination)call(ctx context.Context,rec serviceconfig.DeliveryRecord,payload []byte)(string,int){
+ method:=http.MethodPost
+ var body io.Reader=bytes.NewReader(payload)
+ if payload==nil{
+  method=http.MethodGet
+  body=nil
+ }
+ req,err:=http.NewRequestWithContext(ctx,method,d.endpoint,body)
+ if err!=nil{return "unknown",0}
+ req.GetBody=nil
+ if body!=nil{req.Header.Set("Content-Type","application/json")}
+ req.Header.Set("Accept","application/json")
+ req.Header.Set("Authorization","Bearer "+d.bearer)
+ req.Header.Set("Idempotency-Key",rec.Key)
+ req.Header.Set("Hatch-Body-SHA256",rec.SHA256)
+ req.Header.Set("Cache-Control","no-store, no-cache")
+ res,err:=d.client.Do(req)
+ if err!=nil{return "unknown",0}
+ defer func(){_=res.Body.Close()}()
+ code:=res.StatusCode
+ if code<100||code>599{return "unknown",0}
+ if method==http.MethodPost{
+  if code>=200&&code<300{return "accepted",code}
+  return "unknown",code
+ }
+ ct,_,err:=mime.ParseMediaType(res.Header.Get("Content-Type"))
+ if err!=nil||ct!="application/json"||code!=http.StatusOK{return "unknown",code}
+ data,err:=io.ReadAll(io.LimitReader(res.Body,4097))
+ if err!=nil||len(data)>4096{return "unknown",code}
+ return statusReply(data,rec),code
+}
+
+// Parse a tiny protocol object, rejecting unknown, duplicate and null fields.
+func stringFields(data []byte)map[string]string{
+ dec:=json.NewDecoder(bytes.NewReader(data))
+ if first,err:=dec.Token();err!=nil||first!=json.Delim('{'){return nil}
+ values:=map[string]string{}
+ for dec.More(){
+  tok,err:=dec.Token()
+  name,ok:=tok.(string)
+  if err!=nil||!ok{return nil}
+  if _,duplicate:=values[name];duplicate{return nil}
+  value,err:=dec.Token()
+  s,ok:=value.(string)
+  if err!=nil||!ok{return nil}
+  values[name]=s
+ }
+ if end,err:=dec.Token();err!=nil||end!=json.Delim('}'){return nil}
+ if _,err:=dec.Token();err!=io.EOF||len(values)!=3{return nil}
+ return values
+}
+
+func statusReply(data []byte,rec serviceconfig.DeliveryRecord)string{
+ values:=stringFields(data)
+ if values["key"]!=rec.Key||values["body_sha256"]!=rec.SHA256{return "unknown"}
+ switch values["status"]{
+ case "accepted":return "matched"
+ case "absent":return "absent"
+ }
+ return "unknown"
+}

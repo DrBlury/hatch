@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/drblury/hatch/internal/serviceconfig"
 	"golang.org/x/mod/module"
 )
 
@@ -19,12 +20,41 @@ var identifier = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 var topic = regexp.MustCompile(`^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$`)
 
 type Handler struct {
-	Name        string `yaml:"name" json:"name"`
-	Type        string `yaml:"type" json:"type"`
-	Consume     string `yaml:"consume" json:"consume"`
-	Publish     string `yaml:"publish,omitempty" json:"publish,omitempty"`
-	ProtoType   string `yaml:"proto_type,omitempty" json:"proto_type,omitempty"`
-	DeliverHTTP bool   `yaml:"deliver_http,omitempty" json:"deliver_http,omitempty"`
+	Name             string `yaml:"name" json:"name"`
+	Type             string `yaml:"type" json:"type"`
+	Consume          string `yaml:"consume" json:"consume"`
+	Subscription     string `yaml:"subscription,omitempty" json:"subscription,omitempty"`
+	Publish          string `yaml:"publish,omitempty" json:"publish,omitempty"`
+	ProtoType        string `yaml:"proto_type,omitempty" json:"proto_type,omitempty"`
+	DeliverHTTP      bool   `yaml:"deliver_http,omitempty" json:"deliver_http,omitempty"`
+	Recipient        string `yaml:"recipient,omitempty" json:"recipient,omitempty"`
+	DeliveryAction   string `yaml:"delivery_action,omitempty" json:"delivery_action,omitempty"`
+	DeliveryFields   string `yaml:"delivery_fields,omitempty" json:"delivery_fields,omitempty"`
+	DeliveryPolicy   string `yaml:"delivery_policy,omitempty" json:"delivery_policy,omitempty"`
+	DeliveryTimeout  string `yaml:"delivery_timeout,omitempty" json:"delivery_timeout,omitempty"`
+	DeliveryAttempts int    `yaml:"delivery_attempts,omitempty" json:"delivery_attempts,omitempty"`
+	DeliveryLookup   bool   `yaml:"delivery_lookup,omitempty" json:"delivery_lookup,omitempty"`
+}
+
+func (h Handler) DeliveryRoute() serviceconfig.DeliveryRoute {
+	return serviceconfig.DeliveryRoute{Recipient: h.Recipient, Action: h.DeliveryAction, Fields: h.DeliveryFields, Policy: h.DeliveryPolicy, Timeout: h.DeliveryTimeout, Attempts: h.DeliveryAttempts, Lookup: h.DeliveryLookup}
+}
+
+func (h Handler) hasDeliveryOptions() bool {
+	return h.DeliveryRoute() != (serviceconfig.DeliveryRoute{})
+}
+
+func (h Handler) DeliverySettings() (serviceconfig.DeliveryRoute, error) {
+	return h.DeliveryRoute().Resolve()
+}
+func (h Handler) SendsHTTP() bool { return h.DeliverHTTP || h.Recipient != "" }
+
+// ClearDelivery removes all review-sensitive options when a user changes
+// handler type or chooses local processing in the wizard.
+func (h *Handler) ClearDelivery() {
+	h.DeliverHTTP = false
+	h.Recipient, h.DeliveryAction, h.DeliveryFields, h.DeliveryPolicy, h.DeliveryTimeout = "", "", "", "", ""
+	h.DeliveryAttempts, h.DeliveryLookup = 0, false
 }
 
 func ValidateIdentifier(name string) error {
@@ -40,7 +70,17 @@ func (h Handler) Validate() error {
 	if !slices.Contains(HandlerKinds, h.Type) {
 		return fmt.Errorf("unsupported handler type %q (choose %s)", h.Type, strings.Join(HandlerKinds, ", "))
 	}
-	if h.DeliverHTTP && (h.Type != "json" || h.Publish != "" || h.Routed()) {
+	if h.Recipient != "" {
+		if inputs := h.DeliveryInputs(); len(inputs) == 1 && len(inputs[0]) > 255 {
+			return fmt.Errorf("keep the named delivery topic within 255 bytes, including any subscription suffix")
+		}
+		if _, err := h.DeliverySettings(); err != nil {
+			return err
+		}
+	} else if h.hasDeliveryOptions() {
+		return fmt.Errorf("set --recipient NAME to use delivery options")
+	}
+	if h.SendsHTTP() && (h.Type != "json" || h.Publish != "" || h.Routed()) {
 		return fmt.Errorf("HTTPS delivery needs one JSON input and no --publish. Forward a copy to a dedicated topic first")
 	}
 	if err := h.validateTopics(); err != nil {
@@ -239,6 +279,19 @@ func (f Files) registeredHandlers(reserved string) ([]registeredHandler, error) 
 }
 
 func (h Handler) Add(f Files) error {
+	var workloads bool
+	if src := f[Manifest]; len(src) > 0 {
+		p, err := DecodeProject(src)
+		if err != nil {
+			return err
+		}
+		workloads = p.WithWorkflows
+	}
+	return h.add(f, workloads)
+}
+
+func (h Handler) add(f Files, withWorkflows bool) error {
+	h.DeliverHTTP = h.SendsHTTP()
 	if err := h.Validate(); err != nil {
 		return err
 	}
@@ -259,7 +312,11 @@ func (h Handler) Add(f Files) error {
 	if err := h.checkRouting(registered); err != nil {
 		return err
 	}
-	tmpl, err := templates.ReadFile("templates/handlers/" + h.Type + ".tmpl")
+	templateName := h.Type
+	if h.Recipient != "" {
+		templateName = "recipient"
+	}
+	tmpl, err := templates.ReadFile("templates/handlers/" + templateName + ".tmpl")
 	if err != nil {
 		return err
 	}
@@ -271,8 +328,15 @@ func (h Handler) Add(f Files) error {
 		}
 		binding = h.parcelBinding(module)
 	}
+	binding.Consume = strings.Join(h.DeliveryInputs(), ",")
+	if err = h.registerSubscriptions(f); err != nil {
+		return err
+	}
 	var deliveryModule string
 	if h.DeliverHTTP {
+		if h.Recipient != "" && len(f["internal/delivery/routes.go"]) == 0 {
+			return fmt.Errorf("named recipients need a current shared or Kubernetes service with internal/delivery/routes.go. Generate from your recipe in a new directory and review changes first")
+		}
 		deliveryModule, err = f.deliveryModule()
 		if err != nil {
 			return err
@@ -282,7 +346,8 @@ func (h Handler) Add(f Files) error {
 		Handler
 		Parcel         bool
 		DeliveryModule string
-	}{binding, h.ProtoType == ParcelType, deliveryModule}
+		Workflows      bool
+	}{binding, h.ProtoType == ParcelType, deliveryModule, withWorkflows && !h.SendsHTTP()}
 	if err = f.render("handlers/"+goFile(h.Name, "handler"), tmpl, args); err != nil {
 		return err
 	}
@@ -293,9 +358,21 @@ func (h Handler) Add(f Files) error {
 		}
 		expect := ""
 		if len(params) == 2 && len(params[1].Names) == 1 {
-			expect = fmt.Sprintf("%s.Expect(%s)\n", params[1].Names[0].Name, topicLiterals(h.Inputs()))
+			expect = fmt.Sprintf("%s.Expect(%s)\n", params[1].Names[0].Name, topicLiterals(h.DeliveryInputs()))
 		}
-		return expect + fmt.Sprintf("if err := %s(%s); err != nil {return err}", regName, params[0].Names[0].Name), nil
+		args := params[0].Names[0].Name
+		if h.Recipient != "" {
+			if expect == "" {
+				return "", fmt.Errorf("named recipients need a generated RegisterAll with an application argument")
+			}
+			args += ", " + params[1].Names[0].Name + ".Deliveries"
+		} else if withWorkflows && !h.SendsHTTP() {
+			if expect == "" {
+				return "", fmt.Errorf("workflow handlers need an application argument in RegisterAll")
+			}
+			args += ", " + params[1].Names[0].Name + ".Workflows"
+		}
+		return expect + fmt.Sprintf("if err := %s(%s); err != nil {return err}", regName, args), nil
 	}); err != nil {
 		return err
 	}

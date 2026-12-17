@@ -9,9 +9,14 @@ import (
 )
 
 const (
-	recipient   step = "What happens after processing?"
-	destination step = "Where will this run?"
-	traffic     step = "How often does work arrive?"
+	subscription    step = "Does this handler need its own copy?"
+	recipient       step = "What happens after processing?"
+	recipientName   step = "Which HTTPS recipient?"
+	recipientAction step = "Which action?"
+	recipientFields step = "Which fields should be sent?"
+	recipientPolicy step = "What if the reply is lost?"
+	destination     step = "Where will this run?"
+	traffic         step = "How often does work arrive?"
 )
 
 func deploymentSteps(p scaffold.Project) []step {
@@ -77,6 +82,9 @@ func (m *wizard) restoreLocalStack() error {
 func (m *wizard) selectDestination(id string) error {
 	p := &m.project
 	if id == "local" {
+		if p.WithWorkflows {
+			return errors.New("turn off Timers & joins in Features before selecting a local service")
+		}
 		if p.Distributed() {
 			if err := m.restoreLocalStack(); err != nil {
 				return err
@@ -109,10 +117,38 @@ func (m *wizard) handlerDestination() {
 	p := m.options.Current
 	h := &m.handler
 	if p != nil && p.Distributed() && h.Type == "json" && len(h.Inputs()) == 1 && h.Publish == "" {
-		m.steps = []step{handlerName, kind, consume, publish, recipient, review}
+		m.steps = []step{handlerName, kind, consume, publish, recipient}
+		if m.namedDelivery() {
+			m.steps = append(m.steps, recipientName, recipientAction, recipientFields, recipientPolicy)
+		}
+		m.steps = append(m.steps, review)
 	} else {
-		h.DeliverHTTP = false
+		h.ClearDelivery()
 	}
+	if p != nil && p.Distributed() {
+		m.steps = slices.Insert(slices.Clone(m.steps), slices.Index(m.steps, consume)+1, subscription)
+	}
+	if !m.namedDelivery() {
+		for _, field := range []step{recipientName, recipientAction, recipientFields} {
+			delete(m.drafts, field)
+		}
+	}
+}
+
+// A policy is selected before the user fills in the name.
+func (m *wizard) namedDelivery() bool {
+	return m.handler.Recipient != "" || m.handler.DeliveryPolicy != ""
+}
+
+func (m *wizard) recoveryPolicy() string {
+	policy := m.handler.DeliveryPolicy
+	if policy == "" {
+		policy = "review"
+	}
+	if m.handler.DeliveryLookup {
+		policy += "-lookup"
+	}
+	return policy
 }
 
 // Keep the active step when enabling or removing the first local consumer.

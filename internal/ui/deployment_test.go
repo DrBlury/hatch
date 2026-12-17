@@ -176,6 +176,12 @@ func TestTerminalDeliveryChoices(t *testing.T) {
 		chooseRow(t, m, "json")
 		typeText(m, tc.input)
 		key(m, tea.KeyEnter)
+		if p.Distributed() {
+			if m.current() != subscription {
+				t.Fatal(m.View())
+			}
+			key(m, tea.KeyEnter)
+		}
 		if tc.output != "" {
 			typeText(m, tc.output)
 		}
@@ -195,6 +201,61 @@ func TestTerminalDeliveryChoices(t *testing.T) {
 		if m.current() != review || m.handler.DeliverHTTP || slices.Contains(m.steps, recipient) || m.planError != nil {
 			t.Fatal(m.View())
 		}
+	}
+}
+
+func TestTerminalNamedRecipient(t *testing.T) {
+	p, _ := scaffold.Preset("orders")
+	p.ProjectName, p.Module = "parcel", "parcel"
+	if err := p.ApplyTarget("kubernetes"); err != nil {
+		t.Fatal(err)
+	}
+	m := launcher(t, &p)
+	chooseRow(t, m, "add")
+	typeText(m, "Ship")
+	key(m, tea.KeyEnter)
+	chooseRow(t, m, "json")
+	typeText(m, "ship")
+	key(m, tea.KeyEnter)
+	typeText(m, "shipping")
+	key(m, tea.KeyEnter)
+	key(m, tea.KeyEnter)
+	chooseRow(t, m, "here")
+	// Switching to a new recipient during review still asks every question.
+	chooseRow(t, m, string(recipient))
+	chooseRow(t, m, "named")
+	key(m, tea.KeyEnter)
+	if m.problem == nil || m.current() != recipientName {
+		t.Fatal("empty name must never fall back to the shared endpoint")
+	}
+	typeText(m, "shipping-us")
+	key(m, tea.KeyEnter)
+	typeText(m, "label-v1")
+	key(m, tea.KeyEnter)
+	typeText(m, "id=record.id,sku=record.data.sku")
+	key(m, tea.KeyEnter)
+	if m.current() != recipientPolicy || m.items()[m.cursor].id != "review" {
+		t.Fatal(m.View())
+	}
+	chooseRow(t, m, "idempotent-lookup")
+	h := m.request().Handler
+	if m.current() != review || h.Validate() != nil || h.Subscription != "shipping" || h.Recipient != "shipping-us" || h.DeliveryAction != "label-v1" ||
+		h.DeliveryFields != "id=record.id,sku=record.data.sku" || h.DeliveryPolicy != "idempotent" || !h.DeliveryLookup || !h.DeliverHTTP {
+		t.Fatal(m.View())
+	}
+	chooseRow(t, m, string(recipientPolicy))
+	if m.items()[m.cursor].id != "idempotent-lookup" {
+		t.Fatal(m.View())
+	}
+	chooseRow(t, m, "review")
+	if m.handler.DeliveryLookup || m.handler.DeliveryPolicy != "review" {
+		t.Fatal(m.View())
+	}
+	chooseRow(t, m, string(publish))
+	typeText(m, "other")
+	key(m, tea.KeyEnter)
+	if m.current() != review || m.handler.SendsHTTP() || m.handler.Validate() != nil || slices.Contains(m.steps, recipientName) {
+		t.Fatal(m.View())
 	}
 }
 

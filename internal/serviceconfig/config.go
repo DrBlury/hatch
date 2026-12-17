@@ -22,6 +22,10 @@ import (
 )
 
 type Config struct {
+	RequireSchema                                                   bool
+	MaxInterruptions                                                int
+	OperationsHistory, OperationsProxy                              bool
+	operators                                                       *operatorFiles
 	AppPool                                                         int
 	Role                                                            string
 	APIToken                                                        string
@@ -40,16 +44,85 @@ type Config struct {
 	fileOnly                                                        bool
 }
 
+// Keep file locations separate from the public listener settings. The
+// generated service reads the mounted credentials only when starting.
+type operatorFiles struct {
+	config, secret, ca string
+	service, role      string
+}
+
+func (c *Config) configureOperators(d Defaults, problem func(string, string)) {
+	p := &c.Protoflow
+	cluster := c.Value("HATCH_IN_CLUSTER", "") == "1"
+	historyOnly := d.Distributed && d.API && c.Role == "worker" && cluster && (d.Operations == "read" || d.Operations == "replay")
+	if historyOnly {
+		c.OperationsHistory = true
+		p.WebUIEnabled = false
+	}
+	for _, key := range []string{"HATCH_OIDC_CONFIG", "HATCH_OIDC_CLIENT_SECRET"} {
+		if _, set := c.lookup(key); set {
+			problem(key, "mount the policy and client secret as files, never as environment values")
+			return
+		}
+	}
+	// A blank or incomplete mount configuration must not silently enable
+	// operator tokens inherited from the local development environment.
+	requested := false
+	setting := func(key string) string {
+		value, set := c.lookup(key)
+		if set {
+			requested = true
+			if value == "" {
+				problem(key, "supply a value or unset this OIDC setting")
+			}
+		}
+		return value
+	}
+	files := &operatorFiles{
+		config: setting("HATCH_OIDC_CONFIG_FILE"), secret: setting("HATCH_OIDC_CLIENT_SECRET_FILE"), ca: setting("HATCH_OIDC_CA_FILE"),
+		service: d.Name, role: d.Operations,
+	}
+	proxy := setting("HATCH_OIDC_PROXY")
+	if !requested {
+		if !p.WebUIEnabled {
+			return
+		}
+		if d.Operations == "read" || d.Operations == "replay" {
+			c.readOperations(d.Operations == "replay" && !(d.Distributed && d.API && c.Role == "worker"), problem)
+		} else if d.Operations != "" && d.Operations != "off" {
+			problem("operations", "choose off, read or replay")
+		}
+		return
+	}
+	if !d.Distributed || !d.Dashboard || !p.WebUIEnabled || d.API && c.Role == "worker" || (d.Operations != "read" && d.Operations != "replay") {
+		problem("HATCH_OIDC_CONFIG_FILE", "enable read or replay on a distributed console replica")
+		return
+	}
+	if !filepath.IsAbs(files.config) || !filepath.IsAbs(files.secret) || files.config == files.secret || files.ca != "" && (!filepath.IsAbs(files.ca) || files.ca == files.config || files.ca == files.secret) {
+		problem("HATCH_OIDC_CONFIG_FILE", "supply separate absolute policy and HATCH_OIDC_CLIENT_SECRET_FILE paths, and optionally HATCH_OIDC_CA_FILE")
+	}
+	if proxy != "" && (proxy != "1" || !cluster) {
+		problem("HATCH_OIDC_PROXY", "use 1 only with a trusted Kubernetes console proxy")
+	}
+	c.operators = files
+	c.OperationsProxy = proxy == "1"
+}
+
 // Value gives an explicitly set environment variable (including an empty
 // value) priority over .env, followed by the supplied default.
 func (c *Config) Value(key, fallback string) string {
-	if s, ok := os.LookupEnv(key); ok && !c.fileOnly {
-		return s
-	}
-	if s, ok := c.values[key]; ok {
+	if s, ok := c.lookup(key); ok {
 		return s
 	}
 	return fallback
+}
+
+func (c *Config) lookup(key string) (string, bool) {
+	if s, ok := os.LookupEnv(key); ok && !c.fileOnly {
+		return s, true
+	}
+	value, ok := c.values[key]
+	return value, ok
 }
 
 // The generated development adapter is deliberately limited to local Moto.
@@ -193,6 +266,11 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 		if flag := get("HATCH_IN_CLUSTER", ""); flag != "" && flag != "0" && flag != "1" {
 			problem("HATCH_IN_CLUSTER", "use 1 on Kubernetes or leave unset")
 		}
+		c.RequireSchema = integer("HATCH_REQUIRE_SCHEMA", 0, 0, 1) == 1
+		c.MaxInterruptions = integer("PROTOFLOW_POSTGRES_MAX_INTERRUPTIONS", 0, 0, 1000000)
+		if c.MaxInterruptions > 0 && (d.Operations != "replay" || !d.Dashboard) {
+			problem("PROTOFLOW_POSTGRES_MAX_INTERRUPTIONS", "automatic holds require a service with replay access for reviewed releases")
+		}
 		c.AppPool = integer("HATCH_DB_MAX_OPEN", 3, 2, 128)
 		c.Protoflow.PostgresMaxOpenConns = integer("PROTOFLOW_POSTGRES_MAX_OPEN", 5, 3, 128)
 		c.Protoflow.PostgresTimeouts.Statement = time.Duration(integer("PROTOFLOW_POSTGRES_STATEMENT_SECONDS", 15, 1, 86400)) * time.Second
@@ -244,6 +322,7 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 	p.MetricsPort = integer("METRICS_PORT", 9090, 1, 65535)
 	p.WebUIEnabled = toggle("WEBUI_ENABLED", d.Dashboard)
 	p.WebUIPort = integer("WEBUI_PORT", 8081, 1, 65535)
+	c.configureOperators(d, problem)
 	ports := map[int]string{}
 	listen := func(key string, port int) {
 		if old, ok := ports[port]; ok {
@@ -256,11 +335,6 @@ func parseValues(values map[string]string, d Defaults, fileOnly bool) (*Config, 
 	}
 	if p.WebUIEnabled {
 		listen("WEBUI_PORT", p.WebUIPort)
-		if d.Operations == "read" || d.Operations == "replay" {
-			c.readOperations(d.Operations == "replay" && !(d.Distributed && d.API && c.Role == "worker"), problem)
-		} else if d.Operations != "" && d.Operations != "off" {
-			problem("operations", "choose off, read or replay")
-		}
 	}
 	if d.API {
 		c.BodyLimit = integer("APP_SERVER_BODY_LIMIT", 1<<20, 1, 64<<20)

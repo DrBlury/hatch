@@ -1,0 +1,293 @@
+package apihandler
+
+import (
+ "bytes"
+ "encoding/json"
+ "errors"
+ "fmt"
+ "io"
+ {{if not .Distributed}}"net"{{end}}
+ "net/http"
+ "net/mail"
+ "net/url"
+ "regexp"
+ "slices"
+ "time"
+ "strconv"
+ "strings"
+ "sync"
+
+ "{{.Module}}/api"
+ "github.com/drblury/apiweaver/responder"
+ "github.com/getkin/kin-openapi/openapi3"
+)
+
+// RouteInput includes only the declared request data. API credentials,
+// request IDs and Idempotency-Key belong to the surrounding middleware.
+// Headers use Go's canonical spelling, for example "X-Site-Id".
+type RouteInput struct {
+ Path map[string]any `json:"path"`
+ Query map[string]any `json:"query"`
+ Headers map[string]any `json:"headers"`
+ Body any `json:"body"`
+ BodyPresent bool `json:"-"`
+ operation *openapi3.Operation
+}
+
+// RouteReply must use a declared status, body and public response headers.
+// Omit Body for an empty response. Use json.Number for large numeric IDs.
+type RouteReply struct {
+ Status int
+ Body any
+ Headers map[string]string
+ preview bool
+ publish func()error
+}
+
+var routeSpec=sync.OnceValues(api.Spec)
+var routeUUID=regexp.MustCompile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+// Check the supported formats without changing kin-openapi's global
+// registries. The application may have other routes with different policies.
+func routeFormats(s *openapi3.Schema,value any)bool{
+ if s==nil{return false}
+ switch v:=value.(type){
+ case map[string]any:
+  for key,child:=range v{
+   if rule:=s.Properties[key];rule!=nil&&!routeFormats(rule.Value,child){return false}
+  }
+ case []any:
+  for _,child:=range v{
+   if s.Items==nil||!routeFormats(s.Items.Value,child){return false}
+  }
+ case json.Number:
+  // Check integer width before any float64 conversion in the validator.
+  switch s.Format{
+  case "int32":_,err:=strconv.ParseInt(v.String(),10,32);return err==nil
+  case "int64":_,err:=v.Int64();return err==nil
+  case "float":_,err:=strconv.ParseFloat(v.String(),32);return err==nil
+  }
+ case string:
+  switch s.Format{
+  case "date":_,err:=time.Parse(time.DateOnly,v);return err==nil
+  case "date-time":_,err:=time.Parse(time.RFC3339,v);return err==nil
+  case "uuid":return routeUUID.MatchString(v)
+  case "email":addr,err:=mail.ParseAddress(v);return err==nil&&addr.Address==v
+  case "uri","uri-reference":
+   u,err:=url.Parse(v)
+   return err==nil&&!strings.ContainsAny(v," \t\r\n")&&(s.Format=="uri-reference"||u.IsAbs())
+  }
+ }
+ return true
+}
+
+func routeParameter(schema *openapi3.Schema,values []string)(any,error){
+ invalid:=errors.New("invalid or repeated parameter")
+ if schema==nil||schema.Type==nil{return nil,invalid}
+ if schema.Type.Is("array"){
+  if schema.Items==nil{return nil,invalid}
+  items:=make([]any,len(values))
+  for i,s:=range values{
+   v,err:=routeParameter(schema.Items.Value,[]string{s});if err!=nil{return nil,err}
+   items[i]=v
+  }
+  return items,schema.VisitJSON(items)
+ }
+ if len(values)!=1{return nil,invalid}
+ var out any=values[0]
+ switch {
+ case schema.Type.Is("integer"):
+  n,err:=strconv.ParseInt(values[0],10,64)
+  if err!=nil{return nil,invalid}
+  out=json.Number(strconv.FormatInt(n,10))
+ case schema.Type.Is("number"):
+  if _,err:=strconv.ParseFloat(values[0],64);err!=nil||!json.Valid([]byte(values[0])){return nil,invalid}
+  out=json.Number(values[0])
+ case schema.Type.Is("boolean"):
+  if values[0]!="true"&&values[0]!="false"{return nil,invalid}
+  out=values[0]=="true"
+ }
+ if !routeFormats(schema,out){return nil,invalid}
+ return out,schema.VisitJSON(out)
+}
+
+func routeJSON(data []byte)(any,error){
+ var value any
+ dec:=json.NewDecoder(bytes.NewReader(data))
+ dec.UseNumber()
+ if err:=dec.Decode(&value);err!=nil{return nil,err}
+ if dec.Decode(new(any))!=io.EOF{return nil,errors.New("expected a single JSON document")}
+ return value,nil
+}
+
+func readRoute(r *http.Request,op *openapi3.Operation)(RouteInput,error){
+ input:=RouteInput{Path:map[string]any{},Query:map[string]any{},Headers:map[string]any{},operation:op}
+ query,err:=url.ParseQuery(r.URL.RawQuery)
+ if err!=nil{return input,err}
+ for _,item:=range op.Parameters{
+  if item==nil||item.Value==nil||item.Value.Schema==nil{return input,errors.New("missing declared parameter schema")}
+  p:=item.Value
+  key:=p.Name
+  var dst map[string]any
+  var values []string
+  switch p.In{
+  case "path":dst,values=input.Path,[]string{r.PathValue(key)}
+  case "query":dst,values=input.Query,query[key]
+  case "header":
+   if strings.EqualFold(key,"Idempotency-Key"){continue}
+   key=http.CanonicalHeaderKey(key)
+   switch key{
+   case "If-Match","If-None-Match"{{range .ContractHeaders}},{{printf "%q" .}}{{end}}:
+    dst,values=input.Headers,r.Header.Values(key)
+   default:return input,errors.New("unexpected header")
+   }
+  default:return input,errors.New("unsupported parameter")
+  }
+  if len(values)==0&&!p.Required{continue}
+  v,err:=routeParameter(p.Schema.Value,values)
+  if err!=nil{return input,err}
+  dst[key]=v
+ }
+ if r.Body!=nil&&r.Body!=http.NoBody{
+  data,err:=io.ReadAll(r.Body);if err!=nil{return input,err}
+  if len(data)>0{
+   if op.RequestBody==nil||op.RequestBody.Value==nil{return input,errors.New("this operation has no body")}
+   media:=op.RequestBody.Value.Content["application/json"]
+   if media==nil||media.Schema==nil{return input,errors.New("expected a JSON schema")}
+   input.BodyPresent=true
+   input.Body,err=routeJSON(data);if err!=nil{return input,err}
+   if !routeFormats(media.Schema.Value,input.Body){return input,errors.New("invalid request format")}
+   if err=media.Schema.Value.VisitJSON(input.Body,openapi3.VisitAsRequest());err!=nil{return input,err}
+  }
+ }
+ if op.RequestBody!=nil&&(op.RequestBody.Value==nil||op.RequestBody.Value.Required&&!input.BodyPresent){return input,errors.New("missing required request")}
+ return input,nil
+}
+
+// The default projection is deliberately limited to native loopback
+// clients. A distributed deployment cannot commit a simulated reply.
+func mayPreview(r *http.Request) bool {
+ {{if .Distributed}}
+ return false
+ {{else}}
+ for name:=range r.Header{
+  key:=strings.ToLower(name)
+  if key=="forwarded"||key=="via"||key=="x-real-ip"||strings.HasPrefix(key,"x-forwarded-"){return false}
+ }
+ target:=r.Host
+ if name,_,err:=net.SplitHostPort(target);err==nil{target=name}
+ if !strings.EqualFold(target,"localhost")&&!net.ParseIP(strings.Trim(target,"[]")).IsLoopback(){return false}
+ addr,ok:=r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+ host,_,err:=net.SplitHostPort(r.RemoteAddr)
+ return ok&&addr.IP.IsLoopback()&&err==nil&&net.ParseIP(host).IsLoopback()
+ {{end}}
+}
+
+// Match only declared top-level properties and validated input values.
+// Never import examples or defaults from the original API definition.
+func (in RouteInput) preview(code int,example string,headers map[string]string)(RouteReply,error){
+ reply:=RouteReply{Status:code,Headers:headers,preview:true}
+ if example==""{return reply,nil}
+ value,err:=routeJSON([]byte(example));if err!=nil{return reply,err}
+ definition:=in.operation.Responses.Status(code)
+ if definition==nil||definition.Value==nil{return reply,errors.New("missing declared response")}
+ for _,media:=range definition.Value.Content{
+  if media==nil||media.Schema==nil||media.Schema.Value==nil{return reply,errors.New("missing declared response schema")}
+  schema:=media.Schema.Value
+  if record,ok:=value.(map[string]any);ok{
+   body,_:=in.Body.(map[string]any)
+   for name,property:=range schema.Properties{
+    if property==nil||property.Value==nil{return reply,errors.New("missing response property")}
+    if !slices.Contains(schema.Required,name){delete(record,name)}
+    for _,src:=range []map[string]any{in.Path,in.Query,in.Headers,body}{
+     attr,found:=src[name]
+     if found&&routeFormats(property.Value,attr)&&property.Value.VisitJSON(attr,openapi3.VisitAsResponse())==nil{record[name]=attr;break}
+    }
+   }
+  }else if in.BodyPresent&&routeFormats(schema,in.Body)&&schema.VisitJSON(in.Body,openapi3.VisitAsResponse())==nil{
+   value=in.Body
+  }
+ }
+ reply.Body=value
+ return reply,nil
+}
+
+// Check the whole reply before writing headers. A broken contract is a
+// failed write so the SQL admission transaction can roll back.
+func encodeReply(op *openapi3.Operation,out RouteReply)(http.Header,[]byte,error){
+ invalid:=errors.New("reply does not match the operation")
+ code:=out.Status
+ if code<200||code>=600||code>=300&&code<400{return nil,nil,invalid}
+ ref:=op.Responses.Status(code)
+ if ref==nil&&code>=400{ref=op.Responses.Default()}
+ if ref==nil||ref.Value==nil{return nil,nil,invalid}
+ res:=ref.Value
+ headers:=http.Header{}
+ for key,v:=range out.Headers{
+  name:=http.CanonicalHeaderKey(key)
+  if headers.Values(name)!=nil||strings.TrimSpace(v)!=v||len(v)>8192{return nil,nil,invalid}
+  for _,ch:=range v{if ch<32||ch>126{return nil,nil,invalid}}
+  headers.Set(name,v)
+ }
+ declared:=map[string]bool{}
+ for name,rule:=range res.Headers{
+  if rule==nil||rule.Value==nil||rule.Value.Schema==nil{return nil,nil,invalid}
+  key:=http.CanonicalHeaderKey(name)
+  declared[key]=true
+  values:=headers.Values(key)
+  if len(values)==0&&!rule.Value.Required{continue}
+  if _,err:=routeParameter(rule.Value.Schema.Value,values);err!=nil{return nil,nil,invalid}
+ }
+ for key:=range headers{
+  if !declared[key]||!publicReplyHeader(key){return nil,nil,invalid}
+ }
+ if out.preview{headers.Set("Hatch-Contract","preview")}
+ if out.publish!=nil{
+  if code!=http.StatusAccepted||out.preview{return nil,nil,invalid}
+  headers.Set("Hatch-Event","published")
+ }
+ if len(res.Content)==0{
+  if out.Body!=nil{return nil,nil,invalid}
+  return headers,nil,nil
+ }
+ if len(res.Content)!=1||code==204||code==205{return nil,nil,invalid}
+ data,err:=json.Marshal(out.Body);if err!=nil{return nil,nil,err}
+ value,err:=routeJSON(data);if err!=nil{return nil,nil,err}
+ for name,media:=range res.Content{
+  if media==nil||media.Schema==nil||!routeFormats(media.Schema.Value,value)||media.Schema.Value.VisitJSON(value,openapi3.VisitAsResponse())!=nil{return nil,nil,invalid}
+  headers.Set("Content-Type",name)
+ }
+ return headers,data,nil
+}
+
+func publicReplyHeader(name string)bool{
+ switch name{
+ case "Etag","Location"{{if or .Distributed .Scenario}},"Retry-After"{{end}}{{range .ExtraResponseHeaders}},{{printf "%q" .}}{{end}}:return true
+ }
+ return false
+}
+
+func (h *APIHandler) serveContract(w http.ResponseWriter,r *http.Request,method,path string,run func(RouteInput)(RouteReply,error)){
+ fail:=func(code int,msg string){h.HandleErrors(w,r,responder.PublicError(code,msg,fmt.Errorf("contract route returned HTTP %d",code)))}
+ doc,err:=routeSpec()
+ if err!=nil||doc.Paths.Value(path)==nil{fail(500,"Could not load the route contract.");return}
+ op:=doc.Paths.Value(path).GetOperation(method)
+ if op==nil{fail(500,"Could not resolve the operation.");return}
+ input,err:=readRoute(r,op)
+ if err!=nil{fail(400,"Check the declared parameters and JSON body.");return}
+ out,err:=run(input)
+ if err!=nil{fail(500,"The operation failed.");return}
+ if out.preview&&!mayPreview(r){
+  fail(501,"This operation needs application logic before deployment.")
+  return
+ }
+ headers,data,err:=encodeReply(op,out)
+ if err!=nil{fail(500,"This reply does not match the API contract.");return}
+ // Validate the acknowledgment before enqueuing, including on a local
+ // transport which cannot roll back an already published message.
+ if out.publish!=nil&&out.publish()!=nil{fail(503,"The message could not be accepted.");return}
+ w.Header().Set("Cache-Control","no-store")
+ for name,values:=range headers{w.Header().Set(name,values[0])}
+ w.WriteHeader(out.Status)
+ if len(data)>0{_,_=w.Write(data)}
+}

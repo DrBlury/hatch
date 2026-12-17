@@ -33,7 +33,7 @@ Start with [CASE.md](CASE.md) and a failing test in [internal/domain](internal/d
 
 {{end}}### Events
 
-[Protoflow](https://github.com/DrBlury/protoflow) registers consumers in [handlers/registry.go](handlers/registry.go). Use one consumer per logical topic. For example, preview a new JSON consumer with `hatch add AuditTrail --type json --consume audit.received --dry-run`.
+[Protoflow](https://github.com/DrBlury/protoflow) registers consumers in [handlers/registry.go](handlers/registry.go). Use one consumer per ordinary queue.{{if .Distributed}} For independent delivery use a different `--subscription` name per handler on the same logical topic. Never mix plain and named inputs on one topic.{{end}} For example, preview a new JSON consumer with `hatch add AuditTrail --type json --consume audit.received --dry-run`.
 
 - Pass the incoming context through storage calls and outgoing publications. Return failures to the transport. Keep retries idempotent by recording the business key with the write.
 - Exercise success, invalid input, cancellation and repeated delivery. A local `hatch try` runs real handler code in an isolated channel. Any external side effects you add can still run.
@@ -59,7 +59,15 @@ Start with [CASE.md](CASE.md) and a failing test in [internal/domain](internal/d
 
 Use `hatch bundle ../{{.ProjectName}}.zip --json` to check this checkout and export its interfaces. A teammate can run `hatch events --from ../{{.ProjectName}}.zip`{{if .WithAPIWeaver}} and `hatch api routes --from ../{{.ProjectName}}.zip`{{end}} without building the module. Pass `--sha256` with the digest from the producing job. Run `hatch contracts --from ../{{.ProjectName}}.zip` to catch differences between the exported contracts and a fresh render. Keep manual edits in this repository.
 
-## Before review
+{{if .Distributed}}## Verify a retry
+
+- Put the inbox, business SQL and publication in the same transaction. Use `postgres.Tx(ctx)` with the original context. Test a retry before commit and after commit with a lost reply. Check an additive total and the identity of every output. A final row count alone can hide a repeated change.
+- For a remote dependency, test a timeout after the receiver commits. Require its own durable key or [stop for review](https://github.com/DrBlury/hatch/blob/main/docs/DESTINATIONS.md). Keep side effects disabled on a restored copy.
+- Check `hatch cluster migrate` with a separate migration login. Add a new checksummed step for any owned schema change. Leave published SQL and migration history intact. Rehearse restore and compare protected identities with `hatch cluster retention`.
+{{if .WithWorkflows}}- Exercise [workflow](https://github.com/DrBlury/hatch/blob/main/docs/WORKFLOWS.md) deadlines, duplicate replies and stale schedule revisions on PostgreSQL. The handler argument `flow` is nil during `hatch try`. Keep preview behavior separate from the durable decision.
+{{end}}{{if .Kubernetes}}- Verify [the chart](deploy/README.md) with the exact deployment values. Check the original ID, the consumer registry and each physical queue after an upgrade. Include clock and subscription addresses in monitoring and operator permissions.
+{{end}}
+{{end}}## Before review
 
 ```sh
 gofmt -l .

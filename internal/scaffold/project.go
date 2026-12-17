@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/drblury/hatch/internal/apicontract"
+	"github.com/drblury/hatch/internal/dbplan"
 	"github.com/drblury/hatch/internal/serviceconfig"
 )
 
@@ -32,6 +33,13 @@ func (p Project) Render() (Files, error) {
 	}
 	if p.WithAPIWeaver {
 		out["internal/apicontract/load.go"] = apicontract.Source
+	}
+	if p.Distributed() {
+		out["internal/serviceconfig/delivery.go"] = serviceconfig.Delivery
+		out["internal/dbplan/plan.go"] = dbplan.Source
+		if p.Operations() != "off" {
+			out["internal/serviceconfig/oidc.go"] = serviceconfig.OIDC
+		}
 	}
 	const prefix = "templates/project/"
 	err := fs.WalkDir(templates, "templates/project", func(file string, d fs.DirEntry, err error) error {
@@ -61,7 +69,7 @@ func (p Project) Render() (Files, error) {
 	}
 	out[".env"] = out[".env.example"]
 	for _, h := range p.Handlers {
-		if err = h.Add(out); err != nil {
+		if err = h.add(out, p.WithWorkflows); err != nil {
 			return nil, fmt.Errorf("handler %q: %w", h.Name, err)
 		}
 	}
@@ -84,6 +92,9 @@ func (p Project) Render() (Files, error) {
 		if err = Reindex(out); err != nil {
 			return nil, err
 		}
+		if err = p.checkRouteExamples(out); err != nil {
+			return nil, err
+		}
 	}
 	out[AsyncAPIFile], err = p.renderEvents(out)
 	if err != nil {
@@ -104,6 +115,10 @@ func (p Project) include(name string) bool {
 		return p.Kubernetes()
 	case name == "internal/app/replicas.go", strings.HasPrefix(name, "internal/delivery/"):
 		return p.Distributed()
+	case name == apiHandlers+"/contract.go" || name == apiHandlers+"/contract_test.go":
+		return p.HasContracts()
+	case name == "internal/server/contract_test.go":
+		return p.Distributed() && len(p.ContractHeaders()) > 0
 	case name == "internal/server/idempotency.go" || name == "internal/server/idempotency_test.go":
 		return p.Distributed() && p.WithAPIWeaver
 	case strings.HasPrefix(name, "api/resources/scenario/"), name == "api/schemas/types/Operation.yml", name == "api/schemas/types/Projection.yml", name == "handlers/scenario.go", name == "internal/usecase/scenario.go", name == "internal/usecase/scenario_test.go", name == apiHandlers+"/scenario.go", name == "internal/domain/exercise_test.go":
@@ -142,6 +157,8 @@ func (p Project) include(name string) bool {
 		return p.KV == "nats" || p.Transport == "nats" || p.Transport == "nats-jetstream"
 	case name == "internal/server/auth_test.go":
 		return p.Bearer()
+	case name == "ops/queue-alerts.yml" || name == "ops/queue-alerts.test.yml":
+		return p.Distributed()
 	case name == "ops/prometheus.yml":
 		return p.Tool("prometheus")
 	case strings.HasPrefix(name, "pkg/logging/"):

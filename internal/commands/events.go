@@ -94,6 +94,14 @@ func eventsCmd() *cobra.Command {
 						cmd.Printf("    from      %s\n", terminalField(strings.Join(inputs, ", ")))
 					}
 				}
+				if queues := doc.Subscriptions[name]; len(queues) > 0 {
+					cmd.Printf("    copy to   %s\n", terminalField(strings.Join(queues, ", ")))
+					if sample == "" && dir != "" {
+						if _, err := doc.TryInput(name); err == nil {
+							sample = name
+						}
+					}
+				}
 				if op, ok := doc.Operations["receive."+name]; ok {
 					cmd.Printf("    receive   handler %s (%s)\n", terminalField(op.Handler), terminalField(op.Kind))
 					if outputs := doc.Destinations(name); len(outputs) > 0 {

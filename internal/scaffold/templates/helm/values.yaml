@@ -11,6 +11,17 @@ existingSecret: hatch-service
 # Optional ConfigMap containing ca.crt. Refer to /etc/hatch/db/ca.crt in DATABASE_URL.
 databaseCA: ""
 
+# Optional individual operator accounts. No OIDC credentials belong in Helm.
+# Keep the console on loopback or select a trusted TLS proxy by namespace
+# and app.kubernetes.io/name. This does not change application API auth.
+operations:
+  oidc:
+    enabled: false
+    existingSecret: hatch-oidc
+    ca: ""
+    proxyNamespace: ""
+    proxyName: ""
+
 # Maximum PostgreSQL connections per pod. Reserve extra slots for surge and administration.
 connections:
   application: 3
@@ -19,6 +30,8 @@ connections:
 # PostgreSQL enforces these limits even when a worker's node is suspended.
 # Allow for the slowest statement and the longest gap between SQL calls.
 transactions:
+  # Set true after applying a reviewed hatch cluster migrate plan.
+  requireSchema: false
   statementSeconds: 15
   idleSeconds: 15
 
@@ -30,9 +43,14 @@ api:
     requests: { cpu: 100m, memory: 96Mi }
     limits: { cpu: 1000m, memory: 384Mi }
 worker:
+  # Lost leases before a reviewed hold. Zero observes only.
+  maxInterruptions: [[.Setting "max-interruptions"]]
   # Optional inputs for internal/delivery. Does not enable automatic sending.
   deliverySecret: ""
   deliveryCA: ""
+  # Named routes use hatch-recipient-NAME. Override only Secret and CA names.
+  # Example: recipients: { billing: { secret: billing-prod, ca: billing-roots } }
+  recipients: {}
   replicas: 3
   resources:
     requests: { cpu: 100m, memory: 96Mi }
@@ -46,6 +64,7 @@ worker:
     pollingSeconds: 10
     cooldownSeconds: 120
 networkPolicy:
-  # Permit API and probe/metrics traffic within the namespace. No dashboard service.
+  # Permit API and probe/metrics traffic within the namespace. The optional
+  # OIDC proxy has a separate rule on port 8081.
   enabled: true
   allowNamespaces: []

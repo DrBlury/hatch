@@ -1,0 +1,48 @@
+# Run promtool test rules queue-alerts.test.yml in the ops folder.
+rule_files:
+  - queue-alerts.yml
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'protoflow_postgres_max_consecutive_interruptions{service="{{.ProjectName}}",instance="first"}'
+        values: '0 1 2 3 3 0'
+      - series: 'protoflow_postgres_held_deliveries{service="{{.ProjectName}}",instance="first"}'
+        values: '0 1x5 0'
+      - series: 'protoflow_postgres_held_deliveries{service="{{.ProjectName}}",instance="second"}'
+        values: '0 1x5 0'
+      - series: 'protoflow_postgres_interruption_query_success{service="{{.ProjectName}}",instance="second"}'
+        values: '1 0x9 1'
+      - series: 'protoflow_postgres_held_deliveries{service="different.service",instance="other"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: HatchRepeatedWorkerLoss
+        exp_alerts: []
+      - eval_time: 45s
+        alertname: HatchRepeatedWorkerLoss
+        exp_alerts:
+          - exp_labels: {service: "{{.ProjectName}}", severity: warning}
+            exp_annotations:
+              summary: Three or more consecutive leases expired on one delivery
+              description: Check worker restarts and database access. Inspect the affected topic in Protoflow before pausing a delivery.
+      - eval_time: 1m
+        alertname: HatchDeliveryHeld
+        exp_alerts: []
+      - eval_time: 1m15s
+        alertname: HatchDeliveryHeld
+        exp_alerts:
+          - exp_labels: {service: "{{.ProjectName}}", severity: warning}
+            exp_annotations:
+              summary: A delivery is waiting for review
+              description: Reconcile any remote effect, repair the cause and release the original message in Protoflow.
+      - eval_time: 2m
+        alertname: HatchDeliveryHeld
+        exp_alerts: []
+      - eval_time: 2m15s
+        alertname: HatchQueueInspectionFailed
+        exp_alerts:
+          - exp_labels: {service: "{{.ProjectName}}", severity: warning}
+            exp_annotations:
+              summary: No reporting replica can read interrupted deliveries
+              description: Check pool saturation, read grants and database latency. Monitor missing scrape targets separately.

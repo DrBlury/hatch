@@ -92,6 +92,10 @@ JSON, Protobuf, raw and CloudEvents handlers all support these routes. Use the s
 
 Publishers enqueue destinations in the listed order. On the shared targets a failure rolls the entire set back. On independent transports an error stops later sends and can cause redelivery of the input, including a repeat of any earlier successful sends. Downstream handlers can read `protoflow.MetadataKeyRouteID` from message metadata or the forwarded CloudEvent extension. Store it alongside the business change to handle repeated deliveries. Keep a separate business key for orders that could be submitted twice with different IDs. See [Protoflow routing](https://github.com/drblury/protoflow/blob/main/docs/handlers/routing.md) for retry behavior and examples.
 
+## Independent copies of one publication
+
+For shared and Kubernetes services use `--subscription billing` and `--subscription audit` on two handlers for the same topic. Publish once to the logical topic. [Each named queue](WORKFLOWS.md) has its own identity, recovery and delivery progress. The generated AsyncAPI `x-hatch-subscriptions` extension maps the source to those queues. Run `hatch try` against the source to preview both branches. A durable test requires PostgreSQL. To join results or schedule a deadline, see [the settlement service](../examples/settlement/README.md).
+
 ## Read the contract
 
 The service is the subject of each operation. `send` publishes a message and `receive` consumes one. A single topic can have both operations. For example, the `orders` starter sends to `orders.created` from HTTP and consumes it in the same process locally or in a worker pod on Kubernetes. Direct storage calls, including `PUT /kv/{key}`, do not create an event.

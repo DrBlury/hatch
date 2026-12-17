@@ -1,6 +1,7 @@
 // The same parser runs in the tab in the six Studio browser journeys.
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { apiRoutes, canAccept } from "../../internal/studio/web/api-import.js";
 import assert from "node:assert/strict";
 import {
   readShape,
@@ -839,4 +840,143 @@ test("Only client differences, never parameter values, enter the review", () => 
   const [shape] = readShape(JSON.stringify(spec));
   assert.match(shape.notes.join(" "), /header rules.*formats.*qty.*extra keys/);
   assert.doesNotMatch(JSON.stringify(shape), /local-test-data/);
+});
+
+test("OpenAPI keeps versioned client contracts without source data", () => {
+  const text = readFileSync(
+    new URL("./testdata/versioned-inventory.yaml", import.meta.url),
+    "utf8",
+  );
+  let routes;
+  // No fixed POST is eligible for the simple intake path.
+  assert.throws(
+    () => readShape(text, { onOpenAPI: (data) => (routes = apiRoutes(data)) }),
+    /fixed path/,
+  );
+  assert.deepEqual(
+    routes.map((r) => r.endpoint.operation_id),
+    [
+      "findInventory",
+      "recordInventory",
+      "editInventory",
+      "clearInventory",
+      "acceptScan",
+    ],
+  );
+  assert.doesNotMatch(
+    JSON.stringify(routes),
+    /private-sentinel|warehouseCredentials/i,
+  );
+  const get = routes[0].endpoint.contract;
+  assert.equal(get.parameters[1].name, "X-Site");
+  assert.equal(get.parameters[2].schema.maximum, 100);
+  assert.equal(get.parameters[3].schema.items.type, "string");
+  assert.equal(get.responses[0].headers["X-Page"].required, true);
+  assert.deepEqual(
+    get.responses.map((r) => r.status),
+    ["200", "404"],
+  );
+  assert.equal(routes[1].endpoint.contract.status, 201);
+  assert.equal(routes[2].endpoint.contract.body.required, undefined);
+  assert.equal(routes[3].endpoint.contract.status, 204);
+  assert.ok(canAccept(routes[1].endpoint) && canAccept(routes[4].endpoint));
+  assert.ok(!canAccept(routes[0].endpoint));
+});
+
+test("The route picker preserves local overrides and rejects partial migrations", () => {
+  const response = { responses: { 200: { description: "OK" } } };
+  const doc = {
+    openapi: "3.1.0",
+    paths: {
+      "/items/{id}": {
+        parameters: [
+          {
+            name: "id",
+            in: "path",
+            required: true,
+            schema: { type: "integer" },
+          },
+          {
+            name: "X-Site",
+            in: "header",
+            required: true,
+            schema: { type: "integer" },
+          },
+        ],
+        put: {
+          ...response,
+          parameters: [
+            { name: "x-site", in: "header", schema: { type: "string" } },
+            {
+              name: "Idempotency-Key",
+              in: "header",
+              required: true,
+              schema: { type: "string" },
+            },
+          ],
+          requestBody: {
+            content: {
+              "application/json": {
+                schema: { type: ["string", "null"], format: "date" },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+  const [route] = apiRoutes(doc);
+  assert.equal(route.endpoint.operation_id, "putItemsId");
+  assert.equal(route.endpoint.contract.parameters.length, 2);
+  assert.equal(route.endpoint.contract.parameters[1].required, undefined);
+  assert.equal(route.endpoint.contract.requires_key, true);
+  assert.deepEqual(route.endpoint.contract.body.schema, {
+    type: "string",
+    nullable: true,
+    format: "date",
+  });
+  doc.paths["/items/{id}"].put.operationId = "inventory.find-lot";
+  const [named] = apiRoutes(doc);
+  assert.equal(named.endpoint.operation_id, "inventory.find-lot");
+  assert.equal(named.endpoint.name, "routeInventoryFindLot");
+  for (const name of [
+    "X-Forwarded-For",
+    "X-API-Key",
+    "Cookie",
+    "Connection",
+    "Authorization",
+    "Host",
+    "X-Request-ID",
+    "X-CSRF",
+  ]) {
+    doc.paths["/items/{id}"].put.parameters = [
+      { name, in: "header", schema: { type: "string" } },
+    ];
+    const [row] = apiRoutes(doc);
+    assert.ok(!row.endpoint && row.reason, name);
+  }
+  for (const schema of [
+    { type: "string", enum: ["Bearer private-sentinel"] },
+    { type: "object", properties: { token: { type: "string" } } },
+    { type: "array", minItems: 200, items: { type: "integer" } },
+    { type: "string", pattern: "private-sentinel" },
+    { type: "integer", minimum: 9, maximum: 8 },
+    { type: ["string", "integer"] },
+    { oneOf: [{ type: "string" }] },
+    { $ref: "https://private-sentinel.invalid/example" },
+  ]) {
+    const [row] = apiRoutes({
+      openapi: "3.1.0",
+      paths: {
+        "/check": {
+          post: {
+            ...response,
+            requestBody: { content: { "application/json": { schema } } },
+          },
+        },
+      },
+    });
+    assert.ok(!row.endpoint && row.reason);
+    assert.doesNotMatch(JSON.stringify(row), /private-sentinel/i);
+  }
 });

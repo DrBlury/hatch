@@ -6,8 +6,10 @@ In the current local Studio, select **Where will the service run?** after descri
 
 - **How often does work arrive?** Keep three workers for a first deployment. Choose bursts or long quiet periods only with KEDA, a read-only database login and enough capacity. Expand **Database capacity** to estimate peak and rollout connections. Enter the PostgreSQL connections left for your running and surge pods. The builder suggests a Helm override if needed, or explains when your budget is too small. The number stays in the page and the recipe stays unchanged. Run `hatch cluster --budget 64` in the generated folder to [repeat the estimate](KUBERNETES.md#sizing-and-shutdown). Scale-to-zero adds cold-start latency.
 - **Do you need a worker at all?** In the full builder, removing the last consumer from a minimal or catalog service clears worker scaling when there are no example handlers. The API can run by itself. Any messages it publishes stay queued until some service consumes them. With neither an API nor a consumer, add a handler before deploying.
-- **Who handles the forwarded messages?** Type an output topic first. This service can handle it, leave it queued for another consumer on the same PostgreSQL queue, or POST one JSON object per message to an HTTPS API. Confirm the recipient saves `Idempotency-Key` with its changes. Review every field. The generated default sends the full object. Enter credentials later in your private worker environment.
+- **Who handles the forwarded messages?** Type an output topic first. This service can handle it, leave it queued for another consumer on the same PostgreSQL queue, or POST one JSON object per message to an HTTPS API. Confirm the recipient saves `Idempotency-Key` with its changes. Review every field. The generated default sends the full object. Enter credentials later in your private worker environment. For different payloads, keys or failure policies by recipient, use [named HTTPS destinations](DESTINATIONS.md).
 - **Let operators retry failed messages** creates a separate replay role. Keep read-only access for ordinary diagnostics. Attempts can repeat external work. Investigate before replaying.
+- **Can the same message keep crashing workers?** Open **Timers and crash recovery**. Keep tracking on. Choose a hold threshold only if operators can [review and release a hold](QUEUES.md#when-a-worker-keeps-disappearing). With read-only access the builder leaves automatic holds off.
+- **Wait for multiple replies or a deadline?** Enable timers and joins on a shared target to add the durable clock and Go API. Define the actual schedule or decision in a handler. Under the full builder, use **Independent copy** for handlers that each need the same publication. [See the complete example](WORKFLOWS.md).
 - **Review service** shows which parts share a transaction and what still needs to be configured. In a Kubernetes project run `hatch cluster` to list the required keys without exposing values. See [the deployment guide](KUBERNETES.md) for private setup, sizing, rollout and verification.
 
 The published Starter is a separate downloadable build. If its form lacks these controls, start the current `hatch studio` locally. Downloaded source and Helm templates never apply changes to a cluster.
@@ -74,6 +76,14 @@ hatch request /notes
 
 Look for `201 Created`, an ID and a revision. The list includes the record and its data. Updating a record with its quoted ETag protects you from overwriting a newer version. A stale conditional update returns `412`. [Collections and revision checks](GETTING_STARTED.md#work-with-stored-records) also work in your own client.
 
+### Keep API routes from an existing service
+
+Have a client that expects particular paths, headers or responses? Open one combined OpenAPI 3 JSON or YAML file under **Use my request**. Choose **Keep API routes** when a fixed POST is also available. The picker shows which methods it can import and why others are unavailable. Review path, query and header parameters, choose a success status for each local preview and expand **See public rules** to inspect body and response contracts. **Change selection** reopens the reviewed choices.
+
+A preview returns synthetic data to a local loopback client and HTTP 501 elsewhere until you implement it. Choose a queue only when a compatible HTTP 202 means the service should really publish a message. The queue route includes declared business parameters and the JSON body in a single event. The new service uses its own bearer key. Check tenant permissions and bring over your business logic separately.
+
+See [Import an API](API_IMPORT.md) for a versioned inventory client, a list of supported rules and a terminal workflow using `hatch api import`, `hatch init --openapi` and `hatch request --operation`.
+
 ### Use a request from your app
 
 [Open the request editor](https://csr.sh/hatch#request) or choose **Use my request** on the first screen. You can drop a file on the start screen or the fields step. On the first screen you can even paste a test request in **Service name**. Hatch recognizes JSON objects, POST requests, literal cURL and OpenAPI YAML and opens the request editor. It keeps the original name while you review the fields. Closing the dialog leaves your draft in place. If you already picked records or a webhook, Hatch keeps your choice. Otherwise **What should this service do?** suggests **Receive a webhook** for background processing. Choose **Save and edit records** to store submissions and add read, update and delete routes. The preview shows the HTTP response for each option. Hatch suggests a name from a short route segment such as `repairs-intake` for `/v2/repairs`. With a JSON body alone it suggests `incoming-events` or `saved-records`. You can rename the service and change the route. To start from a specific name and goal, choose **Use my request** on the fields screen instead.
@@ -82,7 +92,7 @@ On an extracted copy of Starter, `start.html#request` opens the same empty edito
 
 - Paste **one sample JSON object** from a test, with no confidential data. Use a representative value for each field. A JSON whole number becomes an integer. A decimal becomes a number. The guide marks example fields required at first. Uncheck optional ones. Enter the POST path you want, for example `/v2/repairs`.
 - Paste a **literal cURL POST** from a test. Strip credentials, custom headers and query parameters first. The importer takes the fixed path and the shape of one inline JSON body. It does not execute the command, expand variables, open referenced files or connect to its host. For example, `curl https://example.org/v2/repairs --json '{"machine":"Press 7","urgent":false}'` gives you `/v2/repairs`, a text field and a checkbox. If a command uses shell features, paste the JSON body instead.
-- Open an **OpenAPI 3 file** in JSON or YAML. Select one fixed POST path with an `application/json` request body. Studio brings across the path, field names, supported types, required flags and supported bounds. Unavailable operations have an explanation. You can paste an example body instead.
+- Open an **OpenAPI 3 file** in JSON or YAML. To start from fields only, select one fixed POST path with an `application/json` request body. Studio brings across the path, field names, supported types, required flags and supported bounds. Unavailable operations have an explanation. You can paste an example body instead.
 
 - Open or drop **one HTTP request** in a `.http` or `.rest` file. A fixed path or a full HTTP address works. Put a blank line before the inline JSON body. When you select a file, Hatch reviews it immediately. With pasted text, choose **Review fields**.
 
@@ -97,11 +107,11 @@ Content-Type: application/json
 
 #### Bring a request from APIWeaver
 
-- **Keep the rules.** In your service’s API explorer, open **OpenAPI JSON** in the header. Save that file. In [Use my request](https://csr.sh/hatch#request), open it and select a POST. This can preserve limits and optional fields that one request can’t show. Review the proposed response before switching a client.
+- **Keep the rules.** In your service’s API explorer, open **OpenAPI JSON** in the header. Save that file. In [Use my request](https://csr.sh/hatch#request), open it and [keep API routes](#keep-api-routes-from-an-existing-service) or select a POST for a new service. This can preserve limits and optional fields that one request can’t show. Review the proposed response before switching a client.
 - **Keep a single request.** Pick a POST with a fixed path and a JSON object. Use synthetic values and remove identifying information. Open **Copy a client example**, choose **curl**, then select **Include request data** for one export. Use **Copy curl** and paste the text, or drop the saved `request.sh` on Hatch. The default template contains `<JSON_BODY>`. It has no field names to import.
 - **Working from the source?** A generated `api/api.yml` points to other files. In the service folder, run `hatch api export` and paste its JSON output. For another split OpenAPI project, use a combined document from your service or paste one test POST. Hatch never fetches other files from a pasted reference.
 
-The request importer reads text only. It ignores APIWeaver’s trailing bearer placeholder for `$API_TOKEN` or `$HATCH_API_TOKEN`. Keep real credentials out of the input. If your POST uses custom headers, query parameters or dynamic paths, copy just the JSON body and choose the route in the fields step.
+The request importer reads text only. It ignores APIWeaver’s trailing bearer placeholder for `$API_TOKEN` or `$HATCH_API_TOKEN`. Keep real credentials out of the input. For a client with business headers, query parameters or dynamic paths, open a combined OpenAPI file and choose **Keep API routes**. To start with fields alone, copy just the JSON body.
 
 ![Field review for a POST operation from an existing OpenAPI file](../assets/studio-request.png)
 
@@ -124,7 +134,7 @@ The checker accepts one JSON object up to 512 KiB. It checks the reviewed fields
 **Review the scope.** Studio reads the source in this tab. The reviewed shape and chosen path enter the plan. Example values, unrelated operations and the source file stay out of the service and its recipe. Keep private values out of the samples. Hatch generates new routes and handlers. Review application behavior, formats, headers, authentication, responses and compatibility independently before connecting live traffic.
 
 <details>
-<summary>Supported request shapes and limits</summary>
+<summary>Supported shapes and limits for Use these fields</summary>
 
 - A JSON object or a literal HTTP or cURL POST with an optional second JSON body, or one OpenAPI 3 document in JSON or YAML. The total input limit is 512 KiB. Choose from up to 100 POST operations. Use a top-level `openapi:` key in YAML. YAML aliases and external references are unsupported. Local JSON pointers such as `#/components/schemas/Repair` work.
 - Start field names with a letter. Use letters, digits and underscores. Use strings for long identifiers. Put credentials in the service environment. A name check alone cannot detect sensitive data.

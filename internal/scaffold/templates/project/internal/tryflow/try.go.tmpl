@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"{{.Module}}/handlers"
+	{{if .Distributed}}"{{.Module}}/internal/delivery"{{end}}
 	"{{.Module}}/internal/events"
 	"{{.Module}}/internal/usecase"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/ThreeDotsLabs/watermill/pubsub/gochannel"
 	"github.com/drblury/protoflow"
+ {{if .Distributed}}"github.com/drblury/protoflow/transport/postgres"{{end}}
 )
 
 type trace struct {
@@ -68,7 +70,22 @@ func (t *trace) Publish(topic string, messages ...*message.Message) error {
 			break
 		}
 	}
-	return t.GoChannel.Publish(topic, messages...)
+	{{if .Distributed}}
+ if groups:=handlers.NamedSubscriptions()[topic];len(groups)>0{
+  var failures []error
+  for _,group:=range groups{
+   queue,err:=protoflow.SubscriptionTopic(topic,group)
+   if err!=nil{return err}
+   for _,m:=range messages{
+    copy,err:=postgres.PreviewSubscription(topic,group,m)
+    if err!=nil{return err}
+    if err=t.Publish(queue,copy);err!=nil{failures=append(failures,err)}
+   }
+  }
+  return errors.Join(failures...)
+ }
+ {{end}}
+ return t.GoChannel.Publish(topic, messages...)
 }
 
 // Report the original error to the caller instead of redelivering a bad test
@@ -107,12 +124,14 @@ func Run(parent context.Context, topic string, payload []byte, cloudEvent bool, 
 	}
 	defer svc.Stop()
 	bus.logic.Producer = svc
+ {{if .Distributed}}bus.logic.Deliveries=delivery.NewPreview(bus){{end}}
  {{if .Scenario}}bus.logic.Preview=bus{{end}}
 	if err = handlers.RegisterAll(svc, bus.logic); err != nil {
 		return err
 	}
 	// Reject missing input before starting any router goroutines.
-	if !bus.logic.Expects(topic) {
+	{{if .Distributed}}groups:=handlers.NamedSubscriptions()[topic]{{end}}
+ if !bus.logic.Expects(topic) {{if .Distributed}}&&len(groups)==0{{end}} {
 		return fmt.Errorf("no consumer for %s", topic)
 	}
 	done := make(chan error, 1)
@@ -120,6 +139,15 @@ func Run(parent context.Context, topic string, payload []byte, cloudEvent bool, 
 	if err = bus.logic.Await(ctx); err == nil {
 		bus.mu.Lock()
 		exists := bus.consumers[topic]
+ {{if .Distributed}}
+ if len(groups)>0{
+  exists=true
+  for _,group:=range groups{
+   queue,parseErr:=protoflow.SubscriptionTopic(topic,group)
+   if parseErr!=nil||!bus.consumers[queue]{exists=false;break}
+  }
+ }
+ {{end}}
 		bus.mu.Unlock()
 		switch {
 		case !exists:

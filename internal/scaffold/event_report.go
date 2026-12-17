@@ -10,7 +10,8 @@ import (
 
 // EventReport is the part of the generated document used by the CLI and TUI.
 type EventReport struct {
-	Channels map[string]struct {
+	Subscriptions map[string][]string `json:"x-hatch-subscriptions"`
+	Channels      map[string]struct {
 		Messages map[string]struct {
 			Examples []struct{ Payload json.RawMessage }
 			Inputs   []string `json:"x-hatch-inputs"`
@@ -41,6 +42,9 @@ func (doc EventReport) Topics() []string { return slices.Sorted(maps.Keys(doc.Ch
 // Destinations returns the configured publish order, including older
 // contracts where a handler could only forward to a single topic.
 func (doc EventReport) Destinations(name string) []string {
+	if groups := doc.Subscriptions[name]; len(groups) > 0 {
+		return slices.Clone(groups)
+	}
 	reader := doc.Operations["receive."+name]
 	if reader.Forward != "" {
 		return []string{reader.Forward}
@@ -84,8 +88,30 @@ type TryInput struct {
 	Cloud bool
 }
 
+// A JSON object works for a generic Struct (ProtoJSON), JSON and raw
+// subscribers. Preserve explicit payload selection for typed protobufs
+// and CloudEvents, where an envelope or one exact schema is required.
+func acceptsJSONObject(kind, message string) bool {
+	return kind == "json" || kind == "raw" || kind == "proto" && message == structMessage
+}
+
 func (doc EventReport) TryInput(name string) (TryInput, error) {
 	reader, ok := doc.Operations["receive."+name]
+	if queues := doc.Subscriptions[name]; len(queues) > 0 {
+		reader, ok = doc.Operations["receive."+queues[0]]
+		for _, q := range queues[1:] {
+			other, found := doc.Operations["receive."+q]
+			if found && acceptsJSONObject(reader.Kind, reader.ProtoType) && acceptsJSONObject(other.Kind, other.ProtoType) {
+				if reader.Kind != other.Kind {
+					reader.Kind, reader.ProtoType = "json", ""
+				}
+				continue
+			}
+			if !found || other.Kind != reader.Kind || other.ProtoType != reader.ProtoType {
+				return TryInput{}, fmt.Errorf("topic %q has subscriptions with different input types. Supply --data or try a single queue", name)
+			}
+		}
+	}
 	if !ok {
 		return TryInput{}, fmt.Errorf("no registered consumer for %q, run hatch events to list topics", name)
 	}

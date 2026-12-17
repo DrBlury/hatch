@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"{{.Module}}/handlers"
+	{{if and .Distributed (ne .Operations "off")}}"{{.Module}}/internal/serviceconfig"{{end}}
 	"{{.Module}}/internal/usecase"
 	{{if .WithOTEL}}
 	"{{.Module}}/pkg/logging/metrics"
@@ -15,7 +16,18 @@ import (
 	"github.com/drblury/protoflow/dashboard"
 )
 
-func Build(ctx context.Context, cfg *protoflow.Config, logger *slog.Logger, logic *usecase.AppLogic, outbox protoflow.OutboxStore) (*protoflow.Service, error) {
+func Build(ctx context.Context, {{if and .Distributed (ne .Operations "off")}}settings *serviceconfig.Config{{else}}cfg *protoflow.Config{{end}}, logger *slog.Logger, logic *usecase.AppLogic, outbox protoflow.OutboxStore) (*protoflow.Service, error) {
+	{{if and .Distributed (ne .Operations "off")}}
+	cfg:=&settings.Protoflow
+	login,err:=operatorLogin(settings)
+	if err!=nil{return nil,err}
+	// A public application bind address cannot expose the operator console.
+	if login!=nil && !settings.OperationsProxy { cfg.HTTPBindHost="127.0.0.1" }
+	{{if .RecipientNames}}
+	var deliveries dashboard.Link
+	if cfg.WebUIEnabled && logic.Deliveries!=nil { deliveries=dashboard.Link{Name:"Deliveries",Path:"/deliveries"} }
+	{{end}}
+	{{end}}
 	chain := []protoflow.MiddlewareRegistration{
 		protoflow.CorrelationIDMiddleware(), protoflow.MetricsMiddleware(),
 		{{if .WithOTEL}}
@@ -38,8 +50,10 @@ func Build(ctx context.Context, cfg *protoflow.Config, logger *slog.Logger, logi
 	}
 	chain = append(chain, protoflow.RecovererMiddleware())
 	svc, err := protoflow.TryNewService(cfg, protoflow.NewSlogServiceLogger(logger), ctx, protoflow.ServiceDependencies{
-		{{if .Distributed}}PostgresTransactions:true,PublishOnly:logic.Role=="api",Instance:logic.Instance,{{end}}
+		{{if .Distributed}}PostgresTransactions:true,PostgresSubscriptions:handlers.NamedSubscriptions(),PublishOnly:logic.Role=="api",Instance:logic.Instance,{{end}}
+		{{if and .Distributed (ne .Operations "off")}}OperationsOIDC:login,OperationsService:"{{.ProjectName}}",OperationsHistory:settings.OperationsHistory,{{end}}
   Dashboard: dashboard.WithGuide("{{.ProjectName}}", dashboard.Guide{
+			{{if and .Distributed (ne .Operations "off") .RecipientNames}}ExtraLink:deliveries,{{end}}
 			FirstMessage: {{printf "%q" .FirstDelivery}},
 			ReadAccess: {{if .Distributed}}"Use the read token issued for this service. Live flow searches activity across replicas."{{else}}"Open the local .env in this service folder and paste the value after PROTOFLOW_OPERATIONS_READ_TOKEN=. This key is for viewing message activity."{{end}},
 			ReplayAccess: {{if and .Distributed (eq .Operations "replay")}}"Review one entry with the separate replay token issued for this service."{{else if eq .Operations "replay"}}"To replay a message, use the separate PROTOFLOW_OPERATIONS_TOKEN value from your .env."{{else}}"Replay is disabled for this service."{{end}},
@@ -49,13 +63,41 @@ func Build(ctx context.Context, cfg *protoflow.Config, logger *slog.Logger, logi
 	if err != nil {
 		return nil, err
 	}
-	if err = handlers.RegisterAll(svc, logic); err != nil {
+	{{if .WithWorkflows}}
+ // The clock shares the same transaction, lease and inbox as other workers.
+ logic.Workflows,err=svc.RegisterWorkflows("{{.WorkflowScope}}")
+ if err!=nil{svc.Stop();return nil,err}
+ {{end}}
+ if err = handlers.RegisterAll(svc, logic); err != nil {
 		svc.Stop()
 		return nil, err
 	}
+ {{if and .Distributed (ne .Operations "off")}}
+ if cfg.WebUIEnabled&&logic.Deliveries!=nil {
+  if err=logic.Deliveries.RegisterOperations(svc);err!=nil{
+   svc.Stop()
+   return nil,err
+  }
+ }
+ {{end}}
 	logic.Producer = svc
 	return svc, nil
 }
+
+{{if and .Distributed (ne .Operations "off")}}
+func operatorLogin(settings *serviceconfig.Config)(*protoflow.OperationsOIDC,error){
+	c,err:=settings.OperationsLogin()
+	if err!=nil||c==nil{return nil,err}
+	login:=&protoflow.OperationsOIDC{
+		Service:c.Service,Origin:c.Origin,Issuer:c.Issuer,ClientID:c.ClientID,ClientSecret:c.ClientSecret,
+		GroupClaim:c.GroupClaim,Scopes:c.Scopes,RootCAs:c.RootCAs,
+	}
+	for _,g:=range c.Grants {
+		login.Grants=append(login.Grants,protoflow.OperationsGrant{Service:g.Service,Subject:g.Subject,Group:g.Group,Role:g.Role,Topics:g.Topics})
+	}
+	return login,nil
+}
+{{end}}
 
 // A cancelled request or interrupted worker should not create a poison
 // delivery. Let the transport apply its ordinary redelivery policy.

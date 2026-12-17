@@ -78,6 +78,9 @@ func CheckEvents(dir string, plan Files) error {
 		if !sameGeneratedText(f[AsyncAPIFile], plan[AsyncAPIFile]) {
 			return staleEvents()
 		}
+		if err := checkSubscriptions(plan[registry], f[registry]); err != nil {
+			return err
+		}
 		want, err := plan.registeredHandlers("")
 		if err != nil {
 			return err

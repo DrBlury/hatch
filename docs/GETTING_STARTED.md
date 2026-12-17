@@ -21,7 +21,7 @@ hatch integrations
 
 If a module download gets interrupted, Hatch can retry dependency resolution twice on recognized proxy and checksum-service connection errors. It keeps your Go proxy and verification settings. An invalid version, checksum mismatch or certificate error needs investigation. Use `--skip-tidy` to generate offline, then run `go mod tidy` yourself once the dependency source is ready.
 
-This guide uses the same Hatch version as the browser downloads. Check `hatch --version` if a teammate can open a project but your CLI reports an unknown field. Keep `hatch.yaml` intact and install the version above. A Go proxy may still have an older copy of `@main`.
+The hosted browser builder is published separately. Its download includes a matching CLI command. If a teammate can open a project but your CLI reports an unknown field, check `hatch --version`. Keep `hatch.yaml` intact and use the version that generated it. A Go proxy may still have an older copy of `@main`.
 
 If the shell cannot find Hatch, check `go env GOBIN`. If empty, add the `bin` directory under `go env GOPATH` to your `PATH`. From a source checkout, use `go install ./cmd/hatch`.
 
@@ -132,7 +132,7 @@ hatch try device.online --cloudevent --data '{"device":"lobby"}'
 
 For the [complete scan example](PROTOBUF.md), use `hatch init --from example:parcel-scans`. To add just its message and a handler, use `hatch add Scan --type proto --proto-type ParcelScan --consume scans.in`. For your own generated Protobuf code, pass a qualified type such as `--proto-type example.com/storefront/gen.Order`. The package must exist and implement the Protobuf Go API. Run `go mod tidy` after adding a new dependency. Protobuf handlers use Protobuf JSON. Pipe binary payloads to raw handlers on standard input. The local runner accepts up to 1 MiB.
 
-A generated subscription has one consumer per topic. Use a new topic for the next processing stage. Hatch rejects duplicate consumers, duplicate registration names and routing loops it can identify in the generated code. Keep the `logic.Expect` call when editing `handlers/registry.go` by hand.
+Use one consumer per ordinary topic and a new topic for the next processing stage. Shared and Kubernetes services can also [give each handler its own named copy](WORKFLOWS.md). Hatch rejects duplicate queue registrations, repeated handler names and routing loops it can identify in generated code. Keep the `logic.Expect` call when editing `handlers/registry.go` by hand.
 
 ## Work with stored records
 

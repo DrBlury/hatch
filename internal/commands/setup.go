@@ -55,7 +55,7 @@ func runtimeFlags(cmd *cobra.Command, opts *scaffold.SetupOptions) {
 	f.BoolVar(&opts.AutoPorts, "auto-ports", false, "Pick free local ports when defaults are busy")
 	f.StringArrayVar(&opts.Settings, "set", nil, "Change runtime settings, e.g. level=debug,retries=3,nats-ack-wait=1m (hatch config lists active settings)")
 	complete(cmd, "port", []string{"api=", "dashboard=", "metrics=", "broker=", "db=", "kv=", "smtp=", "mailpit=", "s3-api=", "s3=", "adminer=", "redis-commander=", "jaeger=", "otlp=", "prometheus=", "grafana="})
-	complete(cmd, "set", []string{"log=", "level=", "cors=", "poison-queue=", "retries=", "sql-max-deliver=", "retry-initial=", "retry-max=", "timeout=", "body-limit=", "interval=", "bind=", "metrics-bind=", "message-limit=", "nats-stream=", "nats-group=", "nats-ack-wait=", "nats-max-deliver=", "kafka-group=", "kafka-client=", "kafka-offset="})
+	complete(cmd, "set", []string{"log=", "level=", "cors=", "poison-queue=", "retries=", "sql-max-deliver=", "max-interruptions=", "retry-initial=", "retry-max=", "timeout=", "body-limit=", "interval=", "bind=", "metrics-bind=", "message-limit=", "nats-stream=", "nats-group=", "nats-ack-wait=", "nats-max-deliver=", "kafka-group=", "kafka-client=", "kafka-offset="})
 }
 
 func setupCmd() *cobra.Command {

@@ -45,7 +45,10 @@ func SourcePath(name string) bool {
 		".gitignore", ".pre-commit-config.yaml", "CONTRIBUTING.md", "Dockerfile", "README.md",
 		"CASE.md", "expected.json", "exercise.json", "docker-compose.yml", "go.mod", "main.go",
 		"taskfile.yml", Manifest, AsyncAPIFile, ParcelProtoFile, ParcelGoFile,
+		"internal/delivery/web/index.html", "internal/delivery/web/app.js",
+		"internal/delivery/web/app.css", "internal/delivery/web/hatch.svg",
 		"ops/nats.conf", "ops/prometheus.yml", "ops/grafana/overview.json",
+		"ops/queue-alerts.yml", "ops/queue-alerts.test.yml",
 		"ops/grafana/provisioning/dashboards/hatch.yml", "ops/grafana/provisioning/datasources/prometheus.yml":
 		return true
 	}

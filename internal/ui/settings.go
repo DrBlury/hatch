@@ -114,29 +114,30 @@ var portTitles = map[string]string{
 
 var settingTitles = map[string]string{
 	"cors": "Browser origins", "poison-queue": "Poison queue",
-	"message-limit": "HTTP event limit", "log": "Log format", "level": "Log level", "retries": "Handler retries", "sql-max-deliver": "SQL deliveries", "retry-initial": "First retry", "retry-max": "Max retry delay", "timeout": "API timeout", "body-limit": "Body limit (B)", "interval": "Simulator period",
+	"message-limit": "HTTP event limit", "log": "Log format", "level": "Log level", "retries": "Handler retries", "sql-max-deliver": "SQL deliveries", "max-interruptions": "Worker interruptions", "retry-initial": "First retry", "retry-max": "Max retry delay", "timeout": "API timeout", "body-limit": "Body limit (B)", "interval": "Simulator period",
 	"bind": "Listen address", "metrics-bind": "Metrics address", "kafka-offset": "Kafka offset", "nats-stream": "Stream name", "nats-group": "Consumer group", "nats-ack-wait": "Ack window", "nats-max-deliver": "Max deliveries", "kafka-group": "Kafka group", "kafka-client": "Kafka client",
 }
 
 var settingNotes = map[string]string{
-	"cors":             "Allow exact origins such as http://localhost:5173. Separate with spaces. Use off to disable.",
-	"poison-queue":     "Send failed messages here after retries. Use off to disable.",
-	"message-limit":    "Maximum size of a broker message in bytes, up to 64 MiB.",
-	"body-limit":       "Maximum HTTP body in bytes, up to 64 MiB.",
-	"retries":          "Extra handler attempts per delivery. Use 0 to disable middleware retries.",
-	"sql-max-deliver":  "1–16 SQL deliveries including the first. A successful poison forward ends delivery.",
-	"timeout":          "Maximum time for each HTTP request, such as 30s.",
-	"interval":         "Time between simulated events, such as 2s or 1m.",
-	"retry-initial":    "Delay before retrying an event, such as 500ms.",
-	"retry-max":        "Upper bound for exponential backoff, such as 12s.",
-	"nats-stream":      "JetStream namespace. Use a single name without spaces or dots.",
-	"nats-group":       "Workers with the same group share work. A separate group gets its own copy.",
-	"nats-ack-wait":    "Time allowed for processing before redelivery. Include retries in this window.",
-	"nats-max-deliver": "Maximum number of broker delivery attempts per message.",
-	"bind":             "Native listener. Leave on loopback to keep local endpoints private.",
-	"metrics-bind":     "Native Prometheus scrape address. Leave on loopback for local access.",
-	"kafka-group":      "Consumers in a group share Kafka partitions and committed offsets.",
-	"kafka-client":     "Identifier that appears in broker logs and metrics.",
+	"cors":              "Allow exact origins such as http://localhost:5173. Separate with spaces. Use off to disable.",
+	"poison-queue":      "Send failed messages here after retries. Use off to disable.",
+	"message-limit":     "Maximum size of a broker message in bytes, up to 64 MiB.",
+	"body-limit":        "Maximum HTTP body in bytes, up to 64 MiB.",
+	"retries":           "Extra handler attempts per delivery. Use 0 to disable middleware retries.",
+	"max-interruptions": "0 tracks lost leases. A positive threshold holds a repeatedly interrupted delivery until an operator releases it. Enable replay first.",
+	"sql-max-deliver":   "1–16 SQL deliveries including the first. A successful poison forward ends delivery.",
+	"timeout":           "Maximum time for each HTTP request, such as 30s.",
+	"interval":          "Time between simulated events, such as 2s or 1m.",
+	"retry-initial":     "Delay before retrying an event, such as 500ms.",
+	"retry-max":         "Upper bound for exponential backoff, such as 12s.",
+	"nats-stream":       "JetStream namespace. Use a single name without spaces or dots.",
+	"nats-group":        "Workers with the same group share work. A separate group gets its own copy.",
+	"nats-ack-wait":     "Time allowed for processing before redelivery. Include retries in this window.",
+	"nats-max-deliver":  "Maximum number of broker delivery attempts per message.",
+	"bind":              "Native listener. Leave on loopback to keep local endpoints private.",
+	"metrics-bind":      "Native Prometheus scrape address. Leave on loopback for local access.",
+	"kafka-group":       "Consumers in a group share Kafka partitions and committed offsets.",
+	"kafka-client":      "Identifier that appears in broker logs and metrics.",
 }
 
 func (m *wizard) environmentItems() []item {
@@ -164,7 +165,10 @@ func (m *wizard) environmentItems() []item {
 			label := map[string]string{"off": "Counts only", "read": "Read only", "replay": "Read + replay"}[p.Operations()]
 			hint := "Generate a read token for live flow. Select SQLite or PostgreSQL transport for replay."
 			if p.SQLTransport() {
-				hint = "Read follows events. Replay adds a second key and keeps failures in the SQL dead-letter queue."
+				hint = "Read follows events. Replay adds a separate key for reviewed retries."
+				if p.Distributed() {
+					hint = "Read follows events. Replay also lets operators release held work. Set Worker interruptions for optional holds."
+				}
 			}
 			add("operations", "Live flow", label, hint)
 		}
@@ -209,6 +213,9 @@ func (m *wizard) environmentItems() []item {
 	}
 	for _, opt := range p.Options() {
 		if opt.ID == "poison-queue" && (p.Distributed() || p.Operations() == "replay") {
+			continue
+		}
+		if opt.ID == "max-interruptions" && p.Operations() != "replay" {
 			continue
 		}
 		title := settingTitles[opt.ID]
@@ -266,6 +273,10 @@ func (m *wizard) setting(row item, dir int) error {
 			modes = append(modes, "replay")
 		}
 		p.Runtime.Operations = next(modes, p.Operations())
+		if p.Operations() != "replay" {
+			p.Runtime.Settings = maps.Clone(p.Runtime.Settings)
+			delete(p.Runtime.Settings, "max-interruptions")
+		}
 	case "auth":
 		if p.Bearer() {
 			p.Runtime.Auth = "none"
@@ -404,6 +415,9 @@ func (m *wizard) syncSettings() {
 		p.Runtime.Operations = ""
 	} else if !p.SQLTransport() && p.Operations() == "replay" {
 		p.Runtime.Operations = "read"
+	}
+	if !p.Distributed() || p.Operations() != "replay" {
+		delete(p.Runtime.Settings, "max-interruptions")
 	}
 	if !p.WithAPIWeaver {
 		p.Runtime.Auth = ""

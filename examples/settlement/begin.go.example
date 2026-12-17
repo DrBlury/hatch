@@ -1,0 +1,86 @@
+package handlers
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/drblury/protoflow"
+	"github.com/drblury/protoflow/transport/postgres"
+)
+
+type Payment struct {
+	Reference   string `json:"reference"`
+	Cents       uint32 `json:"cents"`
+	WaitSeconds uint32 `json:"wait_seconds"`
+}
+
+func (p *Payment) valid() bool {
+	return p != nil && strings.TrimSpace(p.Reference) != "" && len([]rune(p.Reference)) <= 64 && p.Cents > 0 && p.Cents <= 1000000 && p.WaitSeconds >= 5 && p.WaitSeconds <= 86400
+}
+
+func (p Payment) ID() string {
+	// Scope this key to the authenticated tenant in a multi-tenant service.
+	return fmt.Sprintf("payment-%x", sha256.Sum256([]byte(p.Reference)))
+}
+
+func RegisterBegin(svc *protoflow.Service, flow *protoflow.Workflows) error {
+	return protoflow.RegisterJSONHandler(svc, protoflow.JSONHandlerRegistration[*Payment, *Payment]{
+		Name: "begin", ConsumeQueue: "payments.start", PublishQueue: "payments.authorized",
+		Handler: func(ctx context.Context, evt protoflow.JSONMessageContext[*Payment]) ([]protoflow.JSONMessageOutput[*Payment], error) {
+			p := evt.Payload
+			if !p.valid() {
+				return nil, protoflow.ErrUnprocessable
+			}
+			if flow != nil {
+				ok, err := begin(ctx, flow, p)
+				if err != nil || !ok {
+					return nil, err
+				}
+			}
+			// The join, deadline and both subscriber copies commit together.
+			return []protoflow.JSONMessageOutput[*Payment]{{Message: p}}, nil
+		},
+	})
+}
+
+// Even a caller using another HTTP key cannot dispatch the same reference
+// twice. A conflicting amount is a business failure, visible in the DLQ.
+func begin(ctx context.Context, flow *protoflow.Workflows, p *Payment) (bool, error) {
+	tx, ok := postgres.Tx(ctx)
+	if !ok {
+		return false, errors.New("settlement requires the delivery transaction")
+	}
+	body, err := json.Marshal(p)
+	if err != nil {
+		return false, err
+	}
+	var n int
+	err = tx.QueryRowContext(ctx, `INSERT INTO hatch_records(collection,id,revision,data)
+ VALUES ('settlement_requests',$1,1,$2) ON CONFLICT DO NOTHING RETURNING 1`, p.ID(), body).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		var identical bool
+		if err = tx.QueryRowContext(ctx, "SELECT data=$2 FROM hatch_records WHERE collection='settlement_requests' AND id=$1", p.ID(), body).Scan(&identical); err != nil {
+			return false, err
+		}
+		if !identical {
+			return false, protoflow.ErrUnprocessable
+		}
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var deadline time.Time
+	if err = tx.QueryRowContext(ctx, "SELECT clock_timestamp() + $1 * INTERVAL '1 second'", int64(p.WaitSeconds)).Scan(&deadline); err != nil {
+		return false, err
+	}
+	_, err = flow.StartJoin(ctx, protoflow.JoinPlan{ID: p.ID(), Inputs: []string{"billing", "audit"}, Deadline: deadline,
+		OnComplete: "payments.ready", OnExpire: "payments.expired"})
+	return err == nil, err
+}

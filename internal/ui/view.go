@@ -291,34 +291,38 @@ func (m *wizard) subtitle() string {
 		return "Choose any row to edit it before confirming."
 	}
 	return map[step]string{
-		destination:  "Choose an environment. Only files are created unless you select local startup.",
-		recipient:    "An interrupted worker can send the same message again.",
-		traffic:      "Steady is a safe first choice. Queue scaling needs KEDA.",
-		profiles:     "Start with an orders API or press s for business scenarios.",
-		environment:  "Enter edits a setting. Use ← → to switch options.",
-		name:         "Choose a name for the new project directory.",
-		starter:      "Pick a starter or press s for business scenarios.",
-		module:       "Use the repository path or press Enter to use the service name.",
-		transport:    "How should handlers exchange messages?",
-		database:     "Where should receipts and HTTP collections live?",
-		keys:         "Choose a separate store for expiring keys.",
-		tools:        "Use Space to select any local tools you need.",
-		features:     "Customize the starter. Space turns a feature on or off.",
-		handlerName:  "Choose a Go identifier for the registration.",
-		kind:         "How should the handler read incoming data?",
-		consume:      "Which topics should trigger this handler?",
-		publish:      "List destinations in order, or leave empty to stop here.",
-		resourceName: "Name the record in singular form.",
-		route:        "Press Enter for the suggested collection path.",
-		fields:       "List the fields or press Enter to start with a title and status.",
-		change:       "Leave empty to skip change notifications.",
-		browse:       "Pick a starter or press s for business scenarios.",
-		recipes:      "Pick a complete recipe. Press / to find a stack or use case.",
-		discover:     "Pick an integration to start a new service with it enabled.",
-		receiptID:    "Use the ID or Location from your original submission.",
-		submissionID: "Optional. Match the receipt to the original POST.",
-		event:        "Choose a registered handler to run without a broker.",
-		stack:        "Choose a Docker Compose operation. Review before running.",
+		destination:     "Choose an environment. Only files are created unless you select local startup.",
+		recipient:       "An interrupted worker can send the same message again.",
+		recipientName:   "Use a logical name. Supply the actual URL and token on the worker.",
+		recipientAction: "Give this operation a stable ID. Enter uses post.",
+		recipientFields: "Map public fields as output=input.path. Empty sends the full JSON.",
+		recipientPolicy: "Choose the guarantees this API supports. If unsure, wait for review.",
+		traffic:         "Steady is a safe first choice. Queue scaling needs KEDA.",
+		profiles:        "Start with an orders API or press s for business scenarios.",
+		environment:     "Enter edits a setting. Use ← → to switch options.",
+		name:            "Choose a name for the new project directory.",
+		starter:         "Pick a starter or press s for business scenarios.",
+		module:          "Use the repository path or press Enter to use the service name.",
+		transport:       "How should handlers exchange messages?",
+		database:        "Where should receipts and HTTP collections live?",
+		keys:            "Choose a separate store for expiring keys.",
+		tools:           "Use Space to select any local tools you need.",
+		features:        "Customize the starter. Space turns a feature on or off.",
+		handlerName:     "Choose a Go identifier for the registration.",
+		kind:            "How should the handler read incoming data?",
+		consume:         "Which topics should trigger this handler?",
+		publish:         "List destinations in order, or leave empty to stop here.",
+		resourceName:    "Name the record in singular form.",
+		route:           "Press Enter for the suggested collection path.",
+		fields:          "List the fields or press Enter to start with a title and status.",
+		change:          "Leave empty to skip change notifications.",
+		browse:          "Pick a starter or press s for business scenarios.",
+		recipes:         "Pick a complete recipe. Press / to find a stack or use case.",
+		discover:        "Pick an integration to start a new service with it enabled.",
+		receiptID:       "Use the ID or Location from your original submission.",
+		submissionID:    "Optional. Match the receipt to the original POST.",
+		event:           "Choose a registered handler to run without a broker.",
+		stack:           "Choose a Docker Compose operation. Review before running.",
 	}[m.current()]
 }
 
@@ -337,8 +341,16 @@ func (m *wizard) contextNote() string {
 		return "Use letters, numbers, hyphens or underscores. Hatch never replaces an existing directory."
 	case module:
 		return "For a shared repository, try github.com/team/" + m.project.ProjectName
+	case recipientName:
+		return "Use 1–32 lowercase letters, digits and interior hyphens, starting with a letter. Reuse a name only to share its endpoint and credential."
+	case recipientAction:
+		return "For example, capture-v1. The recipient and action identify a delivery. Keep both stable across retries and releases."
+	case recipientFields:
+		return "For a generated resource, try id=record.id,sku=record.data.sku. A missing path stops delivery. Omit private fields."
 	case handlerName:
 		return "For example, OrderCreated or Dispatch. Hatch adds the Go file and registers it for you."
+	case subscription:
+		return "Leave blank for one shared queue. Give each independent consumer a name, like billing or audit, so one can retry while the other continues."
 	case consume:
 		return "Separate topics with commas. Each event runs independently, without waiting for the other inputs."
 	case publish:
@@ -567,6 +579,8 @@ func (m *wizard) list(w, h int) []string {
 			detail = strings.Join(m.handler.Inputs(), ", ") + " → " + m.handler.Name
 			if m.handler.Publish != "" {
 				detail += " → " + strings.Join(m.handler.Outputs(), ", ")
+			} else if m.handler.Recipient != "" {
+				detail += " → HTTPS · " + m.handler.Recipient + " · manual review requires replay access."
 			} else if m.handler.DeliverHTTP {
 				detail += " → HTTPS · set the worker URL and token after reviewing the payload."
 			}

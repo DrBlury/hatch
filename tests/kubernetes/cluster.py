@@ -53,6 +53,14 @@ class Lab:
         if result.returncode:
             # stdin can contain disposable passwords. Never log the input or a raw Secret.
             error = "" if quiet else result.stderr[-1600:] or result.stdout[-1600:]
+            if not quiet and args[1:3] == ("cluster", "preflight") and result.stdout.startswith("{"):
+                # Diagnostics are limited to known check IDs and numeric counts.
+                report = json.loads(result.stdout)
+                failed = [check["id"] for check in report.get("checks", [])
+                          if not check["ok"] and re.fullmatch(r"[a-zA-Z.]+", check["id"])]
+                required = int(report.get("required_connections", 0))
+                available = int(report.get("available_connections", 0))
+                error = f"checks {failed}, {required} connections required, {available} available"
             raise RuntimeError(f"{args[0]} {args[1]} exited {result.returncode} {error}")
         return result.stdout.strip()
 
@@ -82,18 +90,19 @@ class Lab:
         return self.kube("exec", "-i", "store", "--", "psql", "-v", "ON_ERROR_STOP=1",
                          "-AtXq", "-U", "postgres", "-d", database, data=sql + "\n", quiet=quiet)
 
-    def inputs(self, project, secret, updates, kind="service"):
+    def inputs(self, project, secret, updates, kind="service", recipient=None):
         """Exercise the same offline key generation and kubectl upload as the runbook."""
         file = self.root / (secret + ".env")
         hatch = str(self.root / "hatch")
-        self.run(hatch, "cluster", "--for", kind, "--init", file, cwd=project)
+        choice = ("--recipient", recipient) if recipient else ("--for", kind)
+        self.run(hatch, "cluster", *choice, "--init", file, cwd=project)
         assert file.stat().st_mode & 0o077 == 0
         lines = (s.split("=", 1) for s in file.read_text().splitlines() if s and not s.startswith("#"))
         values = dict(lines)
         assert set(updates) == {key for key, value in values.items() if not value}
         values.update(updates)
         file.write_text("".join(f"{key}={value}\n" for key, value in values.items()))
-        self.run(hatch, "cluster", "--for", kind, "--check", file, cwd=project, quiet=True)
+        self.run(hatch, "cluster", *choice, "--check", file, cwd=project, quiet=True)
         self.kube("create", "secret", "generic", secret, "--from-env-file=" + str(file), quiet=True)
         file.unlink()
         return values
@@ -114,32 +123,41 @@ class Lab:
         self.kube("create", "-f", str(HERE / "database.yaml"))
         self.kube("wait", "pod/store", "--for=condition=Ready", "--timeout=150s")
         db_password, scaler_password = secrets.token_hex(32), secrets.token_hex(32)
+        migration = secrets.token_hex(32)
         self.sql(f"""
           CREATE ROLE app LOGIN PASSWORD '{db_password}';
           CREATE ROLE scaler LOGIN PASSWORD '{scaler_password}';
-          ALTER DATABASE orders OWNER TO app;
+          CREATE ROLE orders_owner LOGIN PASSWORD '{migration}';
+          ALTER DATABASE orders OWNER TO orders_owner;
           ALTER ROLE app SET idle_in_transaction_session_timeout = '2min';
           ALTER ROLE app SET statement_timeout = '90s';
           ALTER ROLE app SET client_connection_check_interval = '100ms';
-          CREATE SCHEMA protoflow AUTHORIZATION app;
-          GRANT USAGE ON SCHEMA protoflow TO scaler;
         """, quiet=True)
         options = "store.recovery:5432/orders?sslmode=verify-full&sslrootcert=/etc/hatch/db/ca.crt"
         values = self.inputs(self.service, "hatch-service", {"DATABASE_URL": f"postgres://app:{db_password}@{options}"})
+        import preflight
+        preflight.migrate(self, self.service, "orders", "app", f"postgres://orders_owner:{migration}@{options}")
+        self.service_values = values
         self.token = self.tokens["shop"] = values["HATCH_API_TOKEN"]
         self.read_token = values["PROTOFLOW_OPERATIONS_READ_TOKEN"]
         self.replay_token = values["PROTOFLOW_OPERATIONS_TOKEN"]
         assert len({self.token, self.read_token, self.replay_token}) == 3
-        self.inputs(self.service, "hatch-scaler", {"KEDA_DATABASE_URL": f"postgres://scaler:{scaler_password}@{options}"},
+        self.scaler_values = self.inputs(self.service, "hatch-scaler", {"KEDA_DATABASE_URL": f"postgres://scaler:{scaler_password}@{options}"},
                     kind="scaler")
 
     def helm(self, mode="fixed", *, release="shop", chart=None, image=None, extra=()):
         repo, tag = (image or self.image).rsplit(":", 1)
+        extra = ("--set", "transactions.requireSchema=true", *extra)
         return self.run("helm", "upgrade", "--install", release, chart or self.chart, "-n", NS,
                         "--kube-context", self.context, "--wait", "--timeout=180s",
                         "--set-string", f"image.repository={repo},image.tag={tag}",
                         "--set", f"image.pullPolicy=Never,databaseCA=database-ca,worker.scaling.mode={mode}",
                         *extra, timeout=205)
+
+    def image_values(self, name="shop"):
+        image = self.image if name == "shop" else self.image + "-" + name
+        repository, tag = image.rsplit(":", 1)
+        return f"image:\n  repository: {repository}\n  tag: '{tag}'\n  pullPolicy: Never\n"
 
     def load_images(self, *images):
         self.guard()
@@ -162,7 +180,7 @@ class Lab:
                      "--output", archive, *images, timeout=300)
             self.run("kind", "load", "image-archive", archive, "--name", self.name, timeout=300)
 
-    def deploy_other(self, name):
+    def deploy_other(self, name, extra=()):
         """Use a separate database, principal, secret and image in this lab."""
         self.guard()
         if not re.fullmatch("[a-z]{3,16}", name):
@@ -174,16 +192,21 @@ class Lab:
         self.run("docker", "build", "-t", image, ".", cwd=cwd, timeout=900)
         self.load_images(image)
         password = secrets.token_hex(32)
+        migration = secrets.token_hex(32)
         self.sql(f"""
           CREATE ROLE {name} LOGIN PASSWORD '{password}';
-          CREATE DATABASE {name} OWNER {name};
+          CREATE ROLE {name}_owner LOGIN PASSWORD '{migration}';
+          CREATE DATABASE {name} OWNER {name}_owner;
           ALTER ROLE {name} SET client_connection_check_interval = '100ms';
         """, quiet=True)
         url = f"postgres://{name}:{password}@store.recovery:5432/{name}?sslmode=verify-full&sslrootcert=/etc/hatch/db/ca.crt"
+        import preflight
+        preflight.migrate(self, cwd, name, name, url.replace(f"{name}:{password}@", f"{name}_owner:{migration}@"))
         values = self.inputs(cwd, name, {"DATABASE_URL": url})
         self.tokens[name] = values["HATCH_API_TOKEN"]
         assert self.tokens[name] != self.token
-        self.helm(release=name, chart=cwd / "deploy/helm", image=image, extra=("--set", "existingSecret=" + name))
+        self.helm(release=name, chart=cwd / "deploy/helm", image=image, extra=("--set", "existingSecret=" + name, *extra))
+        return values
 
     # Each lab has fresh volumes, credentials, pods and application images.
     # Avoid pulling the identical PostgreSQL tag for each cluster of a run.
@@ -202,6 +225,8 @@ class Lab:
             raise RuntimeError("database image changed between clusters")
         self.load_images(DATABASE, self.image)
         self.database()
+        import preflight
+        self.preflight = preflight.verify(self)
         self.helm()
 
 

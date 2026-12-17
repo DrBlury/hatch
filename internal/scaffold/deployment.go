@@ -1,11 +1,14 @@
 package scaffold
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/drblury/hatch/internal/serviceconfig"
 )
 
 // Targets describe where the generated service will run. Development profiles
@@ -90,8 +93,37 @@ func (p *Project) ApplyTarget(id string) error {
 	return nil
 }
 
+// WorkflowScope is deterministic across pods and releases. Keep a
+// readable name for ordinary projects without truncating into a collision.
+func (p Project) WorkflowScope() string {
+	name := strings.ToLower(p.ProjectName)
+	if subscriptionName.MatchString(name) && name != "pfsub" {
+		return name
+	}
+	return fmt.Sprintf("service-%x", sha256.Sum256([]byte(p.ProjectName)))[:40]
+}
+
 func (p Project) SendsHTTP() bool {
-	return slices.ContainsFunc(p.Handlers, func(h Handler) bool { return h.DeliverHTTP })
+	return slices.ContainsFunc(p.Handlers, func(h Handler) bool { return h.SendsHTTP() })
+}
+
+func (p Project) RecipientPrefix(name string) string { return serviceconfig.RecipientPrefix(name) }
+
+func (p Project) LegacyDelivery() bool {
+	return slices.ContainsFunc(p.Handlers, func(h Handler) bool { return h.DeliverHTTP && h.Recipient == "" })
+}
+
+// Only named inputs add Secrets. Multiple routes to the same recipient
+// share the credential, with a different stable key per action and input.
+func (p Project) RecipientNames() []string {
+	var names []string
+	for _, h := range p.Handlers {
+		if h.Recipient != "" {
+			names = append(names, h.Recipient)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 func (p Project) validateTarget() error {
@@ -101,8 +133,24 @@ func (p Project) validateTarget() error {
 	if p.Scaling != "" && (!p.Kubernetes() || !slices.Contains(IDs(ScalingModes), p.Scaling)) {
 		return errors.New("use --scaling fixed, queue or idle with --target kubernetes")
 	}
+	if p.WithWorkflows && !p.Distributed() {
+		return errors.New("durable timers and joins require --target shared or kubernetes")
+	}
+	if err := p.validateSubscriptions(); err != nil {
+		return err
+	}
 	if p.SendsHTTP() && !p.Distributed() {
 		return errors.New("HTTPS delivery requires --target shared or kubernetes to preserve the same key across retries")
+	}
+	for _, h := range p.Handlers {
+		if h.SendsHTTP() || h.hasDeliveryOptions() {
+			if err := h.Validate(); err != nil {
+				return fmt.Errorf("handler %q: %w", h.Name, err)
+			}
+		}
+	}
+	if len(p.RecipientNames()) > 32 {
+		return errors.New("use at most 32 named recipients in one service")
 	}
 	if !p.Distributed() {
 		return nil
@@ -130,6 +178,9 @@ func (p Project) validateTarget() error {
 // without a local subscriber must not keep this deployment scaled up.
 func (p Project) ConsumerTopics() []string {
 	var topics []string
+	if p.WithWorkflows {
+		topics = append(topics, "pf.clock."+p.WorkflowScope())
+	}
 	if p.Template == "cache" {
 		topics = append(topics, "cache.put")
 	}
@@ -146,7 +197,7 @@ func (p Project) ConsumerTopics() []string {
 		topics = append(topics, p.ScenarioTopic())
 	}
 	for _, h := range p.Handlers {
-		topics = append(topics, h.Inputs()...)
+		topics = append(topics, h.DeliveryInputs()...)
 	}
 	slices.Sort(topics)
 	return slices.Compact(topics)

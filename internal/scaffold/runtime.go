@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -201,6 +202,9 @@ func (p Project) Options() []Setting {
 				deliveries = "4"
 			}
 			s = append(s, Setting{"sql-max-deliver", "PROTOFLOW_SQL_MAX_DELIVER", deliveries})
+			if p.Distributed() {
+				s = append(s, Setting{"max-interruptions", "PROTOFLOW_POSTGRES_MAX_INTERRUPTIONS", "0"})
+			}
 		}
 	case "kafka":
 		s = append(s, Setting{"kafka-client", "KAFKA_CLIENT_ID", p.ProjectName}, Setting{"kafka-group", "KAFKA_CONSUMER_GROUP", p.ProjectName}, Setting{"kafka-offset", "KAFKA_INITIAL_OFFSET", "oldest"})
@@ -373,6 +377,15 @@ func (p Project) validateSettings() error {
 			valid = slices.Contains(p.SettingChoices(o.ID), v)
 		case "kafka-client", "kafka-group", "nats-group", "nats-stream":
 			valid = brokerLabel.MatchString(v) && (o.ID != "nats-stream" || !strings.Contains(v, "."))
+		case "max-interruptions":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 || n > 1000000 {
+				return errors.New("max-interruptions must be an integer from 0 to 1000000. Use 0 to observe only")
+			}
+			if n > 0 && (p.Operations() != "replay" || !p.WebUIEnabled) {
+				return errors.New("a positive max-interruptions needs --operations replay so an operator can release held work")
+			}
+			valid = true
 		case "sql-max-deliver":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 || n > 16 {

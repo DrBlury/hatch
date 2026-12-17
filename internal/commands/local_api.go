@@ -111,6 +111,10 @@ func transactionalWrite(kv bool, scenario, method, path string) bool {
 }
 
 func (a *localAPI) callWithKey(ctx context.Context, method, path string, body io.Reader, match, key string) (localResponse, error) {
+	return a.callWithHeaders(ctx, method, path, body, match, key, nil)
+}
+
+func (a *localAPI) callWithHeaders(ctx context.Context, method, path string, body io.Reader, match, key string, headers map[string]string) (localResponse, error) {
 	var result localResponse
 	u, err := localPath(path)
 	if err != nil {
@@ -120,6 +124,9 @@ func (a *localAPI) callWithKey(ctx context.Context, method, path string, body io
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return result, err
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
 	}
 	scope := commandScope(a.commandBase, path)
 	if method == http.MethodPost && scope != "" {

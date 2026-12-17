@@ -17,10 +17,24 @@ func CheckPayloads(planned, actual *openapi3.T) error {
 		return fmt.Errorf("missing OpenAPI paths for payload comparison")
 	}
 	for _, route := range HTTPRoutes(planned) {
+		op := planned.Paths.Value(route.Path).GetOperation(route.Method)
+		if op.Extensions["x-hatch-contract"] != nil {
+			item := actual.Paths.Value(route.Path)
+			if item == nil || item.GetOperation(route.Method) == nil {
+				return fmt.Errorf("missing imported operation %s %s", route.Method, route.Path)
+			}
+			if len(item.Parameters) != 0 {
+				return fmt.Errorf("%s %s: move shared parameters into each imported operation in %s", route.Method, route.Path, Manifest)
+			}
+			if changed := contractDifference(op, item.GetOperation(route.Method)); changed != "" {
+				return fmt.Errorf("%s %s (%s) differs from its imported contract in %s at %s", route.Method, route.Path, route.OperationID, Manifest, changed)
+			}
+			continue
+		}
 		if route.Publishes == "" {
 			continue
 		}
-		want := planned.Paths.Value(route.Path).GetOperation(route.Method).RequestBody
+		want := op.RequestBody
 		if want == nil {
 			// A resource DELETE publishes the stored record, with no request body.
 			continue
@@ -36,6 +50,76 @@ func CheckPayloads(planned, actual *openapi3.T) error {
 		}
 	}
 	return nil
+}
+
+// Imported routes use the HTTP definition for input projection and reply
+// checks. Keep help text and example edits independent of those contracts.
+func contractDifference(want, got *openapi3.Operation) string {
+	for _, key := range []string{"x-hatch-contract", "x-hatch-status"} {
+		if !reflect.DeepEqual(want.Extensions[key], got.Extensions[key]) {
+			return key
+		}
+	}
+	if (want.RequestBody == nil) != (got.RequestBody == nil) {
+		return "requestBody"
+	}
+	if want.RequestBody != nil {
+		if field := payloadDifference(want.RequestBody, got.RequestBody); field != "" {
+			return field
+		}
+		if len(got.RequestBody.Value.Content) != 1 {
+			return "requestBody.content"
+		}
+	}
+	if len(want.Parameters) != len(got.Parameters) {
+		return "parameters"
+	}
+	for _, param := range want.Parameters {
+		expected := param.Value
+		actual := got.Parameters.GetByInAndName(expected.In, expected.Name)
+		if !equalParameter(expected, actual) {
+			return "parameters." + expected.In + "." + expected.Name
+		}
+	}
+	if got.Responses == nil || want.Responses.Len() != got.Responses.Len() {
+		return "responses"
+	}
+	for _, code := range slices.Sorted(maps.Keys(want.Responses.Map())) {
+		path := "responses." + code
+		ref := got.Responses.Value(code)
+		if ref == nil || ref.Value == nil {
+			return path
+		}
+		expected, actual := want.Responses.Value(code).Value, ref.Value
+		if len(expected.Content) != len(actual.Content) {
+			return path + ".content"
+		}
+		for media, rule := range expected.Content {
+			other := actual.Content[media]
+			if other == nil {
+				return path + ".content." + media
+			}
+			if changed := make(schemaPairs).difference(rule.Schema, other.Schema, path+".content."+media+".schema"); changed != "" {
+				return changed
+			}
+		}
+		if len(expected.Headers) != len(actual.Headers) {
+			return path + ".headers"
+		}
+		for _, name := range slices.Sorted(maps.Keys(expected.Headers)) {
+			header := actual.Headers[name]
+			if header == nil || header.Value == nil || !equalParameter(&expected.Headers[name].Value.Parameter, &header.Value.Parameter) {
+				return path + ".headers." + name
+			}
+		}
+	}
+	return ""
+}
+
+func equalParameter(want, got *openapi3.Parameter) bool {
+	return got != nil && got.Required == want.Required && got.Style == want.Style && reflect.DeepEqual(got.Explode, want.Explode) &&
+		got.AllowEmptyValue == want.AllowEmptyValue && got.AllowReserved == want.AllowReserved && len(got.Content) == 0 &&
+		make(schemaPairs).difference(want.Schema, got.Schema, "schema") == ""
 }
 
 func payloadDifference(want, got *openapi3.RequestBodyRef) string {

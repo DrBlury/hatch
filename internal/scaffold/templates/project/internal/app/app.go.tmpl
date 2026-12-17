@@ -15,6 +15,7 @@ import (
 	{{if .WithDatabase}}
 	"{{.Module}}/internal/database"
 	{{end}}
+ {{if .Distributed}}"{{.Module}}/internal/delivery"{{end}}
 	"{{.Module}}/internal/events"
 	{{if .HasKV}}
 	"{{.Module}}/internal/kv"
@@ -45,12 +46,16 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 	var store usecase.Store
 	var outbox protoflow.OutboxStore
 	{{if .SQL}}
-	db, err := database.Open(ctx, cfg.DatabaseURL{{if .Distributed}},cfg.AppPool{{end}})
+	db, err := database.Open(ctx, cfg.DatabaseURL{{if .Distributed}},cfg.AppPool,cfg.RequireSchema{{end}})
 	if err != nil {
 		return err
 	}
 	defer func() { result = errors.Join(result, db.Close()) }()
-	{{if .Distributed}}store=db{{else}}store, outbox = db, db{{end}}
+	{{if .Distributed}}store=db
+ // The application and queue were verified together before serving.
+ cfg.Protoflow.PostgresRequireSchema=true
+ cfg.Protoflow.PostgresMaxInterruptions=cfg.MaxInterruptions
+ {{else}}store, outbox = db, db{{end}}
 	logger.Info("Application storage ready", "database", cfg.DB)
 	{{else if .Mongo}}
 	if cfg.MongoURL != "" {
@@ -67,12 +72,13 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
 	logic := usecase.NewAppLogic(store)
  {{if .Distributed}}
  logic.Role=cfg.Role
+ logic.Deliveries=delivery.NewManager(db.DB,cfg.Role)
  logic.Instance=cfg.Value("POD_NAME","")
  {{end}}
  {{if .Scenario}}
  logic.Commands,err=journal.Open[domain.Command,domain.State](ctx,db.DB,journal.Config{
   Dialect: journal.{{if .PQ}}Postgres{{else}}SQLite{{end}},Topic:"{{.ScenarioTopic}}",
-  {{if .Distributed}}PostgresTransactions:true,PostgresTimeouts:cfg.Protoflow.PostgresTimeouts,{{end}}
+  {{if .Distributed}}PostgresTransactions:true,RequireSchema:true,PostgresTimeouts:cfg.Protoflow.PostgresTimeouts,{{end}}
   OnError: func(error){logger.Warn("Command delivery deferred. Check the broker, database and pending operations.")},
  })
  if err!=nil{return err}
@@ -114,10 +120,14 @@ func Run(parent context.Context, cfg *serviceconfig.Config, info Info) (result e
  {{end}}
  {{end}}
  {{if .Distributed}}
- // Use port forwarding for the dashboard. The application listener is already bound.
- if cfg.Value("HATCH_IN_CLUSTER","")=="1"{cfg.Protoflow.HTTPBindHost="127.0.0.1"}
+ // Only expose the operator listener behind an explicitly selected OIDC
+ // proxy. The business API already owns its own listener.
+ if cfg.Value("HATCH_IN_CLUSTER","")=="1"{
+  cfg.Protoflow.HTTPBindHost="127.0.0.1"
+  if cfg.OperationsProxy { cfg.Protoflow.HTTPBindHost="0.0.0.0" }
+ }
  {{end}}
- service, err := events.Build(ctx, &cfg.Protoflow, logger, logic, outbox)
+ service, err := events.Build(ctx, {{if and .Distributed (ne .Operations "off")}}cfg{{else}}&cfg.Protoflow{{end}}, logger, logic, outbox)
 	if err != nil {
 		{{if .WithAPIWeaver}}
 		// Serve takes ownership of the listener only after a successful build.

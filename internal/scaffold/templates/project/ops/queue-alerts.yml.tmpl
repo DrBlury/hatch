@@ -1,0 +1,29 @@
+# Load once in the Prometheus instance monitoring this service.
+# Attach a service label to each scrape. Keep clusters and namespaces
+# distinct. Every replica can report the same rows, so never sum the pods.
+groups:
+  - name: hatch-{{.ProjectName}}-queue
+    rules:
+      - alert: HatchRepeatedWorkerLoss
+        expr: max by (service, namespace, cluster, environment) (protoflow_postgres_max_consecutive_interruptions{service="{{.ProjectName}}"}) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: Three or more consecutive leases expired on one delivery
+          description: Check worker restarts and database access. Inspect the affected topic in Protoflow before pausing a delivery.
+      - alert: HatchDeliveryHeld
+        expr: max by (service, namespace, cluster, environment) (protoflow_postgres_held_deliveries{service="{{.ProjectName}}"}) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: A delivery is waiting for review
+          description: Reconcile any remote effect, repair the cause and release the original message in Protoflow.
+      - alert: HatchQueueInspectionFailed
+        expr: max by (service, namespace, cluster, environment) (protoflow_postgres_interruption_query_success{service="{{.ProjectName}}"}) == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: No reporting replica can read interrupted deliveries
+          description: Check pool saturation, read grants and database latency. Monitor missing scrape targets separately.

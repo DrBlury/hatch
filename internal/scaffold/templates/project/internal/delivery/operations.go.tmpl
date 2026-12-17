@@ -1,0 +1,162 @@
+package delivery
+
+import (
+ "context"
+ "database/sql"
+ "encoding/json"
+ "errors"
+ "io"
+ "mime"
+ "net/http"
+ "net/url"
+ "strconv"
+
+ "{{.Module}}/internal/serviceconfig"
+ "github.com/drblury/protoflow"
+ "github.com/lib/pq"
+)
+
+// Use the same authenticated, private listener as the Protoflow console.
+// Access to one topic never implies access to another.
+func(m *Manager)RegisterOperations(svc *protoflow.Service)error{
+ if m==nil||len(m.routes)==0{return nil}
+ if err:=registerReviewConsole(svc,m);err!=nil{return err}
+ const root="/api/hatch/deliveries/{topic}"
+ if err:=svc.RegisterOperation("GET",root,m.operation);err!=nil{return err}
+ if err:=svc.RegisterOperation("GET",root+"/{id}",m.operation);err!=nil{return err}
+ return svc.RegisterOperation("POST",root+"/{id}/review",m.operation)
+}
+
+func(m *Manager)operation(w http.ResponseWriter,r *http.Request){
+ w.Header().Set("Cache-Control","no-store")
+ topic,id:=r.PathValue("topic"),r.PathValue("id")
+ identity,ok:=protoflow.OperationAccess(r.Context())
+ if !ok||!identity.CanRead(topic)||r.Method=="POST"&&!identity.CanReplay(topic){
+  http.Error(w,"forbidden",http.StatusForbidden)
+  return
+ }
+ if m.routes[topic]==nil||id!=""&&!serviceconfig.DeliveryID(id){
+  http.Error(w,"unknown delivery",http.StatusNotFound)
+  return
+ }
+ if id!=""&&r.URL.RawQuery!=""{http.Error(w,"unexpected query",http.StatusBadRequest);return}
+ var status int
+ var result any
+ switch {
+ case r.Method=="POST"&&id!="":
+  review,ok:=readReview(w,r)
+  if !ok{return}
+  result,status=m.review(r.Context(),topic,id,review,reviewer{identity.Actor,identity.Issuer,identity.Service,review.Ticket})
+ case r.Method=="GET"&&id!="":
+  result,status=m.detail(r.Context(),topic,id)
+ case r.Method=="GET":
+  result,status=m.list(r.Context(),topic,r.URL.RawQuery)
+ default:
+  status=http.StatusMethodNotAllowed
+ }
+ if status!=http.StatusOK{http.Error(w,http.StatusText(status),status);return}
+ w.Header().Set("Content-Type","application/json")
+ _=json.NewEncoder(w).Encode(result)
+}
+
+func readReview(w http.ResponseWriter,r *http.Request)(serviceconfig.DeliveryReview,bool){
+ var review serviceconfig.DeliveryReview
+ ct,_,err:=mime.ParseMediaType(r.Header.Get("Content-Type"))
+ if err!=nil||ct!="application/json"||r.ContentLength>2048{
+  http.Error(w,"expected a short JSON review",http.StatusBadRequest)
+  return review,false
+ }
+ data,err:=io.ReadAll(http.MaxBytesReader(w,r.Body,2048))
+ fields:=stringFields(data)
+ review=serviceconfig.DeliveryReview{Revision:fields["revision"],Action:fields["action"],Ticket:fields["ticket"]}
+ if err!=nil||!review.Valid(){
+  http.Error(w,"check action, revision and ticket",http.StatusBadRequest)
+  return review,false
+ }
+ return review,true
+}
+
+func(m *Manager)list(ctx context.Context,topic,query string)(serviceconfig.DeliveryPage,int){
+ page:=serviceconfig.DeliveryPage{Topic:topic,Items:[]serviceconfig.DeliveryRecord{}}
+ q,err:=url.ParseQuery(query)
+ if err!=nil{return page,400}
+ limit,offset:=20,0
+ for name,values:=range q{
+  if len(values)!=1{return page,400}
+  switch name{
+  case "limit":
+   limit,err=strconv.Atoi(values[0])
+   if err!=nil||limit<1||limit>100{return page,400}
+  case "offset":
+   offset,err=strconv.Atoi(values[0])
+   if err!=nil||offset<0||offset>1_000_000{return page,400}
+  case "waiting":
+   if values[0]!="true"&&values[0]!="false"{return page,400}
+  case "correlation_sha256":
+   if !serviceconfig.DeliveryID(values[0]){return page,400}
+  default:return page,400
+  }
+ }
+ // Keep each indexed predicate visible even with a generic prepared plan.
+ statement:="SELECT "+recordCols+" FROM hatch_deliveries WHERE topic=$1"
+ args:=[]any{topic,limit,offset}
+ if q.Get("waiting")=="true"{statement+=" AND state<>'accepted'"}
+ if digest:=q.Get("correlation_sha256");digest!=""{
+  statement+=" AND correlation_sha256=$4"
+  args=append(args,digest)
+ }
+ rows,err:=m.db.QueryContext(ctx,statement+" ORDER BY updated_at DESC,id LIMIT $2 OFFSET $3",args...)
+ if err!=nil{return page,503}
+ defer func(){_=rows.Close()}()
+ for rows.Next(){
+  item,_,err:=readRecord(rows)
+  if err!=nil{return page,503}
+  page.Items=append(page.Items,item)
+ }
+ if rows.Err()!=nil{return page,503}
+ return page,200
+}
+
+func(m *Manager)detail(ctx context.Context,topic,id string)(serviceconfig.DeliveryDetail,int){
+ var detail serviceconfig.DeliveryDetail
+ tx,err:=m.db.BeginTx(ctx,&sql.TxOptions{ReadOnly:true,Isolation:sql.LevelRepeatableRead})
+ if err!=nil{return detail,503}
+ defer func(){_=tx.Rollback()}()
+ detail.Record,_,err=readRecord(tx.QueryRowContext(ctx,"SELECT "+recordCols+" FROM hatch_deliveries WHERE topic=$1 AND id=$2",topic,id))
+ if errors.Is(err,sql.ErrNoRows){return detail,404}
+ if err!=nil{return detail,503}
+ rows,err:=tx.QueryContext(ctx,`SELECT event,state,attempts,http_status,at,ticket
+ FROM hatch_delivery_events WHERE delivery_id=$1 ORDER BY sequence DESC LIMIT 100`,id)
+ if err!=nil{return detail,503}
+ defer func(){_=rows.Close()}()
+ for rows.Next(){
+  var ev serviceconfig.DeliveryEvent
+  if rows.Scan(&ev.Event,&ev.State,&ev.Attempts,&ev.HTTP,&ev.At,&ev.Ticket)!=nil{return detail,503}
+  if !ev.Valid(){return detail,503}
+  detail.History=append(detail.History,ev)
+ }
+ if rows.Err()!=nil||len(detail.History)==0{return detail,503}
+ return detail,200
+}
+
+// A reviewed action updates the intent and immutable history in one commit.
+// It never calls a recipient and never moves a dead letter. Retain the source
+// message and review it separately if it has already exhausted SQL retries.
+func(m *Manager)review(ctx context.Context,topic,id string,review serviceconfig.DeliveryReview,who reviewer)(serviceconfig.DeliveryRecord,int){
+ var empty serviceconfig.DeliveryRecord
+ if !review.Valid()||who.actor==""||review.Ticket!=who.ticket{return empty,400}
+ tx,err:=beginLedger(ctx,m.db)
+ if err!=nil{return empty,503}
+ defer func(){_=tx.Rollback()}()
+ rec,_,err:=lockRecord(ctx,tx,topic,id)
+ if errors.Is(err,sql.ErrNoRows){return empty,404}
+ var problem *pq.Error
+ if errors.As(err,&problem)&&problem.Code=="55P03"{return empty,409}
+ if err!=nil{return empty,503}
+ if rec.Revision!=review.Revision{return empty,412}
+ if rec.State=="accepted"||rec.State=="approved"&&review.Action!="confirm"{return empty,409}
+ state,event:="accepted","confirmed"
+ if review.Action=="retry"{state,event="approved","retry_approved"}
+ if transition(ctx,tx,&rec,state,event,rec.HTTP,who)!=nil||tx.Commit()!=nil{return empty,503}
+ return rec,200
+}

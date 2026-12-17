@@ -4,12 +4,14 @@ from __future__ import annotations
 import ipaddress
 import json
 import secrets
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
 from client import Client, apis, forward, pods, ready_pods
 from cluster import HERE, ephemeral, until
 from outages import identifiers
 from proof import ledger_entry
+from preflight import credentials
 
 
 def replica(lab, sql):
@@ -82,6 +84,22 @@ def attach(lab):
     until("synchronous replica", lambda: lab.sql(query) == "streaming|sync|t")
     assert lab.sql("SHOW synchronous_commit") == "remote_apply"
     print("Synchronous TLS replication ready on a different node and volume", flush=True)
+
+
+def reject_standby(lab):
+    """Use the app login through a real TLS connection before cutover."""
+    lab.guard()
+    with credentials(lab, "health", lab.service_values) as service, forward(lab, "pod/standby", 5432) as port:
+        args = [str(lab.root / "hatch"), "cluster", "preflight", "--database-only", "--json",
+                "--service-file", service, "--via", f"127.0.0.1:{port}", "--ca", str(lab.root / "ca.crt")]
+        check = subprocess.run(args, cwd=lab.service, env=lab.env, text=True, capture_output=True, timeout=60)
+        assert check.returncode != 0
+        assert all(value not in check.stdout + check.stderr for value in lab.service_values.values())
+        report = json.loads(check.stdout)
+        checks = {row["id"]: row["ok"] for row in report["checks"]}
+        assert checks["database.tls"] and checks["database.schema"]
+        assert not report["ready"] and not checks["database.writer"]
+    print("Preflight recognized the physical standby and refused a writer rollout", flush=True)
 
 
 def barriers(lab):
@@ -196,6 +214,7 @@ def exercise():
         lab.prepare()
         lab.kube("uncordon", lab.worker_node)
         attach(lab)
+        reject_standby(lab)
         barriers(lab)
         orders = [{"sku": "committed", "quantity": 3, "unit_price_cents": 540},
                   {"sku": "in-flight", "quantity": 2, "unit_price_cents": 300},
@@ -213,7 +232,7 @@ def exercise():
             "admission|1|4|1820\ncommitted|1|3|1620\nin-flight|1|2|600")
         assert replica(lab, """SELECT bool_and(s.ssl) FROM pg_stat_activity a JOIN pg_stat_ssl s USING(pid)
                               WHERE a.usename='app'""") == "t"
-        return dict(nodes=2, separate_volumes=True, synchronous_commit="remote_apply", repl_tls=True,
+        return dict(nodes=2, separate_volumes=True, standby_rejected=True, synchronous_commit="remote_apply", repl_tls=True,
                     old_primary_absent_before_promotion=True, app_restarts=0, interrupted_post_status=503,
                     standby_write_status=503, unready_on_standby=5, replayed_admissions=2, orders=3, receipts=3,
                     units=9, cents=4040, duplicate_effects=0,

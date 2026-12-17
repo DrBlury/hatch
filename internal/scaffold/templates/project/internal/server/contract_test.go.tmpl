@@ -1,0 +1,27 @@
+package server
+
+import (
+ "net/http"
+ "net/http/httptest"
+ "testing"
+)
+
+func TestDeclaredHeadersAffectTheWriteIdentity(t *testing.T){
+ mux:=http.NewServeMux()
+ {{range .Endpoints}}{{if .Contract}}
+ mux.HandleFunc({{printf "%q" .RoutePattern}},func(http.ResponseWriter,*http.Request){})
+ {{end}}{{end}}
+ {{range .RouteExamples}}
+ t.Run({{printf "%q" .Operation}},func(t *testing.T){
+  req:=httptest.NewRequest({{printf "%q" .Method}},{{printf "%q" .Path}},nil)
+  original:=fingerprint(req,nil,mux)
+  req.Header.Set("X-Request-ID","retry")
+  if string(original)!=string(fingerprint(req,nil,mux)){t.Fatal("request ID changed the write identity")}
+  {{range $name,$value:=.Headers}}
+  req.Header.Set({{printf "%q" $name}},{{printf "%q" $value}})
+  if string(original)==string(fingerprint(req,nil,mux)){t.Fatal("missing header from request identity")}
+  req.Header.Del({{printf "%q" $name}})
+  {{end}}
+ })
+ {{end}}
+}

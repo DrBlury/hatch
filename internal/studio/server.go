@@ -71,7 +71,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/", "/studio.css", "/studio.js", "/handoff.js", "/compare.js", "/compare.css", "/hatch.svg",
-		"/visuals.js", "/deployment.js", "/onboarding.js", "/onboarding.css", "/blueprint.js", "/js-yaml.js":
+		"/visuals.js", "/deployment.js", "/onboarding.js", "/onboarding.css", "/blueprint.js", "/api-import.js", "/route-picker.js", "/js-yaml.js":
 		s.asset(w, r)
 		return
 	case "/api/catalog", "/api/preview", "/api/apply", "/api/import", "/api/bundle", "/api/compare":

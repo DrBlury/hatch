@@ -9,14 +9,57 @@
 {{- fail "Add a handler before enabling queue-based scaling" -}}
 {{- end -}}
 {{- if not $roles -}}{{ fail "Run hatch add First --type json --consume events.in before deploying" }}{{- end -}}
+[[if ne .Operations "replay"]]
+{{- if gt (int .Values.worker.maxInterruptions) 0 -}}{{ fail "worker.maxInterruptions requires a service with replay access to release held work" }}{{- end -}}
+[[end]]
 {{- $recipient := default (include "hatch.delivery" .) .Values.worker.deliverySecret -}}
 {{- if and .Values.worker.deliveryCA (not $recipient) -}}{{ fail "Set worker.deliverySecret before worker.deliveryCA" }}{{- end -}}
 {{- if and $recipient (not (has "worker" $roles)) -}}{{ fail "A delivery needs a registered worker" }}{{- end -}}
+{{- $names := compact (splitList "," (include "hatch.recipients" .)) -}}
+{{- $named := dict -}}
+{{- $roots := dict -}}
+{{- $used := dict .Values.existingSecret true -}}
+{{- /* Reserve the scaler credential even during an initial fixed rollout. */ -}}
+{{- $secrets := list .Values.api.tlsSecret $recipient .Values.worker.scaling.existingSecret -}}
+{{- range $ref := .Values.imagePullSecrets -}}
+  {{- $secrets = append $secrets $ref.name -}}
+{{- end -}}
+{{- range $secret := compact $secrets -}}
+  {{- if hasKey $used $secret -}}{{ fail "Use separate Secrets for the application, TLS, delivery, image pulls and KEDA" }}{{- end -}}
+  {{- $_ := set $used $secret true -}}
+{{- end -}}
+{{- $sso := .Values.operations.oidc -}}
+[[- if eq .Operations "off"]]
+{{- if $sso.enabled -}}{{ fail "Regenerate this service with --operations read or replay to enable OIDC" }}{{- end -}}
+[[- end]]
+{{- if and (not $sso.enabled) (or $sso.ca $sso.proxyNamespace $sso.proxyName) -}}{{ fail "Enable operations.oidc before supplying its CA or proxy" }}{{- end -}}
+{{- if ne (empty $sso.proxyNamespace) (empty $sso.proxyName) -}}{{ fail "Set both operations.oidc.proxyNamespace and operations.oidc.proxyName for a trusted console proxy" }}{{- end -}}
+{{- if and $sso.proxyNamespace (not .Values.networkPolicy.enabled) -}}{{ fail "Enable networkPolicy before routing the operator console to a proxy" }}{{- end -}}
+{{- if $sso.enabled -}}
+  {{- if hasKey $used $sso.existingSecret -}}{{ fail "Use a separate Secret for OIDC" }}{{- end -}}
+  {{- $_ := set $used $sso.existingSecret true -}}
+{{- end -}}
+{{- $overrides := default dict .Values.worker.recipients -}}
+{{- range $name, $_ := $overrides -}}
+  {{- if not (has $name $names) -}}{{ fail (printf "Unknown recipient %q. Check the registered handlers" $name) }}{{- end -}}
+{{- end -}}
+{{- range $name := $names -}}
+  {{- $config := default dict (index $overrides $name) -}}
+  {{- $secret := default (printf "hatch-recipient-%s" $name) $config.secret -}}
+  {{- if hasKey $used $secret -}}{{ fail "Use a separate Secret per named recipient" }}{{- end -}}
+  {{- $_ := set $used $secret true -}}
+  {{- $_ := set $named $name $secret -}}
+  {{- if $config.ca -}}{{- $_ := set $roots $name $config.ca -}}{{- end -}}
+{{- end -}}
 {{- range $role := $roles }}
 {{- $config := index $.Values $role -}}
 {{- $api := eq $role "api" -}}
+{{- $console := [[if .WithAPIWeaver]]$api[[else]]true[[end]] -}}
+{{- $oidc := and $console $sso.enabled -}}
+{{- $proxy := and $oidc $sso.proxyNamespace -}}
 {{- $delivery := and (not $api) $recipient -}}
 {{- $trust := and $delivery $.Values.worker.deliveryCA -}}
+{{- $namedTrust := and (not $api) $roots -}}
 {{- $tls := and $api $.Values.api.tlsSecret -}}
 {{- $static := or $api (eq $.Values.worker.scaling.mode "fixed") -}}
 {{- $labels := include "hatch.labels" (dict "root" $ "role" $role) }}
@@ -48,7 +91,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
-        {{- if $tls }}
+        {{- if or $tls $oidc }}
         fsGroup: 65532
         {{- end }}
         seccompProfile: { type: RuntimeDefault }
@@ -66,8 +109,24 @@ spec:
       {{- with $.Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if or $tls $trust $.Values.databaseCA }}
+      {{- if or $tls $oidc $trust $namedTrust $.Values.databaseCA }}
       volumes:
+        {{- if $oidc }}
+        - name: operator-login
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: {{ $sso.existingSecret | quote }}
+                  items:
+                    - { key: HATCH_OIDC_CONFIG, path: config.json }
+                    - { key: HATCH_OIDC_CLIENT_SECRET, path: client-secret }
+              {{- with $sso.ca }}
+              - configMap:
+                  name: {{ . | quote }}
+                  items: [{ key: ca.crt, path: ca.crt }]
+              {{- end }}
+        {{- end }}
         {{- if $tls }}
         - name: api-tls
           secret:
@@ -82,6 +141,14 @@ spec:
           configMap:
             name: {{ $trust | quote }}
             items: [{ key: ca.crt, path: ca.crt }]
+        {{- end }}
+        {{- if not $api }}
+        {{- range $name, $ca := $roots }}
+        - name: recipient-{{ $name }}
+          configMap:
+            name: {{ $ca | quote }}
+            items: [{ key: ca.crt, path: ca.crt }]
+        {{- end }}
         {{- end }}
         {{- with $.Values.databaseCA }}
         - name: database-ca
@@ -98,13 +165,21 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: ["ALL"] }
-          {{- if or $tls $trust $.Values.databaseCA }}
+          {{- if or $tls $oidc $trust $namedTrust $.Values.databaseCA }}
           volumeMounts:
+            {{- if $oidc }}
+            - { name: operator-login, mountPath: /etc/hatch/oidc, readOnly: true }
+            {{- end }}
             {{- if $tls }}
             - { name: api-tls, mountPath: /etc/hatch/api, readOnly: true }
             {{- end }}
             {{- if $trust }}
             - { name: delivery-ca, mountPath: /etc/hatch/delivery, readOnly: true }
+            {{- end }}
+            {{- if not $api }}
+            {{- range $name, $_ := $roots }}
+            - { name: recipient-{{ $name }}, mountPath: /etc/hatch/recipients/{{ $name }}, readOnly: true }
+            {{- end }}
             {{- end }}
             {{- if $.Values.databaseCA }}
             - { name: database-ca, mountPath: /etc/hatch/db, readOnly: true }
@@ -114,6 +189,21 @@ spec:
           env:
             - { name: HATCH_IN_CLUSTER, value: "1" }
             - { name: HATCH_ROLE, value: {{ $role | quote }} }
+            {{- if $oidc }}
+            - { name: HATCH_OIDC_CONFIG_FILE, value: /etc/hatch/oidc/config.json }
+            - { name: HATCH_OIDC_CLIENT_SECRET_FILE, value: /etc/hatch/oidc/client-secret }
+            {{- if $sso.ca }}
+            - { name: HATCH_OIDC_CA_FILE, value: /etc/hatch/oidc/ca.crt }
+            {{- end }}
+            {{- if $proxy }}
+            - { name: HATCH_OIDC_PROXY, value: "1" }
+            {{- end }}
+            {{- end }}
+            [[- if ne .Operations "off"]]
+            {{- if not $console }}
+            - { name: WEBUI_ENABLED, value: "false" }
+            {{- end }}
+            [[- end]]
             - name: POD_NAME
               valueFrom:
                 fieldRef: { fieldPath: metadata.name }
@@ -128,7 +218,23 @@ spec:
             - { name: HATCH_DELIVERY_CA_FILE, value: /etc/hatch/delivery/ca.crt }
             {{- end }}
             {{- end }}
+            {{- if not $api }}
+            {{- range $name, $secret := $named }}
+            {{- $prefix := printf "HATCH_DELIVERY_%s" ($name | replace "-" "_" | upper) }}
+            - name: {{ $prefix }}_URL
+              valueFrom:
+                secretKeyRef: { name: {{ $secret | quote }}, key: {{ $prefix }}_URL }
+            - name: {{ $prefix }}_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ $secret | quote }}, key: {{ $prefix }}_TOKEN }
+            {{- if hasKey $roots $name }}
+            - { name: {{ $prefix }}_CA_FILE, value: /etc/hatch/recipients/{{ $name }}/ca.crt }
+            {{- end }}
+            {{- end }}
+            {{- end }}
             - { name: LOGGER, value: "json" }
+            - { name: HATCH_REQUIRE_SCHEMA, value: {{ ternary "1" "0" $.Values.transactions.requireSchema | quote }} }
+            - { name: PROTOFLOW_POSTGRES_MAX_INTERRUPTIONS, value: {{ $.Values.worker.maxInterruptions | quote }} }
             - { name: HATCH_DB_MAX_OPEN, value: {{ $.Values.connections.application | quote }} }
             - { name: PROTOFLOW_POSTGRES_MAX_OPEN, value: {{ $.Values.connections.queue | quote }} }
             - { name: PROTOFLOW_POSTGRES_STATEMENT_SECONDS, value: {{ $.Values.transactions.statementSeconds | quote }} }
@@ -149,9 +255,11 @@ spec:
             - { name: APP_SERVER_TIMEOUT, value: "[[.Setting "timeout"]]" }
             - { name: APP_SERVER_BODY_LIMIT, value: "[[.Setting "body-limit"]]" }
             [[- if eq .Operations "replay"]]
+            {{- if not $oidc }}
             - name: PROTOFLOW_OPERATIONS_TOKEN
               valueFrom:
                 secretKeyRef: { name: {{ $.Values.existingSecret | quote }}, key: PROTOFLOW_OPERATIONS_TOKEN }
+            {{- end }}
             [[- end]]
             - name: HATCH_API_TOKEN
               valueFrom:
@@ -159,11 +267,20 @@ spec:
             {{- end }}
             [[- end]]
             [[- range .ClusterSecretKeys]]
+            [[- if or (eq . "PROTOFLOW_OPERATIONS_READ_TOKEN") (eq . "PROTOFLOW_OPERATIONS_TOKEN")]]
+            {{- if and $console (not $oidc) }}
+            [[- end]]
             - name: [[.]]
               valueFrom:
                 secretKeyRef: { name: {{ $.Values.existingSecret | quote }}, key: [[.]] }
+            [[- if or (eq . "PROTOFLOW_OPERATIONS_READ_TOKEN") (eq . "PROTOFLOW_OPERATIONS_TOKEN")]]
+            {{- end }}
+            [[- end]]
             [[- end]]
           ports:
+            {{- if $proxy }}
+            - { name: operations, containerPort: 8081 }
+            {{- end }}
             {{- if $api }}
             - { name: api, containerPort: 8080 }
             {{- end }}
@@ -183,6 +300,38 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 4
+{{- if $proxy }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $.Release.Name }}-operators
+  labels: {{- $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- $labels | nindent 4 }}
+  ports:
+    - { name: http, port: 8081, targetPort: operations }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $.Release.Name }}-operators
+spec:
+  podSelector:
+    matchLabels: {{- $labels | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $sso.proxyNamespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $sso.proxyName | quote }}
+      ports:
+        - { protocol: TCP, port: 8081 }
+{{- end }}
 {{- if and $static (gt (int $config.replicas) 1) }}
 ---
 apiVersion: policy/v1

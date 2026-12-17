@@ -1,0 +1,120 @@
+// An isolated issuer and TLS proxy for the disposable Kubernetes exercise.
+// Only built into the disposable test pod. Never included in a service.
+package main
+
+import (
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+const issuer = "https://identity.recovery:9443"
+const console = "https://review.recovery:8443"
+const redirect = console + "/api/auth/callback"
+
+var encode = base64.RawURLEncoding.EncodeToString
+
+type consent struct{ subject, challenge, nonce string }
+
+func reply(w http.ResponseWriter, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func listen(handler http.Handler, port int) {
+	server := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: handler, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 12 * time.Second, WriteTimeout: 25 * time.Second, IdleTimeout: 30 * time.Second}
+	log.Fatal(server.ListenAndServeTLS("/mounted/server.crt", "/mounted/server.key"))
+}
+
+func main() {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		log.Fatal(err)
+	}
+	secret, err := os.ReadFile("/mounted/client")
+	if err != nil || len(secret) < 32 {
+		log.Fatal("fixture login is missing")
+	}
+	testKey, err := os.ReadFile("/mounted/test")
+	if err != nil || len(testKey) < 32 {
+		log.Fatal("fixture secret is missing")
+	}
+	var codes sync.Map
+	app := http.NewServeMux()
+	app.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, map[string]any{
+			"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/keys",
+			"id_token_signing_alg_values_supported": []string{"RS256"}, "response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"},
+			"token_endpoint_auth_methods_supported": []string{"client_secret_basic"},
+		})
+	})
+	app.HandleFunc("GET /keys", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, map[string]any{"keys": []any{map[string]string{
+			"kty": "RSA", "use": "sig", "kid": "lab", "alg": "RS256", "n": encode(key.N.Bytes()), "e": "AQAB",
+		}}})
+	})
+	app.HandleFunc("GET /authorize", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		sub := r.Header.Get("X-Lab-Subject")
+		if r.Header.Get("X-Lab-Login") != string(testKey) || sub == "" || q.Get("client_id") != "review" || q.Get("response_type") != "code" ||
+			q.Get("redirect_uri") != redirect || q.Get("code_challenge_method") != "S256" || q.Get("nonce") == "" || q.Get("state") == "" {
+			http.Error(w, "invalid authorization", 400)
+			return
+		}
+		code := rand.Text()
+		codes.Store(code, consent{sub, q.Get("code_challenge"), q.Get("nonce")})
+		http.Redirect(w, r, redirect+"?code="+code+"&state="+url.QueryEscape(q.Get("state")), 302)
+	})
+	app.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		login, pass, ok := r.BasicAuth()
+		if !ok || login != "review" || pass != string(secret) || r.ParseForm() != nil {
+			http.Error(w, "invalid client", 401)
+			return
+		}
+		q := r.PostForm
+		item, ok := codes.LoadAndDelete(q.Get("code"))
+		code, _ := item.(consent)
+		digest := sha256.Sum256([]byte(q.Get("code_verifier")))
+		if !ok || q.Get("redirect_uri") != redirect || q.Get("grant_type") != "authorization_code" || code.challenge != encode(digest[:]) {
+			http.Error(w, "invalid authorization code", 400)
+			return
+		}
+		now := time.Now()
+		claims, _ := json.Marshal(map[string]any{"sub": code.subject, "iss": issuer, "iat": now.Unix(), "aud": "review", "exp": now.Add(10 * time.Minute).Unix(), "nonce": code.nonce})
+		body := encode([]byte(`{"alg":"RS256","kid":"lab","typ":"JWT"}`)) + "." + encode(claims)
+		sum := sha256.Sum256([]byte(body))
+		sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+		if err != nil {
+			http.Error(w, "fixture error", 500)
+			return
+		}
+		reply(w, map[string]string{"id_token": body + "." + encode(sig), "access_token": rand.Text(), "token_type": "Bearer"})
+	})
+	go listen(app, 9443)
+	target, _ := url.Parse("http://shop-operators:8081")
+	proxy := &httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) {
+		p.SetURL(target)
+		p.Out.Host = p.In.Host
+	}, ModifyResponse: func(r *http.Response) error {
+		// Discard the winner's response after the decision has committed. The
+		// clients will need to inspect durable state from replacement pods.
+		if r.StatusCode == 200 && r.Request.Method == "POST" && strings.HasSuffix(r.Request.URL.Path, "/replay") {
+			_ = r.Body.Close()
+			panic(http.ErrAbortHandler)
+		}
+		return nil
+	}}
+	listen(proxy, 8443)
+}

@@ -1,0 +1,128 @@
+openapi: 3.0.3
+info:
+  title: Northbound inventory
+  version: 2.4.0
+  description: Private-Sentinel retention documentation
+servers:
+  - url: https://private-sentinel.invalid/inventory
+security:
+  - warehouseCredentials: []
+paths:
+  /v2/{tenant}/inventory:
+    parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Site'
+    get:
+      operationId: findInventory
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 42 }
+        - name: tags
+          in: query
+          schema: { type: array, items: { type: string }, maxItems: 5 }
+      responses:
+        '200':
+          description: A page of results
+          headers:
+            X-Page: { required: true, schema: { type: integer, minimum: 1 } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenant]
+                additionalProperties: false
+                properties:
+                  tenant: { type: string }
+                  limit: { type: integer }
+                  tags: { type: array, items: { type: string } }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: recordInventory
+      parameters:
+        - { name: notify, in: query, schema: { type: boolean } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Lot' }
+            example: { sku: Private-Sentinel, units: 7 }
+      responses:
+        '201':
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lot' }
+        '202': { description: Accepted }
+        '409': { $ref: '#/components/responses/Problem' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v2/{tenant}/inventory/{sku}:
+    parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - { name: sku, in: path, required: true, schema: { type: string, minLength: 2 } }
+    patch:
+      operationId: editInventory
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                units: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: Current inventory
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lot' }
+    delete:
+      operationId: clearInventory
+      responses:
+        '204': { description: Released }
+  /v2/{tenant}/scans:
+    parameters:
+      - $ref: '#/components/parameters/Tenant'
+    post:
+      operationId: acceptScan
+      parameters:
+        - $ref: '#/components/parameters/Site'
+        - { name: notify, in: query, required: true, schema: { type: boolean } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Lot' }
+      responses:
+        '202': { description: Accepted }
+components:
+  securitySchemes:
+    warehouseCredentials: { type: apiKey, in: header, name: X-API-Key }
+  parameters:
+    Tenant: { name: tenant, in: path, required: true, schema: { type: string, minLength: 2 } }
+    Site: { name: X-Site, in: header, required: true, schema: { type: string, minLength: 2 }, example: Private-Sentinel }
+  schemas:
+    Lot:
+      type: object
+      required: [sku, units]
+      additionalProperties: false
+      properties:
+        sku: { type: string, minLength: 2, maxLength: 24 }
+        units: { type: integer, minimum: 1, maximum: 5000 }
+        condition: { type: string, enum: [sealed, opened] }
+        details:
+          type: object
+          properties:
+            bin: { type: string, default: Private-Sentinel }
+            revision: { type: integer, format: int64 }
+            flags: { type: array, items: { type: string } }
+  responses:
+    Problem:
+      description: Check the operation result
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            required: [status]
+            properties:
+              status: { type: integer, minimum: 400, maximum: 599 }
+              title: { type: string }

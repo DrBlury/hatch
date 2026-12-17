@@ -45,6 +45,7 @@ type Project struct {
 }
 
 type Features struct {
+	WithWorkflows      bool `yaml:"workflows,omitempty" json:"workflows,omitempty"`
 	WithKVAPI          bool `yaml:"kv_api,omitempty" json:"kv_api,omitempty"`
 	WithExamples       bool `yaml:"examples" json:"examples"`
 	WithSimulator      bool `yaml:"simulator" json:"simulator"`
@@ -214,6 +215,9 @@ func (p Project) Validate() error {
 	if p.Template == "pipeline" && !p.WithSimulator {
 		return errors.New("the pipeline template needs the simulator")
 	}
+	if err := p.validateContracts(); err != nil {
+		return err
+	}
 	if err := p.validateIntegrations(); err != nil {
 		return err
 	}
@@ -297,6 +301,9 @@ func (p Project) Encode() ([]byte, error) {
 	}
 	if err := enc.Encode(value); err != nil {
 		return nil, err
+	}
+	if p.HasContracts() && b.Len() > 256<<10 {
+		return nil, errors.New("choose fewer operations to keep the service recipe within 256 KiB")
 	}
 	return b.Bytes(), enc.Close()
 }

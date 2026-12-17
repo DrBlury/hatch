@@ -12,6 +12,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { starterModule } from "./build-starter.js";
 import { keyboardReview, reopenRequest } from "./onboarding.js";
+import { reviewInventory } from "./api-import.js";
 
 const go = "go run " + starterModule;
 
@@ -783,7 +784,20 @@ export async function testStarter(t, browser, hatch, pagePath) {
   assert.equal(await l("#q-budget-flag").innerText(),
     "--set connections.application=2,connections.queue=3,worker.scaling.maxReplicas=4");
   assert.ok(!(await l("#q-replay").isChecked()));
+  await l("#q-runtime summary").click();
+  assert.ok(await l("#q-interruptions").isDisabled());
+  assert.equal(await l("#q-interruptions").inputValue(), "0");
+  assert.ok(!(await l("#q-workflows").isChecked()));
   await l("#q-replay").check();
+  await l("#q-interruptions").selectOption("3");
+  assert.match(await l("#q-loss-note").innerText(), /3 consecutive expired leases/);
+  await l("#q-replay").uncheck();
+  assert.ok(await l("#q-interruptions").isDisabled());
+  assert.equal(await l("#q-interruptions").inputValue(), "0");
+  await l("#q-replay").check();
+  await l("#q-interruptions").selectOption("5");
+  await l("#q-workflows").check();
+  assert.match(await l("#q-clock-note").innerText(), /polling and startup/);
   await l("#q-extra summary").click();
   await l("#q-topics").fill("parcels.scanned");
   await l("#q-forward").fill("parcels.audit,parcels.stock");
@@ -815,9 +829,13 @@ export async function testStarter(t, browser, hatch, pagePath) {
   assert.equal(deployed.scaling, "idle");
   assert.ok(!recipe.toString().includes("budget"));
   assert.equal(deployed.runtime.operations, "replay");
+  assert.equal(deployed.runtime.settings["max-interruptions"], "5");
+  assert.equal(deployed.features.workflows, true);
   assert.equal(deployed.transport, "postgres");
   const chart = unzipSync(file);
   assert.ok(chart["parcel-intake/deploy/helm/Chart.yaml"]);
+  assert.match(Buffer.from(chart["parcel-intake/deploy/helm/values.yaml"]).toString(), /maxInterruptions: 5/);
+  assert.match(Buffer.from(chart["parcel-intake/deploy/helm/templates/_inputs.tpl"]).toString(), /pf\.clock\.parcel-intake/);
   assert.match(Buffer.from(chart["parcel-intake/deploy/helm/templates/_inputs.tpl"]).toString(), /parcels\.audit.*parcels\.scanned.*parcels\.stock/);
   await compare(hatch, dir, file, recipe);
 
@@ -881,5 +899,56 @@ export async function testStarter(t, browser, hatch, pagePath) {
   assert.ok(shipped["fulfil-parcels/internal/delivery/http.go"]);
   assert.match(Buffer.from(shipped["fulfil-parcels/handlers/destination1.go"]).toString(),/delivery.Configured/);
   await compare(hatch,dir,file,recipe);
+
+  await p.reload();
+  await choose("goal:worker");
+  await l("#q-name").fill("Parcel billing");
+  await choose("next");
+  await l("#q-topics").fill("orders.created");
+  await l("#q-target-kubernetes").check();
+  await l("#q-forward").fill("orders.bill,orders.ship");
+  await l("#q-owner").selectOption("named");
+  await l("#q-recipient-0").fill("billing");
+  await l("#q-projection-0").fill("id=order_id,total=price.cents");
+  await l("#q-retry-0").check();
+  await l("#q-recipient-0").fill("finance");
+  assert.ok(!(await l("#q-retry-0").isChecked()));
+  await l("#q-retry-0").check();
+  await l("#q-recipient-1").fill("bad name");
+  await choose("next");
+  assert.match(await l("#q-issue").innerText(), /lowercase letter/i);
+  await l("#q-recipient-1").fill("carrier");
+  await l("#q-projection-1").fill("id=order_id,sku=item.sku");
+  await l("#q-forward").fill("orders.ship,orders.bill");
+  assert.equal(await l("#q-recipient-0").inputValue(), "carrier");
+  assert.equal(await l("#q-projection-0").inputValue(), "id=order_id,sku=item.sku");
+  assert.ok(!(await l("#q-retry-0").isChecked()));
+  assert.ok(await l("#q-retry-1").isChecked());
+  await l("#q-replay").check();
+  await width();
+  await choose("next");
+  await l(".q-decision").waitFor();
+  assert.match(await l(".q-decision").innerText(), /carrier, finance/);
+  recipe = await download("recipe", "hatch.yaml");
+  file = await download("next", "parcel-billing.zip");
+  const handlers = load(recipe.toString()).handlers;
+  assert.equal(handlers[1].recipient, "carrier");
+  assert.equal(handlers[1].delivery_policy, "review");
+  assert.equal(handlers[2].recipient, "finance");
+  assert.equal(handlers[2].delivery_policy, "idempotent");
+  assert.equal(handlers[2].delivery_fields, "id=order_id,total=price.cents");
+  const distributed = unzipSync(file);
+  assert.ok(distributed["parcel-billing/internal/delivery/ledger.go"]);
+  assert.match(Buffer.from(distributed["parcel-billing/deploy/helm/templates/_inputs.tpl"]).toString(), /carrier,finance/);
+  await compare(hatch, dir, file, recipe);
+
+  await p.reload();
+  await reviewInventory(p, true, width);
+  recipe = await download("recipe", "hatch.yaml");
+  file = await download("next", "inventory-api.zip");
+  assert.doesNotMatch(recipe.toString(), /private-sentinel|warehouse-session/i);
+  assert.match(await l(".q-first").innerText(), /Hatch-Contract: preview/);
+  const imported = await compare(hatch, dir, file, recipe);
+  assert.match(imported, /hatch request --operation findInventory -i/);
   assert.deepEqual(errors, []);
 }

@@ -63,7 +63,7 @@ func TestGuideFilesAndLinks(t *testing.T) {
 	if err != nil || len(paths) == 0 {
 		t.Fatal("no reference guides", err)
 	}
-	for _, doc := range []string{"README.md", "CONTRIBUTING.md", "tests/kubernetes/README.md"} {
+	for _, doc := range []string{"README.md", "CONTRIBUTING.md", "tests/kubernetes/README.md", "examples/settlement/README.md"} {
 		paths = append(paths, filepath.Join(base, filepath.FromSlash(doc)))
 	}
 	links := regexp.MustCompile(`\]\(([^)\s]+)\)`)

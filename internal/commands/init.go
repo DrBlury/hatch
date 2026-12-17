@@ -18,6 +18,7 @@ import (
 func NewInitCmd() *cobra.Command {
 	var starter, transport, module, database, kv string
 	var from planSource
+	var imported importOptions
 	var tools, secrets []string
 	var auth, profile, scenario, operations, target, scaling string
 	var opts scaffold.SetupOptions
@@ -27,7 +28,7 @@ func NewInitCmd() *cobra.Command {
 	var github githubOptions
 	cmd := &cobra.Command{
 		Use: "init [name]", Short: "Generate a standalone Go service",
-		Example: "  hatch init\n  hatch init orders --target kubernetes\n  hatch init fulfill --template worker --target shared\n  hatch init warehouse --scenario inventory --profile backend --up\n  hatch init shop --profile backend --secret SESSION_KEY --up\n  hatch init billing --template pipeline --transport nats\n  hatch init orders --template orders --module example.com/shop/orders\n  hatch init staging --from ../shop/hatch.yaml --dry-run\n  hatch init staging --from shop.zip --sha256 \"$EXPECTED_SHA256\" --dry-run",
+		Example: "  hatch init\n  hatch init inventory --openapi inventory.yaml --operation findInventory\n  hatch init orders --target kubernetes\n  hatch init fulfill --template worker --target shared\n  hatch init warehouse --scenario inventory --profile backend --up\n  hatch init shop --profile backend --secret SESSION_KEY --up\n  hatch init billing --template pipeline --transport nats\n  hatch init orders --template orders --module example.com/shop/orders\n  hatch init staging --from ../shop/hatch.yaml --dry-run\n  hatch init staging --from shop.zip --sha256 \"$EXPECTED_SHA256\" --dry-run",
 		Args:    cobra.MaximumNArgs(1),
 	}
 	f := cmd.Flags()
@@ -50,6 +51,8 @@ func NewInitCmd() *cobra.Command {
 	complete(cmd, "profile", scaffold.IDs(scaffold.Profiles))
 	complete(cmd, "auth", []string{"none", "bearer"})
 	f.StringVar(&starter, "template", "worker", "Starter ("+strings.Join(scaffold.StarterNames(), ", ")+")")
+	f.StringVar(&imported.file, "openapi", "", "Create an authenticated API from a local OpenAPI document or - for stdin")
+	imported.flags(cmd)
 	from.flags(cmd, "Replay a saved hatch.yaml or the recipe in a verified .zip bundle")
 	f.StringVarP(&transport, "transport", "t", "", "Event transport ("+strings.Join(serviceconfig.Transports, ", ")+")")
 	f.StringVar(&database, "database", "", "Application storage ("+strings.Join(scaffold.IDs(scaffold.Databases), ", ")+")")
@@ -70,6 +73,7 @@ func NewInitCmd() *cobra.Command {
 		{"with-api", "APIWeaver HTTP API", func(v *scaffold.Features) *bool { return &v.WithAPIWeaver }},
 		{"with-probes", "Health, readiness, version, OpenAPI and AsyncAPI routes", func(v *scaffold.Features) *bool { return &v.WithInfraEndpoints }},
 		{"with-examples", "Example message and receipt handlers", func(v *scaffold.Features) *bool { return &v.WithExamples }},
+		{"with-workflows", "Enable PostgreSQL joins, cancellable timers and deadlines for shared or Kubernetes workers", func(v *scaffold.Features) *bool { return &v.WithWorkflows }},
 		{"with-simulator", "Periodic two-stage event simulator", func(v *scaffold.Features) *bool { return &v.WithSimulator }},
 		{"with-metrics", "Prometheus metrics", func(v *scaffold.Features) *bool { return &v.MetricsEnabled }},
 		{"with-webui", "Live handler dashboard", func(v *scaffold.Features) *bool { return &v.WebUIEnabled }},
@@ -90,7 +94,7 @@ func NewInitCmd() *cobra.Command {
 	cmd.MarkFlagsMutuallyExclusive("dev", "skip-tidy")
 	cmd.MarkFlagsMutuallyExclusive("up", "skip-tidy")
 
-	cmd.MarkFlagsMutuallyExclusive("from", "template", "scenario")
+	cmd.MarkFlagsMutuallyExclusive("from", "template", "scenario", "openapi")
 	cmd.MarkFlagsMutuallyExclusive("database", "with-database")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if f.Changed("github") || f.Changed("github-visibility") {
@@ -107,8 +111,16 @@ func NewInitCmd() *cobra.Command {
 		if (profile != "" || target != "" && target != "local") && !f.Changed("template") {
 			starter = "orders"
 		}
+		if !f.Changed("openapi") && (f.Changed("operation") || f.Changed("reply") || f.Changed("accept")) {
+			return errors.New("--operation, --reply and --accept require --openapi FILE")
+		}
 		p, err := scaffold.Preset(starter)
-		if f.Changed("scenario") {
+		if f.Changed("openapi") {
+			if len(args) != 1 || interactive {
+				return errors.New("provide a service name, for example hatch init inventory --openapi FILE")
+			}
+			p, err = imported.project(cmd)
+		} else if f.Changed("scenario") {
 			p, err = scaffold.ScenarioProject(scenario, profile)
 		} else if from.path != "" {
 			p, err = from.initProject(cmd)

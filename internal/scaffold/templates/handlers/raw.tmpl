@@ -5,7 +5,9 @@ import (
 	"github.com/drblury/protoflow"
 )
 
-func Register{{.Name}}(svc *protoflow.Service) error {
+{{if .Workflows}}// Use flow with the handler context to join replies or schedule work atomically.
+// The isolated hatch try preview passes nil and has no persistent clock.
+{{end}}func Register{{.Name}}(svc *protoflow.Service{{if .Workflows}}, flow *protoflow.Workflows{{end}}) error {
 	return protoflow.{{if .Routed}}RegisterMessageRoutes(svc, {{.RouteLiteral}},{{else}}RegisterMessageHandler(svc,{{end}} protoflow.MessageHandlerRegistration{
 		Name: "{{.Lower}}", {{if not .Routed}}ConsumeQueue: "{{.Consume}}",{{end}}
 		{{if and .Publish (not .Routed)}}

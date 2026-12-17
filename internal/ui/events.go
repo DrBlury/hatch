@@ -32,6 +32,9 @@ func (m *wizard) eventFlow(topic string) string {
 		end = receiver.Handler + " (" + receiver.Kind + ")"
 	}
 	if next := m.report.Destinations(topic); len(next) > 0 {
+		if len(m.report.Subscriptions[topic]) > 0 {
+			end = "independent copies"
+		}
 		end += " → " + strings.Join(next, ", ")
 	}
 	return sender + " → " + topic + " → " + end
@@ -41,11 +44,14 @@ func (m *wizard) topicRows(consumersOnly bool) []item {
 	var rows []item
 	for _, topic := range m.report.Topics() {
 		reader, receives := m.report.Operations["receive."+topic]
-		if !receives && consumersOnly {
+		groups := m.report.Subscriptions[topic]
+		if !receives && len(groups) == 0 && consumersOnly {
 			continue
 		}
 		row := item{id: topic, label: topic, detail: m.eventFlow(topic)}
-		if receives {
+		if len(groups) > 0 {
+			row.note = fmt.Sprintf("%d independent copies", len(groups))
+		} else if receives {
 			row.note = reader.Handler + "  ·  " + reader.Kind
 			if _, sends := m.report.Operations["send."+topic]; sends && !consumersOnly {
 				row.note = "send + receive  ·  " + reader.Handler
@@ -64,7 +70,7 @@ func (m *wizard) contractRows() []item {
 	if m.current() == contracts {
 		rows = m.topicRows(false)
 	} else {
-		if _, ok := m.report.Operations["receive."+m.topic]; ok {
+		if _, ok := m.report.Operations["receive."+m.topic]; ok || len(m.report.Subscriptions[m.topic]) > 0 {
 			rows = append(rows, item{id: "#try", label: "Try locally", note: "Review the payload before running Go."})
 		}
 		for _, next := range m.report.Destinations(m.topic) {

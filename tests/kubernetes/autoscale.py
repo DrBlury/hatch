@@ -10,7 +10,7 @@ SHA256 = "a7da56bf41a33dad9d2fc82a6fdecee552fff947d80bf1e1dbcf4db0f9e26dee"
 
 def install(lab):
     lab.guard()
-    lab.sql("GRANT SELECT(status,topic,available_at) ON protoflow.messages TO scaler;")
+    assert lab.sql("SELECT has_column_privilege('scaler','protoflow.messages','status','SELECT')") == "t"
     lab.kube("create", "namespace", "keda")
     lab.kube("create", "configmap", "database-ca", "--from-file=ca.crt", ns="keda")
     folder = lab.root / "charts"

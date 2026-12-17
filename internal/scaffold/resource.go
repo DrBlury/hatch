@@ -54,7 +54,7 @@ func (r Resource) generate(f Files, p Project) error {
 	if params, err := pathParams(r.Route()); err != nil || len(params) != 0 {
 		return fmt.Errorf("use a static collection path such as /tickets")
 	}
-	if r.Publish != "" && !topic.MatchString(r.Publish) {
+	if r.Publish != "" && !validPublishTopic(r.Publish) {
 		return fmt.Errorf("invalid publish topic")
 	}
 	input, err := (Schema{Name: r.Name + "Input", Properties: r.Properties, Fields: r.Fields, Type: "requests"}).generate(f)

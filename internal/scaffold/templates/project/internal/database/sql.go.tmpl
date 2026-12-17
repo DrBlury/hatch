@@ -9,7 +9,8 @@ import (
 	"time"
 	{{if .PQ}}
 	_ "github.com/lib/pq"
- {{if .Distributed}}"github.com/drblury/protoflow/transport/postgres"{{end}}
+ {{if .Distributed}}"github.com/drblury/protoflow/transport/postgres"
+ "{{.Module}}/internal/dbplan"{{end}}
 	"strconv"
 	"strings"
 	{{else if .MySQL}}
@@ -44,7 +45,7 @@ func Bind(query string) string {
 	{{end}}
 }
 
-func Open(parent context.Context, address string{{if .Distributed}}, maxOpen int{{end}}) (*Database, error) {
+func Open(parent context.Context, address string{{if .Distributed}}, maxOpen int,requireSchema bool{{end}}) (*Database, error) {
 	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()
 	{{if .PQ}}
@@ -90,16 +91,15 @@ func Open(parent context.Context, address string{{if .Distributed}}, maxOpen int
 		_ = conn.Close()
 		return nil, errors.New("cannot reach {{.DB}}, check DATABASE_URL and start local dependencies")
 	}
-	// Bootstrap is idempotent. Put future schema changes in versioned migrations.
 	{{if .Distributed}}
- tx,err:=postgres.BeginWrite(ctx,conn,sql.LevelDefault)
- if err!=nil{_ = conn.Close();return nil,err}
- defer func(){_=tx.Rollback()}()
- if _,err=tx.ExecContext(ctx,"SELECT pg_advisory_xact_lock(1742026115)");err!=nil{
-  _=tx.Rollback();_=conn.Close();return nil,errors.New("could not lock application schema")
+ profile:=dbplan.Profile{Service:"{{.ProjectName}}",Sales:{{.Orders}},Journal:{{if .Scenario}}true{{else}}false{{end}}}
+ if err=dbplan.Ensure(ctx,conn,profile,requireSchema);err!=nil{
+  _=conn.Close()
+  return nil,errors.New("check the PostgreSQL writer, schema and permissions with hatch cluster migrate before starting this service")
  }
- {{end}}
- for _, ddl := range []string{
+ {{else}}
+ // Local bootstrap. Keep external schema changes in versioned migrations.
+  for _, ddl := range []string{
 		`CREATE TABLE IF NOT EXISTS hatch_receipts (
     id VARCHAR(128) PRIMARY KEY,
     data {{if .PQ}}BYTEA{{else if .MySQL}}MEDIUMBLOB{{else}}BLOB{{end}} NOT NULL
@@ -112,14 +112,6 @@ func Open(parent context.Context, address string{{if .Distributed}}, maxOpen int
     created_ms BIGINT NOT NULL
   )`,
 		{{end}}
- {{if and .Distributed .Orders}}
- `CREATE TABLE IF NOT EXISTS hatch_sales (
-  sku VARCHAR(80) PRIMARY KEY,
-  orders BIGINT NOT NULL,
-  units BIGINT NOT NULL,
-  cents BIGINT NOT NULL
- )`,
- {{end}}
  `CREATE TABLE IF NOT EXISTS hatch_records (
     collection VARCHAR(100) NOT NULL,
     id VARCHAR(128) {{if .MySQL}}CHARACTER SET ascii COLLATE ascii_bin {{end}}NOT NULL,
@@ -128,14 +120,11 @@ func Open(parent context.Context, address string{{if .Distributed}}, maxOpen int
     PRIMARY KEY (collection,id)
   )`,
 	} {
-		if _, err = {{if .Distributed}}tx{{else}}conn{{end}}.ExecContext(ctx, ddl); err != nil {
-   {{if .Distributed}}_=tx.Rollback(){{end}}
+		if _, err = conn.ExecContext(ctx, ddl); err != nil {
 			_ = conn.Close()
 			return nil, errors.New("could not initialize {{.DB}} schema, check database permissions")
 		}
 	}
-	{{if .Distributed}}
- if err=tx.Commit();err!=nil{_=conn.Close();return nil,errors.New("could not commit application schema")}
  {{end}}
  return &Database{conn}, nil
 }

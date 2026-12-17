@@ -35,17 +35,18 @@ type Schema struct {
 }
 
 type Endpoint struct {
-	Name        string `yaml:"name" json:"name"`
-	Method      string `yaml:"method" json:"method"`
-	Path        string `yaml:"path" json:"path"`
-	OperationID string `yaml:"operation_id" json:"operation_id"`
-	Tag         string `yaml:"tag,omitempty" json:"tag,omitempty"`
-	Summary     string `yaml:"summary,omitempty" json:"summary,omitempty"`
-	Description string `yaml:"description,omitempty" json:"description,omitempty"`
-	RequestBody bool   `yaml:"request_body,omitempty" json:"request_body,omitempty"`
-	Request     string `yaml:"request,omitempty" json:"request,omitempty"`
-	Response    string `yaml:"response,omitempty" json:"response,omitempty"`
-	Publish     string `yaml:"publish,omitempty" json:"publish,omitempty"`
+	Contract    *RouteContract `yaml:"contract,omitempty" json:"contract,omitempty"`
+	Name        string         `yaml:"name" json:"name"`
+	Method      string         `yaml:"method" json:"method"`
+	Path        string         `yaml:"path" json:"path"`
+	OperationID string         `yaml:"operation_id" json:"operation_id"`
+	Tag         string         `yaml:"tag,omitempty" json:"tag,omitempty"`
+	Summary     string         `yaml:"summary,omitempty" json:"summary,omitempty"`
+	Description string         `yaml:"description,omitempty" json:"description,omitempty"`
+	RequestBody bool           `yaml:"request_body,omitempty" json:"request_body,omitempty"`
+	Request     string         `yaml:"request,omitempty" json:"request,omitempty"`
+	Response    string         `yaml:"response,omitempty" json:"response,omitempty"`
+	Publish     string         `yaml:"publish,omitempty" json:"publish,omitempty"`
 }
 
 func (s Schema) Add(f Files) error {
@@ -163,6 +164,9 @@ func (e Endpoint) defaults() Endpoint {
 	if e.OperationID == "" {
 		e.OperationID = e.Method + strings.ToUpper(e.Name[:1]) + e.Name[1:]
 	}
+	if e.Contract != nil {
+		return e
+	}
 	e.RequestBody = e.RequestBody || e.Request != "" || e.Publish != ""
 	if e.RequestBody && e.Request == "" {
 		e.Request = e.Response
@@ -171,6 +175,9 @@ func (e Endpoint) defaults() Endpoint {
 }
 
 func (e Endpoint) successStatus() int {
+	if e.Contract != nil {
+		return e.Contract.Status
+	}
 	if e.Publish != "" {
 		return http.StatusAccepted
 	}
@@ -195,10 +202,14 @@ func (e Endpoint) Add(project Files) error {
 	if err != nil {
 		return err
 	}
-	if err = ValidateIdentifier(e.OperationID); err != nil {
+	symbol := e.OperationID
+	if e.Contract != nil {
+		symbol = routeOperationName(e.OperationID)
+	}
+	if err = ValidateIdentifier(symbol); err != nil {
 		return err
 	}
-	method := "Handle" + strings.ToUpper(e.OperationID[:1]) + e.OperationID[1:]
+	method := "Handle" + strings.ToUpper(symbol[:1]) + symbol[1:]
 	// Avoid shadowing promoted methods on APIWeaver's embedded responder.
 	switch method {
 	case "HandleAPIError", "HandleInternalServerError", "HandleBadRequestError", "HandleUnauthorizedError", "HandleErrors":
@@ -210,7 +221,7 @@ func (e Endpoint) Add(project Files) error {
 	if e.Tag == "" {
 		e.Tag = "Application"
 	}
-	if e.Publish != "" && !topic.MatchString(e.Publish) {
+	if e.Publish != "" && !validPublishTopic(e.Publish) {
 		return fmt.Errorf("invalid publish topic")
 	}
 	if e.Publish != "" {
@@ -238,7 +249,7 @@ func (e Endpoint) Add(project Files) error {
 			return fmt.Errorf("unknown schema %q, run hatch api generate-schema first", name)
 		}
 	}
-	file := resources + "custom/" + strings.ToLower(e.OperationID) + ".yml"
+	file := resources + "custom/" + strings.ToLower(symbol) + ".yml"
 	item := object{"x-hatch-path": e.Path}
 	if r := refs[e.Path]; r != nil {
 		file = path.Join(resources, r["$ref"])
@@ -293,6 +304,15 @@ func (e Endpoint) Add(project Files) error {
 		}
 		op["parameters"] = args
 	}
+	if e.Contract != nil {
+		if err = e.Contract.validate(e); err != nil {
+			return err
+		}
+		op, err = e.routeOperation()
+		if err != nil {
+			return err
+		}
+	}
 	item[e.Method] = op
 	data, err := yaml.Marshal(item)
 	if err != nil {
@@ -313,22 +333,11 @@ func (e Endpoint) Add(project Files) error {
 		return err
 	}
 
-	echo := e.RequestBody && (e.Response == "" || e.Request == e.Response)
-	var sample []byte
-	if e.Response != "" && !echo {
-		source := path.Join(schemas, types[e.Response]["$ref"])
-		sample, err = e.responseExample(f, status, source)
-		if err != nil {
-			return fmt.Errorf("response schema %q: add a valid top-level example to %s or choose another --response: %w",
-				e.Response, source, err)
+	if e.Contract != nil {
+		if err = e.renderRoute(f, method); err != nil {
+			return err
 		}
-	}
-	data, err = templates.ReadFile("templates/endpoint.go.tmpl")
-	if err != nil {
-		return err
-	}
-	args := object{"Method": method, "Endpoint": e, "Status": status, "Params": params, "Example": string(sample), "Echo": echo}
-	if err = f.render(apiHandlers+"/"+goFile(e.OperationID, "endpoint"), data, args); err != nil {
+	} else if err = e.renderEndpoint(f, method, status, params, types); err != nil {
 		return err
 	}
 	if err = mount(f, func(mux, receiver string) string {
@@ -341,6 +350,26 @@ func (e Endpoint) Add(project Files) error {
 	}
 	maps.Copy(project, f)
 	return nil
+}
+
+func (e Endpoint) renderEndpoint(f Files, method string, status int, params []string, types map[string]map[string]string) error {
+	var err error
+	echo := e.RequestBody && (e.Response == "" || e.Request == e.Response)
+	var sample []byte
+	if e.Response != "" && !echo {
+		source := path.Join(schemas, types[e.Response]["$ref"])
+		sample, err = e.responseExample(f, status, source)
+		if err != nil {
+			return fmt.Errorf("response schema %q: add a valid top-level example to %s or choose another --response: %w",
+				e.Response, source, err)
+		}
+	}
+	data, err := templates.ReadFile("templates/endpoint.go.tmpl")
+	if err != nil {
+		return err
+	}
+	args := object{"Method": method, "Endpoint": e, "Status": status, "Params": params, "Example": string(sample), "Echo": echo}
+	return f.render(apiHandlers+"/"+goFile(e.OperationID, "endpoint"), data, args)
 }
 
 func (e Endpoint) responseExample(f Files, status int, source string) ([]byte, error) {

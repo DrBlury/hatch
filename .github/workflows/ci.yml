@@ -81,13 +81,13 @@ jobs:
       - name: Test live storage, expiry, concurrent edits and recovery
         env:
           HATCH_TEST_STORES: ${{ github.event_name == 'pull_request' && 'sqlite,postgres' || 'all' }}
-        run: go test -count=1 -timeout=40m -run '^Test(StorageStacks|SharedDeliveryStack)$' -v ./internal/commands
+        run: go test -count=1 -timeout=40m -run '^Test(StorageStacks|SharedDeliveryStack|NamedHTTPSStack|ClusterOIDCStack|ClusterRecoveryStack)$' -v ./internal/commands
 
   recovery:
     name: Kubernetes worker recovery
     runs-on: ubuntu-latest
-    # The manual run also waits for ten consecutive real leases on one order.
-    timeout-minutes: 50
+    # Full runs include real lease deadlines, failover and the signed review drill.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6

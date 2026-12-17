@@ -157,7 +157,12 @@ func TestClusterExportAndScaling(t *testing.T) {
 			t.Fatal("secret in source")
 		}
 	}
-	for _, file := range []string{"deploy/helm/private.yaml", "deploy/helm/templates/.env", "deploy/helm/templates/../values.yaml", "deploy/service.env", "deploy/helm/templates", "deploy/helm/templates/workloads.yaml.bak"} {
+	for _, file := range []string{"ops/queue-alerts.yml", "ops/queue-alerts.test.yml"} {
+		if len(src[file]) == 0 || !bytes.Equal(f[file], src[file]) {
+			t.Errorf("missing queue rule or fixture %s", file)
+		}
+	}
+	for _, file := range []string{"ops/queue-alerts.yml.bak", "ops/private.yml", "deploy/helm/private.yaml", "deploy/helm/templates/.env", "deploy/helm/templates/../values.yaml", "deploy/service.env", "deploy/helm/templates", "deploy/helm/templates/workloads.yaml.bak"} {
 		if SourcePath(file) {
 			t.Errorf("allowed private path %s", file)
 		}

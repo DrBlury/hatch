@@ -29,6 +29,7 @@ type response struct{
  Code int
  Type,Location,ETag,Event,Submission string
  Body []byte
+ {{if .ContractResponseHeaders}}Headers http.Header `json:",omitempty"`{{end}}
 }
 
 type buffer struct{
@@ -50,10 +51,22 @@ func (b *buffer)Write(p []byte)(int,error){
 func (b *buffer)result(ctx context.Context)response{
  b.WriteHeader(http.StatusOK)
  return response{Code:b.status,Type:b.header.Get("Content-Type"),Location:b.header.Get("Location"),ETag:b.header.Get("ETag"),
-  Event:b.header.Get("Hatch-Event"),Submission:protoflow.CorrelationIDFromContext(ctx),Body:b.data.Bytes()}
+  Event:b.header.Get("Hatch-Event"),Submission:protoflow.CorrelationIDFromContext(ctx),Body:b.data.Bytes(){{if .ContractResponseHeaders}},Headers:replyHeaders(b.header){{end}}}
 }
 
+{{if .ContractResponseHeaders}}
+// Only public reply headers explicitly declared on imported operations.
+// Ignore all other headers, including credentials and session cookies.
+func replyHeaders(source http.Header)http.Header{
+ out:=http.Header{}
+ for _,name:=range []string{ {{range .ContractResponseHeaders}}{{printf "%q" .}},{{end}} } {
+  if values:=source.Values(name);len(values)>0{out.Set(name,values[0])}
+ }
+ return out
+}
+{{end}}
 func (v response)send(w http.ResponseWriter,replay bool){
+ {{if .ContractResponseHeaders}}for name,values:=range replyHeaders(v.Headers){w.Header().Set(name,values[0])}{{end}}
  for key,value:=range map[string]string{"Content-Type":v.Type,"Location":v.Location,"ETag":v.ETag,"Hatch-Event":v.Event,"Hatch-Submission-ID":v.Submission}{
   if value!=""{w.Header().Set(key,value)}
  }
@@ -79,9 +92,29 @@ func writeRequiresKey(r *http.Request,next http.Handler)bool{
  return true
 }
 
+{{if .ContractHeaders}}
+// A stable key cannot replay a response across, for example, different
+// X-Tenant values. Extend only the declared operation's identity so adding a
+// new operation does not invalidate retained keys on unrelated routes.
+func fingerprint(r *http.Request,body []byte,next http.Handler)[]byte{
+{{else}}
 func fingerprint(r *http.Request,body []byte)[]byte{
+{{end}}
  h:=sha256.New()
  fmt.Fprintf(h,"%q/%q/%q/%q/%q/",r.Method,r.URL.RequestURI(),r.Header.Values("Content-Type"),r.Header.Values("If-Match"),r.Header.Values("If-None-Match"))
+ {{if .ContractHeaders}}
+ names:=[]string{ {{range .ContractHeaders}}{{printf "%q" .}},{{end}} }
+ if mux,ok:=next.(*http.ServeMux);ok{
+   _,pattern:=mux.Handler(r)
+   switch pattern{
+   {{range .Endpoints}}{{if .RequestHeaders}}
+    case {{printf "%q" .RoutePattern}}: names=[]string{ {{range .RequestHeaders}}{{printf "%q" .}},{{end}} }
+   {{end}}{{end}}
+    default:names=nil
+   }
+ }
+ for _,name:=range names{fmt.Fprintf(h,"%q=%q/",name,r.Header.Values(name))}
+ {{end}}
  h.Write(body)
  return h.Sum(nil)
 }
@@ -108,7 +141,7 @@ func IdempotentWrites(logic *usecase.AppLogic,limit int,next http.Handler)http.H
   }
   w.Header().Set("Cache-Control","no-store")
   captured:=&buffer{header:make(http.Header),limit:limit+1<<20}
-  raw,replayed,err:=svc.PostgresRequest(r.Context(),"{{.ProjectName}}",keys[0],fingerprint(r,body),func(ctx context.Context)([]byte,error){
+  raw,replayed,err:=svc.PostgresRequest(r.Context(),"{{.ProjectName}}",keys[0],fingerprint(r,body{{if .ContractHeaders}},next{{end}}),func(ctx context.Context)([]byte,error){
    inner:=r.WithContext(ctx)
    inner.Body=io.NopCloser(bytes.NewReader(body))
    next.ServeHTTP(captured,inner)

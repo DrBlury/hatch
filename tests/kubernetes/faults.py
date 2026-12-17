@@ -11,7 +11,7 @@ from cluster import NS, until
 
 
 def blocked(lab, release="shop"):
-    if release not in ("shop", "inventorylab", "reservations"):
+    if release not in ("shop", "inventorylab", "reservations", "settlement", "intake"):
         raise ValueError("unexpected test release")
     user = "app" if release == "shop" else release
     return lab.sql(f"""
@@ -42,7 +42,7 @@ class AppContainer:
     def __init__(self, lab, pod, role, release="shop"):
         if not __debug__:
             raise RuntimeError("run the lab with assertions enabled")
-        if release not in ("shop", "inventorylab", "reservations") or role not in ("api", "worker"):
+        if release not in ("shop", "inventorylab", "reservations", "settlement", "intake") or role not in ("api", "worker"):
             raise ValueError("unexpected lab target")
         lab.guard()
         self.lab = lab

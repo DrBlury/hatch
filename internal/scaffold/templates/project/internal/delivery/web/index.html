@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Delivery review · Hatch</title>
+  <link rel="icon" href="/deliveries/hatch.svg">
+  <link rel="stylesheet" href="/deliveries/app.css">
+  <script defer src="/deliveries/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="frame bar">
+      <strong><img width="28" height="31" src="/deliveries/hatch.svg" alt=""> Hatch</strong>
+      <a href="/#stream">Protoflow</a>
+      <button id="lock" hidden>Lock</button>
+    </div>
+  </header>
+  <main class="frame">
+    <h1>Delivery review</h1>
+    <p>Verify the outcome of an HTTPS request before replaying a message.</p>
+    <noscript>Enable JavaScript or use hatch deliveries with a bearer key.</noscript>
+    <p class="notice" role="status" id="notice"></p>
+    <section id="access" class="card" hidden>
+      <h2>Operator access</h2>
+      <div id="login" hidden>
+        <p>Sign in on the <a href="/#stream">Protoflow dashboard</a>, then open Delivery review again.</p>
+        <button id="session">Check signed-in session</button>
+      </div>
+      <form id="unlock" autocomplete="off" hidden>
+        <label for="key">Read or replay key</label>
+        <p>Use your service’s operations key. It stays in this page until you lock or leave.</p>
+        <div class="line">
+          <input type="password" id="key" autocomplete="off" spellcheck="false" maxlength="256" required>
+          <button class="primary">Unlock</button>
+        </div>
+      </form>
+    </section>
+    <section id="work" hidden>
+      <p class="session" id="identity"></p>
+      <div id="tools" class="line card">
+        <label for="topic">Topic</label>
+        <select id="topic"></select>
+        <label class="check"><input type="checkbox" id="waiting" checked> Hide accepted</label>
+        <button id="refresh">Refresh</button>
+        <details id="filter">
+          <summary id="filterTitle">Find a request</summary>
+          <form id="find" autocomplete="off">
+            <label for="correlation">Original correlation ID</label>
+            <p id="filterHelp">Use the original Hatch-Submission-ID. Search includes accepted deliveries and sends only the SHA-256 digest.</p>
+            <div class="line">
+              <input id="correlation" spellcheck="false" maxlength="256" required aria-describedby="filterHelp">
+              <button>Find</button>
+              <button id="clear" type="button">Clear</button>
+            </div>
+          </form>
+        </details>
+      </div>
+      <div class="columns" id="columns">
+        <section class="card">
+          <h2>Recent deliveries</h2>
+          <p id="count"></p>
+          <div id="records"></div>
+          <div class="line pager">
+            <button id="newer">Newer</button>
+            <button id="older">Older</button>
+          </div>
+        </section>
+        <section class="card">
+          <p id="empty">Select a delivery to see its key, body digest and history.</p>
+          <div id="detail" hidden>
+            <div class="line"><h2 id="heading" tabindex="-1"></h2><span class="badge" id="state"></span></div>
+            <p id="meaning"></p>
+            <dl id="metadata"></dl>
+            <p id="readOnly" hidden>You have read access to this topic. An operator with replay access can record a decision.</p>
+            <form id="review" autocomplete="off" hidden>
+              <fieldset>
+                <legend>What did the recipient verify?</legend>
+                <label class="check"><input type="radio" name="action" value="confirm"> Accepted this exact request</label>
+                <label class="check" id="retryChoice"><input type="radio" name="action" value="retry"> No change was applied</label>
+              </fieldset>
+              <div id="evidence" hidden>
+                <label for="ticket">Verification reference</label>
+                <p id="ticketHint">Use a non-secret ticket ID, up to 64 characters. No notes or customer data.</p>
+                <input id="ticket" required maxlength="64" placeholder="OPS-47" spellcheck="false" aria-describedby="ticketHint">
+                <label class="check"><input id="verified" type="checkbox"><span id="statement"></span></label>
+                <button class="primary" id="submit" disabled>Record decision</button>
+              </div>
+              <p>This records a decision. A queued retry can run immediately. Review and replay an existing <a href="/#dead-letters">dead letter</a> separately.</p>
+            </form>
+            <details open>
+              <summary>Recent history</summary>
+              <ol id="events"></ol>
+            </details>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

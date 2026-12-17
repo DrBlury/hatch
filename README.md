@@ -24,7 +24,10 @@ go install github.com/drblury/hatch/cmd/hatch@v0.0.0-20261216200316-16bd51b31f64
 hatch studio
 ```
 
-**Already have an app?** [Open the request editor](https://csr.sh/hatch#request) or drop a test request onto the first screen. Paste a JSON body, a test HTTP POST or a cURL request without credentials. Drop in a combined OpenAPI file to keep supported rules. [Bring a request from APIWeaver](docs/STUDIO.md#bring-a-request-from-apiweaver). Keep **Receive a webhook** to process requests in the background. Choose **Save and edit records** to keep submissions. Try your own data under **Review service → Check a JSON body**. [Save data from an existing form](docs/STUDIO.md#save-data-from-a-form) or [set the rules for a shipment without an OpenAPI file](docs/STUDIO.md#match-a-client-without-an-openapi-file).
+**Already have an app?** Choose the smallest input you have.
+
+- **An APIWeaver or OpenAPI document.** Run `hatch api import ./openapi.yaml` for a read-only inventory. In local Studio choose **Keep API routes** to [bring in several operations](docs/API_IMPORT.md), including path, query and header parameters. Review unsupported cases, synthetic replies and real queue submissions before exporting.
+- **A form or a single POST.** [Open the request editor](https://csr.sh/hatch#request) with synthetic JSON, HTTP or cURL without credentials. Choose **Receive a webhook** for a background job or **Save and edit records** for [form submissions](docs/STUDIO.md#save-data-from-a-form). [Set validation rules](docs/STUDIO.md#match-a-client-without-an-openapi-file) and try a body under **Review service**.
 
 [![Hatch Studio with a webhook selected beside an existing Go module](assets/studio-start.png)](docs/STUDIO.md#start-with-your-own-service)
 
@@ -38,7 +41,7 @@ Hatch rechecks your example bodies when you review the service. **[Try one your 
 
 In local Studio choose **Review service** and **Create service**. Start `hatch dev` in the new folder. When the [console](docs/CHARM_INTEGRATION.md#test-a-request) says **running**, press `t` to review a sample, then `Enter` to send it once. After a published message, press `f` to see the handlers for this request. The console uses the local keys for you.
 
-A parent Go application stays in place. The new webhook accepts JSON with HTTP 202. Clients expecting a calculated response still need their original endpoint. The handlers log and forward messages until you add your own behavior.
+A parent Go application stays in place. The webhook accepts JSON with HTTP 202. An imported preview can exercise client contracts with synthetic replies. Supply your own calculations, authorization and business effects before serving real clients.
 
 The default guided local service uses in-process events and needs no broker. Records use SQLite by default, which needs CGO and a C compiler. Turn off **Keep records after restart** for a memory-only trial. Choose **Full builder** for a shared transport, another database, multiple routes or local tools.
 
@@ -81,6 +84,18 @@ hatch request POST /orders --key checkout-4711 --wait -i \
 A worker can also freeze while a transaction is open. The [database-side time limits](docs/KUBERNETES.md#when-a-worker-freezes) help release its locks even if the pod cannot run cleanup. For a smaller database, expand **Database capacity** in the builder or try `hatch cluster --budget 64` to [size the chart](docs/KUBERNETES.md#sizing-and-shutdown) before deployment.
 
 [Build your own reservations API](docs/KUBERNETES.md#start-with-a-real-interface) · [Verify worker crashes and 10,000 orders](tests/kubernetes/README.md) · [Review the limits](docs/KUBERNETES.md#what-commits-together)
+
+## Build a service that waits for two teams
+
+[Run the settlement example](examples/settlement/README.md) from an empty project. Billing and audit each receive a copy of the same event. One reply arrives twice. A deadline decides when to stop waiting. The example records a single outcome and lets you check the actual database revision.
+
+| When you need to… | Start here |
+| --- | --- |
+| Give handlers independent queues or wait for several results | [Subscriptions, joins and timers](docs/WORKFLOWS.md) |
+| Route to different HTTPS APIs and review a lost reply | [Recipients, mapping and reconciliation](docs/DESTINATIONS.md) |
+| Prevent a repeating crash from occupying workers | [Inspect interrupted deliveries and opt into holds](docs/QUEUES.md#when-a-worker-keeps-disappearing) |
+| Give operators individual access and audit their decisions | [OpenID Connect and topic grants](docs/OIDC.md) |
+| Plan an upgrade or check the actual deployment | [PostgreSQL grants, migration, preflight and restore](docs/POSTGRES.md) |
 
 ## Try a complete service
 

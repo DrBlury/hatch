@@ -134,6 +134,8 @@ function save(draft, plan) {
   const api = draft.features.api;
   const shared = draft.target === "shared" || draft.target === "kubernetes";
   const first = api ? plan.request : plan.sample;
+  const preview = plan.first?.operation && !plan.first.publishes;
+  const readiness = plan.request === "hatch request /readyz";
   dialog(
     "Run " + plan.name,
     `<p>Extract <b>${esc(plan.name)}.zip</b>. Open a terminal in the folder with <code>go.mod</code>. Use Go 1.26+${plan.cgo ? ", CGO and a C compiler" : ""}${shared ? " and Docker Compose for PostgreSQL" : ""}.</p>
@@ -149,9 +151,11 @@ function save(draft, plan) {
  <p>When you see <b>running</b>, choose one way to test.</p>
  <p><kbd>t</kbd> Review a sample here. <kbd>Enter</kbd> sends it once using your local key. <kbd>Esc</kbd> cancels.</p>
  <p><kbd>o</kbd> Open the API explorer to edit the fields yourself. Check for <b>${esc(plan.name)}</b> before using the <code>HATCH_API_TOKEN</code> value from <code>.env</code>.</p>
- <p>${draft.resources.length ? "HTTP 201 means a record was created." : "HTTP 202 means the message was accepted. Processing can still fail."} Press <kbd>f</kbd> to follow the message when available.</p></div>
+ <p>${preview ? "Hatch-Contract: preview marks synthetic data. Replace the projection in internal/server/handler/apihandler before handling real requests."
+   : readiness ? "This checks service readiness. Review the imported operations in README.md before connecting an application."
+   : (draft.resources.length ? "HTTP 201 means a record was created." : "HTTP 202 means the message was accepted. Processing can still fail.") + " Press <kbd>f</kbd> to follow the message when available."}</p></div>
  <details class="q-extra"><summary>Use a second terminal instead</summary>
- <p>In the same folder, run this once while the service is running. ${shared ? "Repeat the key and body to see the same result. Use a new key for another write." : "It sends another request if you already used the console."}</p>${command("Send a request", "run-test")}</details>`
+ <p>In the same folder, run this once while the service is running. ${shared && plan.first?.method !== "GET" ? "Repeat the key and body to see the same result. Use a new key for another write." : "It sends another request if you already used the console."}</p>${command("Send a request", "run-test")}</details>`
      : first
        ? `${command("Test the handler", "run-test")}
  <p>Open a second terminal in the same folder to run an isolated test. It won’t appear in the running dashboard.</p>`

@@ -12,17 +12,19 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func Register{{.Name}}(svc *protoflow.Service) error {
+{{if .Workflows}}// Use flow with the handler context to join replies or schedule work atomically.
+// The isolated hatch try preview passes nil and has no persistent clock.
+{{end}}func Register{{.Name}}(svc *protoflow.Service{{if .Workflows}}, flow *protoflow.Workflows{{end}}) error {
 	return protoflow.{{if .Routed}}RegisterProtoRoutes(svc, {{.RouteLiteral}},{{else}}RegisterProtoHandler(svc,{{end}} protoflow.ProtoHandlerRegistration[*pb.{{.Message}}]{
 		Name: "{{.Lower}}", {{if not .Routed}}ConsumeQueue: "{{.Consume}}",{{end}}
 		{{if .Publish}}
 		{{if not .Routed}}PublishQueue: "{{.Publish}}", {{end}}ValidateOutgoing: true,
 		{{end}}
-		Handler: handle{{.Name}},
+		Handler: {{if .Workflows}}func(ctx context.Context, evt protoflow.ProtoMessageContext[*pb.{{.Message}}])([]protoflow.ProtoMessageOutput,error){return handle{{.Name}}(ctx,evt,flow)}{{else}}handle{{.Name}}{{end}},
 	})
 }
 
-func handle{{.Name}}({{if .Routed}}ctx{{else}}_{{end}} context.Context, evt protoflow.ProtoMessageContext[*pb.{{.Message}}]) ([]protoflow.ProtoMessageOutput, error) {
+func handle{{.Name}}({{if or .Routed .Workflows}}ctx{{else}}_{{end}} context.Context, evt protoflow.ProtoMessageContext[*pb.{{.Message}}]{{if .Workflows}}, flow *protoflow.Workflows{{end}}) ([]protoflow.ProtoMessageOutput, error) {
 	if err := proto.CheckInitialized(evt.Payload); err != nil {
 		return nil, err
 	}

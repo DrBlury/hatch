@@ -357,6 +357,9 @@ services:
       - "127.0.0.1:${HATCH_PROMETHEUS_PORT:-9091}:9090"
     volumes:
       - ./ops/prometheus.yml:/etc/prometheus/hatch.yml:ro
+{{- if .Distributed}}
+      - ./ops/queue-alerts.yml:/etc/prometheus/queue-alerts.yml:ro
+{{- end}}
     extra_hosts:
       - host.docker.internal:host-gateway
     environment:

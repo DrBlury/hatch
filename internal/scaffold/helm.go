@@ -35,6 +35,18 @@ func (p Project) helmFiles(out Files) error {
 	})
 }
 
+// HelmValuesSchema is the trusted chart schema shipped with Hatch.
+func HelmValuesSchema() ([]byte, error) {
+	return templates.ReadFile("templates/helm/values.schema.json")
+}
+
+// HelmInputs returns the generated consumers, scaler and recipient bindings.
+func (p Project) HelmInputs() (string, error) {
+	out := Files{}
+	err := p.helmFiles(out)
+	return string(out[helmInputs]), err
+}
+
 // ClusterSecretKeys excludes Compose-only administration passwords. API keys
 // are injected only into the API pods.
 func (p Project) ClusterSecretKeys() []string {

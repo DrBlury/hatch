@@ -10,3 +10,9 @@ var Source []byte
 
 //go:embed rules.go
 var Rules []byte
+
+//go:embed delivery.go
+var Delivery []byte
+
+//go:embed oidc.go
+var OIDC []byte

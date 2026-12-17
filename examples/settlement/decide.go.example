@@ -1,0 +1,76 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/drblury/protoflow"
+	"github.com/drblury/protoflow/transport/postgres"
+)
+
+// Keep the application projection in the same transaction as the result
+// delivery. The counter deliberately increments, so tests can detect a
+// repeated business effect even if the decision payload is identical.
+func RegisterDecide(svc *protoflow.Service, flow *protoflow.Workflows) error {
+	return protoflow.RegisterJSONRoutes(svc, protoflow.Routes{
+		Inputs: []string{"payments.ready", "payments.expired"},
+	}, protoflow.JSONHandlerRegistration[*protoflow.JoinResult, *Payment]{
+		Name: "decide",
+		Handler: func(ctx context.Context, evt protoflow.JSONMessageContext[*protoflow.JoinResult]) ([]protoflow.JSONMessageOutput[*Payment], error) {
+			if flow == nil {
+				return nil, nil
+			}
+			result := evt.Payload
+			if result == nil {
+				return nil, protoflow.ErrUnprocessable
+			}
+			tx, ok := postgres.Tx(ctx)
+			if !ok {
+				return nil, errors.New("settlement requires the delivery transaction")
+			}
+			var original []byte
+			err := tx.QueryRowContext(ctx, "SELECT data FROM hatch_records WHERE collection='settlement_requests' AND id=$1", result.ID).Scan(&original)
+			if err != nil {
+				return nil, err
+			}
+			var request Payment
+			if json.Unmarshal(original, &request) != nil || !request.valid() || request.ID() != result.ID {
+				return nil, protoflow.ErrUnprocessable
+			}
+			status, err := flow.Status(ctx, result.ID)
+			if err != nil {
+				return nil, err
+			}
+			if status.State != result.State || !status.DueAt.Equal(result.Deadline) {
+				return nil, protoflow.ErrUnprocessable
+			}
+			switch protoflow.InputTopic(ctx) {
+			case "payments.ready":
+				if result.State != "completed" || len(result.Parts) != 2 || len(result.Missing) != 0 {
+					return nil, protoflow.ErrUnprocessable
+				}
+				for _, part := range []string{"billing", "audit"} {
+					var cents uint32
+					if json.Unmarshal(result.Parts[part], &cents) != nil || cents != request.Cents {
+						return nil, protoflow.ErrUnprocessable
+					}
+				}
+			case "payments.expired":
+				if result.State != "expired" || len(result.Missing) == 0 {
+					return nil, protoflow.ErrUnprocessable
+				}
+			default:
+				return nil, protoflow.ErrUnprocessable
+			}
+			outcome, err := json.Marshal(result)
+			if err != nil {
+				return nil, err
+			}
+			var applied int
+			err = tx.QueryRowContext(ctx, `INSERT INTO hatch_records(collection,id,revision,data) VALUES ('settlement_decisions',$1,1,$2)
+   ON CONFLICT(collection,id) DO UPDATE SET revision=hatch_records.revision+1,data=excluded.data RETURNING revision`, result.ID, outcome).Scan(&applied)
+			return nil, err
+		},
+	})
+}

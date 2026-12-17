@@ -1,0 +1,40 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/drblury/protoflow"
+)
+
+func RegisterCollect(svc *protoflow.Service, flow *protoflow.Workflows) error {
+	return protoflow.RegisterJSONRoutes(svc, protoflow.Routes{
+		Inputs: []string{"billing.confirmed", "audit.confirmed", "audit.duplicate"},
+	}, protoflow.JSONHandlerRegistration[*Payment, *Payment]{
+		Name: "collect",
+		Handler: func(ctx context.Context, evt protoflow.JSONMessageContext[*Payment]) ([]protoflow.JSONMessageOutput[*Payment], error) {
+			p := evt.Payload
+			if !p.valid() {
+				return nil, protoflow.ErrUnprocessable
+			}
+			if flow == nil {
+				return nil, nil
+			} // The isolated hatch try preview ends here.
+			var part string
+			switch protoflow.InputTopic(ctx) {
+			case "billing.confirmed":
+				part = "billing"
+			case "audit.confirmed", "audit.duplicate":
+				part = "audit"
+			default:
+				return nil, protoflow.ErrUnprocessable
+			}
+			value, err := json.Marshal(p.Cents)
+			if err != nil {
+				return nil, err
+			}
+			_, err = flow.Arrive(ctx, p.ID(), part, value)
+			return nil, err
+		},
+	})
+}

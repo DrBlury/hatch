@@ -1,4 +1,4 @@
-# Inspect dead letters from Hatch
+# Review interrupted deliveries and dead letters
 
 **For replaceable workers** the [deployment guide](KUBERNETES.md#observe-retry-and-restore) covers loopback dashboard access and separate read and replay credentials. Native PostgreSQL replay preserves the topic and message identity. An already committed input skips its SQL handler while its inbox entry survives. A pending journal command can block one scope until recovery. Reconcile remote effects before requeueing. Never delete that scope's only pending delivery.
 
@@ -13,6 +13,42 @@ This command works with **SQLite and PostgreSQL as the message transport**. Appl
 | `--operations replay` | Inspect and optionally restore one reviewed delivery with `PROTOFLOW_OPERATIONS_TOKEN` |
 
 The application bearer token cannot unlock operations. The two operations credentials must be distinct. Hatch reads the private `.env` and honors environment overrides. In replay mode a missing reader key allows the operator key to read. A rejected reader is never retried with the operator key. To give someone read-only access, provide just the reader key and a checkout without operator credentials. Do not copy the full service environment.
+
+## When a worker keeps disappearing
+
+Use a shared or Kubernetes service. Protoflow tracks a lost lease when a replacement claims the delivery. A crash, pause, network failure or delayed renewal can all cause a loss. A handler that returns an error counts separately and resets the consecutive-loss streak. A graceful handoff does neither. Settled rows disappear from the list.
+
+1. Open **Interruptions** in Protoflow or run `hatch interruptions`. Match the physical queue and correlation ID to your logs. Check age, reported failures and the last eight lease expiries. A [named subscription](WORKFLOWS.md) may be stuck while a sibling is healthy.
+2. With replay access, hold a single reviewed delivery if it is unsafe to keep retrying. An active transaction can still finish. A requested hold controls future attempts. Check the original receipt, business totals and any [external effect](DESTINATIONS.md).
+3. After resolving the cause, **read the row again**. Release its latest revision. This retains the body, queue ID, message ID, schedule, loss total and recorded retries, resetting the consecutive-loss streak. Check the receipt after the next claim.
+
+```sh
+hatch interruptions orders.priced
+hatch interruptions orders.priced --json
+# Use the exact ID and revision printed for the delivery you inspected.
+hatch interruptions hold --confirm "$REVISION" --reason investigation -- orders.priced "$ID"
+hatch interruptions orders.priced
+# Only after review and a fresh revision
+hatch interruptions release --confirm "$NEW_REVISION" --reason fault-fixed -- orders.priced "$ID"
+```
+
+Choose the true audit reason from `investigation`, `unsafe-delivery`, `dependency-restored`, `duplicate-checked`, `fault-fixed` or `release-approved`. If a revision changes or the reply is lost, check the current row and audit trail before acting again. When a business transaction already committed, the inbox lets the queue settle the missing acknowledgement without holding the completed sale.
+
+For a token-based Kubernetes console, use an authorized port-forward to the dashboard host, set `WEBUI_PORT` to the forwarded port and provide the matching operations credentials through a secure environment. Keep the working directory inside the service. In a split deployment forward an API pod. Never give an operator who only needs read access the complete service Secret. With [individual sign-in](OIDC.md), use the browser. The CLI uses static keys.
+
+### When to enable automatic holds
+
+Leave `max-interruptions=0` for tracking and automatic recovery unless somebody can review blocked work. Use `--operations replay --set max-interruptions=3` when creating the service to hold after three consecutive lost leases. For an existing Kubernetes release use `worker.maxInterruptions` (0–1,000,000) consistently across workers. A held row stays in PostgreSQL and contributes no due work to the scaler. A worker-only release at zero replicas may need a warm replica before an operator can reach its console.
+
+The generated `ops/queue-alerts.yml` contains [Prometheus rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/) for repeated loss, outstanding holds and failed inspection. Attach the exact project name as the `service` scrape label and separate cluster, namespace and environment. Equivalent replicas see the same rows. The rules use a maximum across those replicas. They warn at three losses independently of the hold threshold. Tune both to your deployment and monitor missing targets separately. Keep an always-on observer for scale-to-zero services.
+
+```sh
+cd ops
+promtool check rules queue-alerts.yml
+promtool test rules queue-alerts.test.yml
+```
+
+The local Prometheus tool loads the rules with the generated scrape configuration. A cluster needs its own [rule installation and tests](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/), notification routing and a staffed recovery path. See the [underlying gauges and hold semantics](https://github.com/DrBlury/protoflow/blob/1aecbd6f83e8ee0ec1e764836e2317c6d9026678/docs/interrupted-deliveries.md).
 
 ## Find every queue for a request
 

@@ -1,5 +1,12 @@
 # Updating an existing Hatch service
 
+## Upgrade a shared PostgreSQL service
+
+1. Preserve the running binary, original service name, schema history and a full restorable backup. Generate into a separate directory and review the [source changes](#compare-first) alongside your handwritten business logic. A recipe cannot reproduce those edits.
+2. Keep the same durable database and exact service identity across versions. Compare generated `internal/dbplan`, app startup, service configuration, handler registry, chart inputs and the Protoflow dependency **together**. Enabling workflows adds a `flow` argument to generated handlers. Keep the queue scope and delivery IDs stable.
+3. [Plan the database change](POSTGRES.md) on a restored copy before rollout. Recheck all jobs and [subscription names](WORKFLOWS.md). An old publisher can leave a plain message on a topic whose new handlers wait for named copies. Pause writers and drain before cutover.
+4. Apply the reviewed plan, update the role grants, require the migrated schema and run preflight. Recheck readiness, old request keys, pending business totals, deadlines and external outcomes. Keep old writers stopped until the combination is verified. For an incompatible rollback restore the complete state and reconcile anything accepted since the backup.
+
 ## Move a service to replaceable workers
 
 Preview a separate baseline with `hatch init staging --from ../shop/hatch.yaml --target kubernetes --dry-run` from a sibling directory. A target change replaces the transport and data backend with PostgreSQL, removes retired broker-only settings and selects a shared KV backend if necessary. Disable synthetic traffic explicitly with `--with-simulator=false`. Review the resulting recipe, Helm values, output consumers, credentials and database privileges. This command never migrates application data, offsets or live traffic.

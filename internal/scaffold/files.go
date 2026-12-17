@@ -103,7 +103,7 @@ func Edit(dir string, folders []string, dryRun bool, change Change) ([]string, e
 	for _, folder := range append(inputs, folders...) {
 		err = fs.WalkDir(root.FS(), folder, func(name string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
-				if (name == Manifest || name == eventDir || name == ParcelProtoFile || name == ParcelGoFile || name == "internal/delivery/http.go") && errors.Is(walkErr, fs.ErrNotExist) {
+				if (name == Manifest || name == eventDir || name == ParcelProtoFile || name == ParcelGoFile || name == "internal/delivery/http.go" || name == "internal/delivery/routes.go") && errors.Is(walkErr, fs.ErrNotExist) {
 					return nil
 				}
 				return walkErr

@@ -15,7 +15,9 @@ import (
 type {{.Name}}Input map[string]json.RawMessage
 type {{.Name}}Output map[string]json.RawMessage
 
-func Register{{.Name}}(svc *protoflow.Service) error {
+{{if .Workflows}}// Use flow with the handler context to join replies or schedule work atomically.
+// The isolated hatch try preview passes nil and has no persistent clock.
+{{end}}func Register{{.Name}}(svc *protoflow.Service{{if .Workflows}}, flow *protoflow.Workflows{{end}}) error {
 	{{if .DeliverHTTP}}
  handler:=handle{{.Name}}
  if svc.PostgresTransactionsEnabled(){
@@ -37,11 +39,11 @@ func Register{{.Name}}(svc *protoflow.Service) error {
 		{{if and .Publish (not .Routed)}}
 		PublishQueue: "{{.Publish}}",
 		{{end}}
-		Handler: {{if .DeliverHTTP}}handler{{else}}handle{{.Name}}{{end}},
+		Handler: {{if .DeliverHTTP}}handler{{else if .Workflows}}func(ctx context.Context, evt protoflow.JSONMessageContext[*{{.Name}}Input])([]protoflow.JSONMessageOutput[*{{.Name}}Output],error){return handle{{.Name}}(ctx,evt,flow)}{{else}}handle{{.Name}}{{end}},
 	})
 }
 
-func handle{{.Name}}(ctx context.Context, evt protoflow.JSONMessageContext[*{{.Name}}Input]) ([]protoflow.JSONMessageOutput[*{{.Name}}Output], error) {
+func handle{{.Name}}(ctx context.Context, evt protoflow.JSONMessageContext[*{{.Name}}Input]{{if .Workflows}}, flow *protoflow.Workflows{{end}}) ([]protoflow.JSONMessageOutput[*{{.Name}}Output], error) {
 	if evt.Payload == nil || *evt.Payload == nil {
 		return nil, protoflow.ErrUnprocessable
 	}

@@ -1,0 +1,63 @@
+package delivery
+
+import (
+ "embed"
+ "encoding/json"
+ "net/http"
+ "slices"
+ "maps"
+
+ "github.com/drblury/protoflow"
+)
+
+// The public page is only a static shell. No topics, recipient names or
+// decisions are embedded. The private APIs use the Protoflow operator grant.
+//
+//go:embed web/*
+var reviewFiles embed.FS
+
+func registerReviewConsole(svc *protoflow.Service,m *Manager)error{
+ if err:=svc.RegisterOperation("GET","/api/hatch/deliveries",m.scope);err!=nil{return err}
+ port:=svc.Conf.WebUIPort
+ if port==0{port=8081}
+ for _,asset:=range []struct{path,file,contentType string}{
+  {"/deliveries","index.html","text/html; charset=utf-8"},
+  {"/deliveries/app.css","app.css","text/css; charset=utf-8"},
+  {"/deliveries/app.js","app.js","text/javascript; charset=utf-8"},
+  {"/deliveries/hatch.svg","hatch.svg","image/svg+xml"},
+ }{
+  body,err:=reviewFiles.ReadFile("web/"+asset.file)
+  if err!=nil{return err}
+  svc.RegisterHTTPHandler(port,"GET "+asset.path,http.HandlerFunc(func(w http.ResponseWriter,_ *http.Request){
+   h:=w.Header()
+   h.Set("Content-Type",asset.contentType)
+   h.Set("Cache-Control","no-store")
+   h.Set("X-Content-Type-Options","nosniff")
+   h.Set("X-Frame-Options","DENY")
+   h.Set("Cross-Origin-Resource-Policy","same-origin")
+   h.Set("Referrer-Policy","same-origin")
+   h.Set("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+   _,_=w.Write(body)
+  }))
+ }
+ return nil
+}
+
+// Provide exactly the queues this operator can inspect. Each subsequent
+// request enforces these grants independently, including direct POSTs.
+func(m *Manager)scope(w http.ResponseWriter,r *http.Request){
+ identity,ok:=protoflow.OperationAccess(r.Context())
+ if !ok{http.Error(w,"forbidden",http.StatusForbidden);return}
+ type topicScope struct{
+  Name string `json:"name"`
+  Recipient string `json:"recipient"`
+  Review bool `json:"review"`
+ }
+ topics:=[]topicScope{}
+ for _,topic:=range slices.Sorted(maps.Keys(m.routes)){
+  if identity.CanRead(topic){
+   topics=append(topics,topicScope{topic,m.routes[topic].route.Recipient,identity.CanReplay(topic)})
+  }
+ }
+ _=json.NewEncoder(w).Encode(map[string]any{"service":identity.Service,"actor":identity.Actor,"topics":topics})
+}

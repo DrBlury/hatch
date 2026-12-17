@@ -25,6 +25,17 @@ func collection(p scaffold.Project, spec *openapi3.T, routes []scaffold.HTTPRout
 	vars := map[string]string{"base_url": "http://" + scaffold.LoopbackAddress(p.Setting("bind"), p.Port("api"))}
 	items := make([]json.RawMessage, 0, len(routes))
 	total := 0
+	examples, err := p.RouteExamples()
+	if err != nil {
+		return nil, err
+	}
+	if err = scaffold.CheckOperationTargets(routes, examples...); err != nil {
+		return nil, err
+	}
+	imported := map[string]scaffold.RequestExample{}
+	for _, example := range examples {
+		imported[example.Operation] = example
+	}
 	for _, r := range routes {
 		suffix := ""
 		if p.Distributed() && !(p.Scenario != "" && r.OperationID == "submitCommand") {
@@ -36,7 +47,7 @@ func collection(p scaffold.Project, spec *openapi3.T, routes []scaffold.HTTPRout
 				suffix = "_" + r.OperationID
 			}
 		}
-		item, err := postmanItem(spec.Paths.Value(r.Path), r, vars, suffix)
+		item, err := postmanItem(spec.Paths.Value(r.Path), r, vars, suffix, imported[r.OperationID])
 		if err != nil {
 			return nil, err
 		}
@@ -61,27 +72,48 @@ var (
 	fieldName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 
-func postmanItem(path *openapi3.PathItem, route scaffold.HTTPRoute, vars map[string]string, suffix string) ([]byte, error) {
+func postmanItem(path *openapi3.PathItem, route scaffold.HTTPRoute, vars map[string]string, suffix string, example scaffold.RequestExample) ([]byte, error) {
 	op := path.GetOperation(route.Method)
 	// Never allow an authored path to interpolate a Postman environment key.
 	if !strings.HasPrefix(route.Path, "/") || strings.ContainsAny(pathField.ReplaceAllString(route.Path, ""), "{}\r\n\\") {
 		return nil, errors.New("unsupported path template for Postman")
 	}
-	address := "{{base_url}}" + pathField.ReplaceAllStringFunc(route.Path, func(value string) string {
-		key := "path_" + value[1:len(value)-1]
-		vars[key] = "sample"
-		return "{{" + key + "}}"
-	})
-	headers, query := requiredFields(path, op, vars, suffix)
-	req := object{"method": route.Method, "url": address + query, "auth": object{"type": "noauth"}}
+	var headers []object
+	var address string
+	if example.Operation != "" {
+		// Use only the validated synthetic path, repeated query values and public
+		// business headers. Never replay a credential or a pasted header example.
+		address = example.Path
+		for _, name := range slices.Sorted(maps.Keys(example.Headers)) {
+			headers = append(headers, object{"key": name, "value": example.Headers[name]})
+		}
+		if op.Parameters.GetByInAndName("header", "Idempotency-Key") != nil {
+			key := "idempotency_key" + suffix
+			vars[key] = "sample-1" + suffix
+			headers = append(headers, object{"key": "Idempotency-Key", "value": "{{" + key + "}}"})
+		}
+	} else {
+		var query string
+		headers, query = requiredFields(path, op, vars, suffix)
+		address = pathField.ReplaceAllStringFunc(route.Path, func(value string) string {
+			key := "path_" + value[1:len(value)-1]
+			vars[key] = "sample"
+			return "{{" + key + "}}"
+		}) + query
+	}
+	req := object{"method": route.Method, "url": "{{base_url}}" + address, "auth": object{"type": "noauth"}}
 	if route.Auth == "bearer" {
 		req["auth"] = object{"type": "bearer", "bearer": []object{{"key": "token", "value": "{{HATCH_API_TOKEN}}", "type": "string"}}}
 	}
 	if body := op.RequestBody; body != nil && body.Value != nil {
 		if media := body.Value.Content["application/json"]; media != nil {
-			raw, err := jsonExample(media)
-			if err != nil {
-				return nil, err
+			raw := []byte(example.Body)
+			if len(raw) == 0 {
+				var err error
+				raw, err = jsonExample(media)
+				if err != nil {
+					return nil, err
+				}
 			}
 			headers = append(headers, object{"key": "Content-Type", "value": "application/json"})
 			req["body"] = object{"mode": "raw", "raw": string(raw), "options": object{"raw": object{"language": "json"}}}

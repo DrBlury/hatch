@@ -1,0 +1,74 @@
+package delivery
+
+import (
+ "database/sql"
+ "encoding/json"
+ "net/http"
+ "net/http/httptest"
+ "strings"
+ "testing"
+
+ "{{.Module}}/internal/serviceconfig"
+)
+
+func TestNamedRecipientActivation(t *testing.T){
+ for _,key:= range []string{"HATCH_IN_CLUSTER","HATCH_DELIVERY_BILLING_URL","HATCH_DELIVERY_BILLING_TOKEN","HATCH_DELIVERY_BILLING_CA_FILE"}{t.Setenv(key,"")}
+ db:=new(sql.DB)
+ spec:=serviceconfig.DeliveryRoute{Recipient:"billing",Fields:"id=order.id"}
+ target,err:=NewManager(db,"all").Register("billing.due",spec)
+ if err!=nil||target.Enabled(){t.Fatal("unconfigured development receiver should stay paused")}
+ t.Setenv("HATCH_IN_CLUSTER","1")
+ if _,err=NewManager(db,"worker").Register("billing.due",spec);err==nil{t.Fatal("missing recipient")}
+ target,err=NewManager(db,"api").Register("billing.due",spec)
+ if err!=nil||!target.Enabled()||target.client!=nil{t.Fatal("API registration needs no worker credentials")}
+ t.Setenv("HATCH_DELIVERY_BILLING_URL","https://billing.test/orders")
+ t.Setenv("HATCH_DELIVERY_BILLING_TOKEN","private-billing")
+ t.Setenv("HATCH_DELIVERY_BILLING_CA_FILE","/missing-test-ca")
+ if _,err=NewManager(db,"worker").Register("billing.due",spec);err==nil||strings.Contains(err.Error(),"private-billing"){t.Fatal("invalid CA or credential leakage")}
+ t.Setenv("HATCH_DELIVERY_BILLING_CA_FILE","")
+ m:=NewManager(db,"worker")
+ target,err=m.Register("billing.due",spec)
+ if err!=nil||!target.Enabled(){t.Fatal("valid worker settings",err)}
+ if _,err=m.Register("billing.due",spec);err==nil{t.Fatal("duplicate topic")}
+ if target.Send(t.Context(),"",nil)==nil{t.Fatal("expected a transactional worker")}
+}
+
+func TestNamedRecipientPreview(t *testing.T){
+ t.Setenv("HATCH_DELIVERY_BILLING_URL","invalid")
+ var trace strings.Builder
+ m:=NewPreview(&trace)
+ route:=serviceconfig.DeliveryRoute{Recipient:"billing",Fields:"amount=price.cents"}
+ msg:=map[string]json.RawMessage{"price":json.RawMessage(`{"currency":"omit","cents":7}`)}
+ if err:=m.Preview(route,msg);err!=nil||!strings.Contains(trace.String(),`{"amount":7}`)||strings.Contains(trace.String(),"omit"){t.Fatal("preview differs from the intended body")}
+ delete(msg,"price")
+ if m.Preview(route,msg)==nil{t.Fatal("missing source was hidden in preview")}
+}
+
+func TestStatusContract(t *testing.T){
+ r:=serviceconfig.DeliveryRecord{Key:"a",SHA256:"b"}
+ for _,data:=range []string{
+  `{"status":"accepted","key":"wrong","body_sha256":"b"}`,
+  `{"status":"accepted","key":"a","body_sha256":"wrong"}`,
+  `{"status":"absent","key":"a","body_sha256":"b","key":"a"}`,
+  `{"status":"absent","key":"a","body_sha256":"b"}[]`,
+  `{"status":"absent","key":"a","body_sha256":"b","extra":false}`,
+  `{"status":"absent","key":"a","body_sha256":null}`,
+  `{"status":"absent","key":"a"}`,
+  `{"status":"pending","key":"a","body_sha256":"b"}`,
+ }{if statusReply([]byte(data),r)!="unknown"{t.Error("accepted unverifiable lookup")}}
+ good:=`{"key":"a","body_sha256":"b","status":"accepted"}`
+ if statusReply([]byte(good),r)!="matched"||statusReply([]byte(strings.ReplaceAll(good,"accepted","absent")),r)!="absent"{t.Fatal("valid lookup denied")}
+}
+
+func TestReviewBody(t *testing.T){
+ raw:=`{"revision":"`+strings.Repeat("b",64)+`","action":"confirm","ticket":"SUP-9"}`
+ for _,req:=range []struct{body,ct string;want bool}{
+  {raw,"application/json",true},{raw,"text/plain",false},{raw+raw,"application/json",false},
+  {strings.Replace(raw,`"confirm"`,`"retry","action":"confirm"`,1),"application/json",false},
+  {raw+strings.Repeat(" ",2048),"application/json",false},
+ }{
+  r:=httptest.NewRequest(http.MethodPost,"/review",strings.NewReader(req.body))
+  r.Header.Set("Content-Type",req.ct)
+  if _,ok:=readReview(httptest.NewRecorder(),r);ok!=req.want{t.Fatal("bad review accepted or rejected")}
+ }
+}

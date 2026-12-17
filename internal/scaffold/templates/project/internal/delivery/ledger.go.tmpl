@@ -1,0 +1,156 @@
+package delivery
+
+import (
+ "context"
+ "crypto/rand"
+ "database/sql"
+ "encoding/hex"
+ "errors"
+ "fmt"
+ "time"
+
+ "{{.Module}}/internal/serviceconfig"
+ "github.com/drblury/protoflow/transport/postgres"
+)
+
+// See internal/dbplan for the ledger migration and retention boundary.
+const recordCols=`id,topic,recipient,action,policy,provider_key,body_sha256,correlation_sha256,
+state,attempts,http_status,revision,updated_at,binding_sha256,manual_retries`
+
+type row interface{ Scan(...any)error }
+func readRecord(src row)(serviceconfig.DeliveryRecord,string,error){
+ var r serviceconfig.DeliveryRecord
+ var binding string
+ err:=src.Scan(&r.ID,&r.Topic,&r.Recipient,&r.Action,&r.Policy,&r.Key,&r.SHA256,&r.CorrelationHash,
+  &r.State,&r.Attempts,&r.HTTP,&r.Revision,&r.Updated,&binding,&r.ManualRetries)
+ if err==nil&&(!r.Valid()||!serviceconfig.DeliveryID(binding)){return r,binding,errLedger}
+ return r,binding,err
+}
+
+func lockRecord(ctx context.Context,tx *sql.Tx,topic,id string)(serviceconfig.DeliveryRecord,string,error){
+ return readRecord(tx.QueryRowContext(ctx,"SELECT "+recordCols+" FROM hatch_deliveries WHERE topic=$1 AND id=$2 FOR UPDATE NOWAIT",topic,id))
+}
+
+func beginLedger(ctx context.Context,db *sql.DB)(*sql.Tx,error){
+ return (postgres.TransactionTimeouts{Statement:2*time.Second, Idle:7*time.Second}).BeginWrite(ctx,db,sql.LevelReadCommitted)
+}
+
+func revision()string{
+ var nonce [32]byte
+ rand.Read(nonce[:])
+ return hex.EncodeToString(nonce[:])
+}
+
+type reviewer struct { actor,issuer,service,ticket string }
+
+func recordEvent(ctx context.Context,tx *sql.Tx,r serviceconfig.DeliveryRecord,event string,who reviewer)error{
+ var seq int64
+ return tx.QueryRowContext(ctx,`INSERT INTO hatch_delivery_events
+  (delivery_id,event,state,revision,attempts,http_status,at,actor,issuer,service,ticket)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING sequence`,
+  r.ID,event,r.State,r.Revision,r.Attempts,r.HTTP,r.Updated,who.actor,who.issuer,who.service,who.ticket).Scan(&seq)
+}
+
+func transition(ctx context.Context,tx *sql.Tx,r *serviceconfig.DeliveryRecord,state,event string,code int,who reviewer)error{
+ next:=revision()
+ // Authorizing one extra POST never resets the original automatic budget.
+ // Keep this decision durable even if that next attempt is interrupted.
+ if state=="held"||state=="approved"{r.ManualRetries=true}
+ err:=tx.QueryRowContext(ctx,`UPDATE hatch_deliveries SET state=$3,attempts=$4,http_status=$5,
+ revision=$6,manual_retries=$7,updated_at=clock_timestamp() WHERE id=$1 AND revision=$2
+ RETURNING updated_at`,r.ID,r.Revision,state,r.Attempts,code,next,r.ManualRetries).Scan(&r.Updated)
+ if err!=nil{return err}
+ r.Revision,r.State,r.HTTP=next,state,code
+ return recordEvent(ctx,tx,*r,event,who)
+}
+
+var (
+ errConflict=errors.New("delivery contract changed. Restore the original recipient, policy, action and body before replay")
+ errLedger=errors.New("delivery ledger unavailable. Check the original delivery before replay")
+ errUnconfirmed=errors.New("delivery unconfirmed. Review the delivery ledger before replay")
+)
+
+// A remote HTTP effect cannot be rolled back by PostgreSQL. Reserve the exact
+// key and request digest in an independent transaction BEFORE any POST. Then
+// take a row lock for the bounded request so an operator cannot approve a
+// concurrent send. A killed sender leaves a durable 'sending' reservation.
+// Retry decisions never depend on pod-local state.
+func(d *Destination) dispatch(parent context.Context,want serviceconfig.DeliveryRecord,payload []byte)error{
+ ctx,cancel:=context.WithTimeout(parent,12*time.Second)
+ defer cancel()
+ binding:=digest(fmt.Appendf(nil,"%q/%q/%q/%t/%q/%q/%q",d.endpoint,want.Recipient,want.Policy,d.route.Lookup,want.Action,want.Key,want.SHA256))
+ r,err:=d.prepare(ctx,want,binding)
+ if errors.Is(err,errConflict){return errConflict}
+ if err!=nil{return errLedger}
+ if r.State=="accepted"{return nil}
+ if r.State!="sending"{return errUnconfirmed}
+ return d.transmit(ctx,r,binding,payload)
+}
+
+func(d *Destination) prepare(ctx context.Context,want serviceconfig.DeliveryRecord,binding string)(serviceconfig.DeliveryRecord,error){
+ tx,err:=beginLedger(ctx,d.db)
+ if err!=nil{return want,err}
+ defer func(){_=tx.Rollback()}()
+ want.Revision,want.State,want.Attempts=revision(),"sending",1
+ want.ManualRetries=want.Policy=="review"
+ err=tx.QueryRowContext(ctx,`INSERT INTO hatch_deliveries
+  (id,topic,recipient,action,policy,provider_key,body_sha256,correlation_sha256,
+   state,attempts,http_status,revision,binding_sha256,manual_retries)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,'sending',1,0,$9,$10,$11)
+  ON CONFLICT (id) DO NOTHING RETURNING updated_at`,want.ID,want.Topic,want.Recipient,want.Action,want.Policy,
+  want.Key,want.SHA256,want.CorrelationHash,want.Revision,binding,want.ManualRetries).Scan(&want.Updated)
+ if err==nil{
+  if err=recordEvent(ctx,tx,want,"reserved",reviewer{});err!=nil{return want,err}
+  return want,tx.Commit()
+ }
+ if !errors.Is(err,sql.ErrNoRows){return want,err}
+ r,saved,err:=lockRecord(ctx,tx,want.Topic,want.ID)
+ if err!=nil{return r,err}
+ if saved!=binding||r.SHA256!=want.SHA256||r.Key!=want.Key||r.Policy!=want.Policy||r.Recipient!=want.Recipient||r.Action!=want.Action{return r,errConflict}
+ if r.State=="accepted"{return r,nil}
+ if d.route.Lookup{
+  pending:="uncertain"
+  if r.State=="approved"||r.State=="held" { pending=r.State }
+  lookup,cancel:=context.WithTimeout(ctx,2*time.Second)
+  result,code:=d.call(lookup,r,nil)
+  cancel()
+  switch result{
+  case "matched":
+   err=transition(ctx,tx,&r,"accepted","matched",code,reviewer{})
+  case "absent":
+   err=transition(ctx,tx,&r,pending,"absent",code,reviewer{})
+  default:
+   err=transition(ctx,tx,&r,pending,"unknown",code,reviewer{})
+  }
+  if err!=nil{return r,err}
+  if result!="absent"{return r,tx.Commit()}
+ }
+ // A reviewed retry authorizes one new attempt. Increasing the configured
+ // limit cannot release a previously held delivery.
+ if r.State!="approved"&&(r.ManualRetries||r.State=="held"||r.Policy!="idempotent"||r.Attempts>=d.route.Attempts){
+  if r.State!="held"{
+   if err=transition(ctx,tx,&r,"held","held",r.HTTP,reviewer{});err!=nil{return r,err}
+  }
+  return r,tx.Commit()
+ }
+ r.Attempts++
+ if err=transition(ctx,tx,&r,"sending","reserved",0,reviewer{});err!=nil{return r,err}
+ return r,tx.Commit()
+}
+
+func(d *Destination)transmit(ctx context.Context,request serviceconfig.DeliveryRecord,binding string,payload []byte)error{
+ tx,err:=beginLedger(ctx,d.db)
+ if err!=nil{return errLedger}
+ defer func(){_=tx.Rollback()}()
+ r,saved,err:=lockRecord(ctx,tx,request.Topic,request.ID)
+ if err!=nil||saved!=binding||r.Revision!=request.Revision||r.Key!=request.Key||r.SHA256!=request.SHA256||r.State!="sending"{return errLedger}
+ result,code:=d.call(ctx,r,payload)
+ state,event:="accepted","accepted"
+ if result!="accepted"{
+  state,event="uncertain","unconfirmed"
+  if r.ManualRetries||r.Policy=="review"||r.Attempts>=d.route.Attempts{state="held"}
+ }
+ if transition(ctx,tx,&r,state,event,code,reviewer{})!=nil||tx.Commit()!=nil{return errLedger}
+ if state!="accepted"{return errUnconfirmed}
+ return nil
+}

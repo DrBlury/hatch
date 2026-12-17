@@ -12,33 +12,73 @@ import (
 	"strings"
 	"time"
 
+	"github.com/drblury/hatch/internal/scaffold"
 	"github.com/spf13/cobra"
 )
 
+func checkLocalOperation(ctx context.Context, dir string, req scaffold.RequestExample) error {
+	if req.Operation == "" {
+		return nil
+	}
+	doc, err := scaffold.ReadOpenAPI(ctx, dir)
+	if err != nil {
+		return err
+	}
+	return scaffold.CheckOperationTargets(scaffold.HTTPRoutes(doc), req)
+}
+
 func requestCmd() *cobra.Command {
-	var data, match, key string
+	var data, match, key, operation string
 	var headers, wait, sample bool
+	var params, omit []string
 	var timeout time.Duration
 	cmd := &cobra.Command{
-		Use: "request [method] </path>", Short: "Call the local API using its configured port and bearer token",
-		Args: cobra.RangeArgs(1, 2),
+		Use: "request [method] [/path]", Short: "Call the local API using its configured port and bearer token",
+		Args: cobra.MaximumNArgs(2),
 		Example: `  hatch request /readyz
+  hatch request --operation findInventory --param path.tenant=berlin --param header.X-Site=BER --omit query.limit -i
   hatch request POST /orders --sample -i
   hatch request POST /orders --wait -i -d '{"sku":"clay","quantity":3,"unit_price_cents":1299}'
   hatch request POST /warehouses/east/commands --key demo-1 --wait -i -d '{"action":"receive","receipt_id":"IN-51","items":[{"sku":"HUB-4","quantity":20}]}'`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			method, path := "GET", args[len(args)-1]
-			if len(args) == 2 {
-				method = strings.ToUpper(args[0])
+			if (len(args) == 0) == (operation == "") {
+				return errors.New("choose a local path or --operation ID")
+			}
+			if operation == "" && len(params)+len(omit) > 0 {
+				return errors.New("--param and --omit require --operation ID")
+			}
+			if cmd.Flags().Changed("data") && slices.Contains(omit, "body") {
+				return errors.New("choose --data or --omit body")
+			}
+			dir, p, err := currentProject()
+			if err != nil {
+				return err
+			}
+			method, path := "GET", ""
+			var extra map[string]string
+			var body io.Reader
+			if operation != "" {
+				req, err := p.OperationWithParams(operation, params, omit)
+				if err != nil {
+					return err
+				}
+				if err = checkLocalOperation(cmd.Context(), dir, req); err != nil {
+					return err
+				}
+				method, path, extra = req.Method, req.Path, req.Headers
+				if req.Body != "" {
+					body = strings.NewReader(req.Body)
+				}
+			} else {
+				path = args[len(args)-1]
+				if len(args) == 2 {
+					method = strings.ToUpper(args[0])
+				}
 			}
 			if !slices.Contains([]string{"GET", "HEAD", "PUT", "POST", "DELETE", "PATCH"}, method) {
 				return errors.New("use GET, HEAD, PUT, POST, DELETE or PATCH")
 			}
 			if _, err := localPath(path); err != nil {
-				return err
-			}
-			dir, p, err := currentProject()
-			if err != nil {
 				return err
 			}
 			command := method == http.MethodPost && commandScope(p.ScenarioPath(), path) != ""
@@ -58,7 +98,6 @@ func requestCmd() *cobra.Command {
 			if timeout <= 0 {
 				return errors.New("--timeout must be positive")
 			}
-			var body io.Reader
 			if sample {
 				if cmd.Flags().Changed("data") {
 					return errors.New("choose --sample or --data")
@@ -67,7 +106,11 @@ func requestCmd() *cobra.Command {
 				if first.Body == "" || first.Method != method || first.Path != path {
 					return errors.New("--sample only sends the generated example to its original method and path. Check your service README or supply --data")
 				}
+				if err = checkLocalOperation(cmd.Context(), dir, first); err != nil {
+					return err
+				}
 				body = strings.NewReader(first.Body)
+				extra = first.Headers
 			}
 			api, err := projectAPI(cmd.Context(), dir, p)
 			if err != nil {
@@ -79,7 +122,7 @@ func requestCmd() *cobra.Command {
 					body = cmd.InOrStdin()
 				}
 			}
-			reply, err := api.callWithKey(cmd.Context(), method, path, body, match, key)
+			reply, err := api.callWithHeaders(cmd.Context(), method, path, body, match, key, extra)
 			if err != nil {
 				return err
 			}
@@ -106,13 +149,21 @@ func requestCmd() *cobra.Command {
 				}
 			}
 			if headers {
-				api.showHeaders(cmd, reply)
+				var names []string
+				if operation != "" {
+					names = p.ContractResponseHeaders()
+				}
+				api.showHeaders(cmd, reply, names...)
 			}
 			return api.printReply(cmd, reply)
 		},
 	}
+	cmd.Flags().StringArrayVarP(&params, "param", "p", nil, "Supply a public imported parameter (path.NAME, query.NAME or header.NAME)=VALUE. Repeat query lists")
+	cmd.Flags().StringArrayVar(&omit, "omit", nil, "Omit an optional query.NAME, header.NAME or body from an imported example")
+	cmd.Flags().StringVar(&operation, "operation", "", "Send the synthetic request for this imported operation ID, including any write")
 	cmd.Flags().StringVarP(&data, "data", "d", "", "JSON body, or - to read from stdin")
 	cmd.Flags().BoolVar(&sample, "sample", false, "Send the synthetic body for the first request shown in the project README")
+	cmd.MarkFlagsMutuallyExclusive("operation", "sample")
 	cmd.Flags().StringVar(&match, "if-match", "", "ETag for a conditional update")
 	cmd.Flags().StringVar(&key, "key", "", "Idempotency-Key for a command or distributed write. Reuse only for the same request")
 	cmd.Flags().BoolVarP(&headers, "include", "i", false, "Show status, request and submission IDs, replay, location, ETag, event and content type")
@@ -133,9 +184,10 @@ func (a *localAPI) display(text string) string {
 	}, text)
 }
 
-func (a *localAPI) showHeaders(cmd *cobra.Command, r localResponse) {
+func (a *localAPI) showHeaders(cmd *cobra.Command, r localResponse, extra ...string) {
 	cmd.Println(a.display(r.status))
-	for _, key := range []string{"X-Request-ID", "Hatch-Submission-ID", "Idempotency-Replayed", "Location", "ETag", "Hatch-Event", "Content-Type"} {
+	names := []string{"X-Request-ID", "Hatch-Submission-ID", "Idempotency-Replayed", "Location", "ETag", "Hatch-Event", "Hatch-Contract", "Content-Type"}
+	for _, key := range append(names, extra...) {
 		if value := r.header.Get(key); value != "" {
 			cmd.Printf("%s: %s\n", key, a.display(value))
 		}

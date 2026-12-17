@@ -9,6 +9,7 @@ import {
 import { onboarding, defaultModule, fieldSummary } from "./onboarding.js";
 import { apiOnly, deployControls, deploymentName, deploymentReview, distributed, explain } from "./deployment.js";
 import { handoffs } from "./handoff.js";
+import { contractList, contractNotice } from "./route-picker.js";
 import { compareBundles } from "./compare.js";
 
 (() => {
@@ -165,6 +166,8 @@ import { compareBundles } from "./compare.js";
         ports.find((el) => el?.value)
       );
     }
+    if (message.includes("max-interruptions"))
+      return $(prefix + "settings-max-interruptions");
     if (message.includes("sql-max-deliver must"))
       return $(prefix + "settings-sql-max-deliver");
     const setting = message.match(/invalid ([\w-]+) setting/);
@@ -373,6 +376,7 @@ import { compareBundles } from "./compare.js";
     if (target === "local") {
       const was = localChoices.get(d);
       delete d.target;
+      delete d.features.workflows;
       delete d.scaling;
       const defaults = was || catalog.presets[d.starter].local;
       d.transport = defaults.transport;
@@ -439,6 +443,7 @@ import { compareBundles } from "./compare.js";
         !f.api || isCase() || remote,
       ],
       ["dashboard", "Dashboard", "Rates, counts and live flow."],
+      ...(remote ? [["workflows", "Timers and joins", "Wait for several replies or schedule a task in Go. PostgreSQL retains the deadline across restarts."]] : []),
       [
         "metrics",
         "Metrics",
@@ -506,8 +511,64 @@ import { compareBundles } from "./compare.js";
       .filter(Boolean);
   const topicList = (str, empty) =>
     `<div class="topic">${(parts(str).length ? parts(str) : [empty]).map((x) => `<span>${esc(x)}</span>`).join("")}</div>`;
+  const sendsHTTPS = (r) => !!(r.deliver_http || r.recipient);
   const diagram = (r) =>
-    `${topicList(r.consume, "Source")}${icon("right")}<span class="node">${esc(r.name || "Handler")}</span>${icon("right")}${topicList(r.publish, r.deliver_http ? "HTTPS" : "Finish")}`;
+    `${topicList(r.consume, "Source")}${icon("right")}<span class="node">${esc(r.name || "Handler")}${r.subscription ? " · " + esc(r.subscription) : ""}</span>${icon("right")}${topicList(r.publish, r.recipient || (sendsHTTPS(r) ? "HTTPS" : "Finish"))}`;
+  function clearRecipient(route) {
+    for (const key of Object.keys(route))
+      if (key === "recipient" || key.startsWith("delivery_")) delete route[key];
+  }
+  function startRecipient(route) {
+    // Default a new network handoff to one attempt. Switching to the
+    // legacy shared endpoint or opting into retries is a separate choice.
+    const suggested = (route.name || "")
+      .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+      .toLowerCase().replace(/[^a-z0-9]+/g, "-")
+      .slice(0, 27).replace(/-+$/g, "");
+    const base = /^[a-z]/.test(suggested) ? suggested : "recipient";
+    let name = base, i = 1;
+    while (draft.routes.some((r) => r.recipient === name)) name = base + "-" + (++i);
+    route.recipient = name;
+    route.delivery_policy = "review";
+    route.deliver_http = true;
+  }
+  function deliveryControls(id, r) {
+    const enabled = sendsHTTPS(r);
+    let controls = toggle(id + "deliver_http", "Send JSON to an HTTPS API", enabled,
+      "Use one input and no output topics. Set the actual URL and token on the worker.",
+      !enabled && (!!r.publish || parts(r.consume).length > 1));
+    if (!enabled) return controls;
+    const named = !!(r.recipient || r.delivery_policy);
+    controls += select(id + "delivery_mode", "Recipient", named ? "named" : "shared", [
+      { id: "named", name: "Named · separate credential" },
+      { id: "shared", name: "Shared · full JSON" },
+    ], named ? "Reuse a name only to share its endpoint and credential." :
+      "Sends the entire object. Only use if this API stores Idempotency-Key atomically with its changes. Choose Named for review or selected fields.");
+    if (!named) return controls;
+    const auto = r.delivery_policy === "idempotent";
+    controls += text(id + "recipient", "Recipient name", r.recipient, "billing", {
+      max: 32, hint: "Use lowercase letters, digits and interior hyphens. Start with a letter.",
+    });
+    controls += text(id + "delivery_action", "Action", r.delivery_action, "post", {
+      max: 80, optional: true, hint: "Part of the delivery key. Use a stable name, like capture-v1.",
+    });
+    controls += text(id + "delivery_fields", "Send only these fields", r.delivery_fields, "id=record.id,amount=record.data.cents", {
+      max: 4096, full: true, optional: true,
+      hint: "List output=input.path pairs. A missing path stops delivery. Leave empty to send the full JSON object.",
+    });
+    controls += select(id + "delivery_policy", "If the reply is lost", r.delivery_policy || "review", [
+      { id: "review", name: "Wait for review" },
+      { id: "idempotent", name: "Retry with the same key" },
+    ], auto ? "Only if this API deduplicates Idempotency-Key. The queue can stop earlier." :
+      "Send once. Manual retries require replay access.");
+    if (auto) controls += select(id + "delivery_attempts", "Maximum sends", String(r.delivery_attempts || 4),
+      Array.from({ length: 16 }, (_, i) => String(i + 1)));
+    controls += text(id + "delivery_timeout", "Request timeout", r.delivery_timeout, "5s", {
+      optional: true, max: 16, hint: "Between 100ms and 5s.",
+    });
+    return controls + toggle(id + "delivery_lookup", "Check status before resending", !!r.delivery_lookup,
+      "Only if the API implements the Hatch status GET contract. Unverified results block another send.");
+  }
   function routeRow(type, r, i) {
     const id = type + "." + i + ".",
       handler = type === "routes",
@@ -545,12 +606,16 @@ import { compareBundles } from "./compare.js";
          "Publish to",
          r.publish,
          "stock.reserve, audit.orders",
-         { full: true, optional: true, disabled: !!r.deliver_http },
+         { full: true, optional: true, disabled: sendsHTTPS(r) },
        ) +
+       (distributed(draft)
+         ? text(id + "subscription", "Independent copy", r.subscription, "billing", {
+             max: 63, full: true, optional: true,
+             hint: "Leave empty for one consumer. For independent copies, give every handler on this topic a different subscription. Start with a lowercase letter, then use lowercase letters, digits, _ or -. The name pfsub is reserved.",
+           })
+         : "") +
        (distributed(draft) && r.type === "json"
-         ? toggle(id + "deliver_http", "Send the JSON to an idempotent HTTPS API", !!r.deliver_http,
-           "Use one input and no output topics. Only enable for a recipient that stores Idempotency-Key with its changes. Review the fields before supplying a worker credential.",
-           !r.deliver_http && (!!r.publish || parts(r.consume).length > 1))
+         ? deliveryControls(id, r)
          : "")
      : text(
          id + "path",
@@ -612,6 +677,11 @@ import { compareBundles } from "./compare.js";
      </div></section>`;
   }
   function endpointRow(e, i) {
+    if (e.contract) return `<section class="panel">
+       <div class="row">${heading("Imported operation " + (i + 1), "tab")}${btn("remove:endpoints:" + i, icon("x") + "Remove", "link", `aria-label="Remove HTTP endpoint ${i + 1}"`)}</div>
+       ${contractList([e])}
+       <p class="hint">Preserved from OpenAPI. Edit its contract in hatch.yaml and reopen the recipe to change these rules.</p>
+     </section>`;
     const id = "endpoints." + i + ".";
     const ref = { optional: true, schemas: true, max: 100 };
     const method = (e.method || "get").toLowerCase();
@@ -650,6 +720,7 @@ import { compareBundles } from "./compare.js";
      <p class="sub">Define a schema once and reuse it across routes. Endpoints validate JSON and can publish messages. They echo matching inputs or return an example until you add business logic.</p>
      <datalist id="schemaChoices">${schemaChoices()}</datalist>
      ${d.schemas.map(schemaRow).join("")}
+     ${d.endpoints.some(e => e.contract) ? contractNotice(d.endpoints.filter(e => e.contract), distributed(d)) : ""}
      ${d.endpoints.map(endpointRow).join("")}
      <div class="adds">${btn("add:schemas", icon("plus") + "Schema")}${btn("add:endpoints", icon("plus") + "HTTP endpoint")}</div>
     </details>`;
@@ -786,12 +857,14 @@ import { compareBundles } from "./compare.js";
  ${["inputs", "resources", "routes"].map((type) => d[type].map((r, i) => routeRow(type, r, i)).join("")).join("")}
  <div class="adds">${btn("add:routes", icon("plus") + "Handler")}${d.features.api ? btn("add:inputs", icon("plus") + "POST input") + btn("add:resources", icon("plus") + "Collection") : ""}</div>${customHTTP(d)}`;
   }
+  const crashHint = (replay) => replay ? "0 keeps retrying. Set 3 to pause after three consecutive expired leases until an operator reviews and releases the message." : "Track interruptions and keep retrying. Enable replay to allow holds.";
   const settingNames = {
     log: "Log format",
     level: "Log level",
     "poison-queue": "Poison queue",
     retries: "Handler retries",
     "sql-max-deliver": "SQL deliveries",
+    "max-interruptions": "Lost leases before holding a message",
     "retry-initial": "Initial delay",
     "retry-max": "Maximum delay",
     bind: "Server bind address",
@@ -876,12 +949,14 @@ import { compareBundles } from "./compare.js";
         (edit ? catalog.local.operations : draft.runtime.operations) ===
         "replay";
       const locked = distributed(edit ? catalog.local : draft);
-      const disabled = f.id === "poison-queue" && (replay || locked);
+      const disabled = (f.id === "poison-queue" && (replay || locked)) || (f.id === "max-interruptions" && !replay);
       const hint =
         f.id === "cors"
           ? "Space-separated origins. Clear to turn off."
           : f.id === "poison-queue"
             ? locked ? "Shared deliveries stay in the native dead-letter queue." : queueHint(replay)
+            : f.id === "max-interruptions"
+              ? crashHint(replay)
             : f.id === "sql-max-deliver"
               ? "1–16 total deliveries, including the first."
               : f.id === "retries"
@@ -907,6 +982,7 @@ import { compareBundles } from "./compare.js";
     const policy = [
       "retries",
       "sql-max-deliver",
+      "max-interruptions",
       "retry-initial",
       "retry-max",
       "poison-queue",
@@ -1122,7 +1198,7 @@ import { compareBundles } from "./compare.js";
         : "";
     const route = p.routes?.find(
       (r) =>
-        r.method.toUpperCase() === p.first?.method && r.path === p.first.path,
+        p.first?.operation ? r.operation_id === p.first.operation : r.method.toUpperCase() === p.first?.method && r.path === p.first.path,
     );
     const explorer =
       from.explorer && route?.operation_id
@@ -1182,7 +1258,7 @@ import { compareBundles } from "./compare.js";
     if (p.request?.startsWith("hatch request ")) {
       const first = p.first;
       const flow = p.links?.dashboard?.endsWith("#stream") && first?.publishes;
-      const meaning = {
+      const meaning = first?.operation && !first.publishes ? "· local preview with synthetic data" : {
         201: "Created",
         202: "Accepted for processing",
         204: "Saved without a response body",
@@ -1475,6 +1551,16 @@ import { compareBundles } from "./compare.js";
       target = local;
     }
     for (const k of keys) target = target[k];
+    if (keys[0] === "routes" && last === "delivery_mode") {
+      clearRecipient(target);
+      target.deliver_http = true;
+      // An unfinished named recipient must fail validation, never silently
+      // switch to the shared endpoint and its broader retry policy.
+      if (value === "named") startRecipient(target);
+      return;
+    }
+    if (keys[0] === "routes" && last === "deliver_http" && value) startRecipient(target);
+    if (keys[0] === "routes" && last === "delivery_attempts") value = Number(value);
     if (keys.at(-1) === "ports") {
       if (value === "") delete target[last];
       else
@@ -1511,6 +1597,14 @@ import { compareBundles } from "./compare.js";
     if (!d.kv || d.kv === "none") f.kv_api = false;
     if (!f.dashboard && r.operations) r.operations = "off";
     if (!sql() && r.operations === "replay") r.operations = "read";
+    const limit = $("runtime-settings-max-interruptions");
+    if (r.operations !== "replay" || !distributed(d)) delete r.settings["max-interruptions"];
+    if (path === "runtime.operations" && limit) {
+      limit.disabled = r.operations !== "replay";
+      limit.value = limit.disabled ? "" : r.settings["max-interruptions"] || "0";
+      limit.placeholder = limit.disabled ? "Off" : "0";
+      limit.closest("label").querySelector(".hint").textContent = crashHint(!limit.disabled);
+    }
     const queue = $("runtime-settings-poison-queue");
     if (path === "runtime.operations" && queue) {
       const replay = r.operations === "replay" || distributed(d);
@@ -1586,7 +1680,7 @@ import { compareBundles } from "./compare.js";
     if (path.startsWith("routes.")) {
       const i = path.split(".")[1];
       const r = draft.routes[i], option = $("routes-" + i + "-deliver_http");
-      if (option) option.disabled = !r.deliver_http && (!!r.publish || parts(r.consume).length > 1);
+      if (option) option.disabled = !sendsHTTPS(r) && (!!r.publish || parts(r.consume).length > 1);
       $("diagram-" + i).innerHTML = diagram(r);
     }
     schedule();
@@ -1606,10 +1700,14 @@ import { compareBundles } from "./compare.js";
     if (mode === "new") {
       if (index === 1 || path === "runtime.operations") reconcile(path);
       if (index === 2) updateEndpoint(path);
-      if (path.startsWith("routes.") && /\.(type|proto_type|deliver_http)$/.test(path)) {
+      if (path.startsWith("routes.") && /\.(type|proto_type|deliver_http|delivery_mode|delivery_policy)$/.test(path)) {
         const route = draft.routes[path.split(".")[1]];
         if (route.type !== "proto") delete route.proto_type;
-        if (route.type !== "json" || !route.deliver_http) delete route.deliver_http;
+        if (route.type !== "json" || (path.endsWith(".deliver_http") && !el.checked)) {
+          delete route.deliver_http;
+          clearRecipient(route);
+        }
+        if (route.delivery_policy === "review") delete route.delivery_attempts;
         render(false, el.id);
       } else if (index === 1) render(false, el.id);
     }

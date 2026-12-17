@@ -35,6 +35,9 @@ func (h Handler) EditSources() []string {
 	if h.ProtoType == ParcelType {
 		return []string{"handlers", "go.mod", ParcelProtoFile, ParcelGoFile}
 	}
+	if h.Recipient != "" {
+		return []string{"handlers", "go.mod", "internal/delivery/http.go", "internal/delivery/routes.go"}
+	}
 	if h.DeliverHTTP {
 		return []string{"handlers", "go.mod", "internal/delivery/http.go"}
 	}
@@ -86,6 +89,9 @@ func (h Handler) validateTopics() error {
 	if h.Consume == "" {
 		return fmt.Errorf("specify at least one --consume topic")
 	}
+	if err := h.validateSubscription(); err != nil {
+		return err
+	}
 	seen := map[string]string{}
 	for _, list := range []struct {
 		flag  string
@@ -94,6 +100,12 @@ func (h Handler) validateTopics() error {
 		for i, value := range list.names {
 			if !topic.MatchString(value) {
 				return fmt.Errorf("invalid --%s topic %d, use letters, numbers, underscores, hyphens and dots with commas between topics", list.flag, i+1)
+			}
+			if strings.HasPrefix(value, "pf.clock.") {
+				return fmt.Errorf("topic %q is reserved for workflow timers", value)
+			}
+			if strings.Contains(value+".", subscriptionMarker) {
+				return fmt.Errorf("topic %q uses reserved .pfsub. segment, use --subscription instead", value)
 			}
 			if previous := seen[value]; previous == list.flag {
 				return fmt.Errorf("duplicate --%s topic %q", list.flag, value)
@@ -128,19 +140,24 @@ func (h Handler) RouteLiteral() string {
 // proposed output back to any proposed input. A diamond is a valid graph.
 func (h Handler) checkRouting(registered []registeredHandler) error {
 	graph := map[string][]string{}
+	occupied := map[string]bool{}
 	for _, current := range registered {
 		if strings.EqualFold(current.name, h.Name) {
 			return fmt.Errorf("handler name %s is already used in %s", h.Lower(), current.file)
 		}
 		outputs := handlerTopics(current.publish)
 		for _, input := range handlerTopics(current.consume) {
-			graph[input] = outputs
+			source, _, _ := strings.Cut(input, subscriptionMarker)
+			graph[source] = append(graph[source], outputs...)
+			occupied[input] = true
 		}
 	}
 	inputs := map[string]bool{}
-	for _, name := range h.Inputs() {
-		if _, found := graph[name]; found {
-			return fmt.Errorf("topic %s already has a consumer", name)
+	for _, q := range h.DeliveryInputs() {
+		name, _, _ := strings.Cut(q, subscriptionMarker)
+		_, hasInputs := graph[name]
+		if occupied[q] || occupied[name] || h.Subscription == "" && hasInputs {
+			return fmt.Errorf("topic %s already has a consumer, give each independent consumer a distinct subscription", q)
 		}
 		inputs[name] = true
 	}

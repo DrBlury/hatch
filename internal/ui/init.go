@@ -222,11 +222,22 @@ func (m *wizard) open() {
 			id = "local"
 		}
 	case recipient:
-		if m.handler.DeliverHTTP {
+		if m.namedDelivery() {
+			id = "named"
+		} else if m.handler.DeliverHTTP {
 			id = "https"
 		} else {
 			id = "here"
 		}
+	case recipientName:
+		v, hint = m.handler.Recipient, "billing"
+	case recipientAction:
+		v, hint = m.handler.DeliveryAction, "post"
+	case recipientFields:
+		v, hint = m.handler.DeliveryFields, "id=record.id,amount=record.data.cents"
+		m.input.CharLimit = 4096
+	case recipientPolicy:
+		id = m.recoveryPolicy()
 	case traffic:
 		id = m.project.ScaleMode()
 	case transport:
@@ -245,6 +256,9 @@ func (m *wizard) open() {
 	case consume:
 		v, hint = m.handler.Consume, "orders.web, orders.shop"
 		m.input.CharLimit = 2048
+	case subscription:
+		v, hint = m.handler.Subscription, "Optional, e.g. billing"
+		m.input.CharLimit = 63
 	case publish:
 		v, hint = m.handler.Publish, "stock.reserve, audit.orders"
 		m.input.CharLimit = 2048
@@ -564,20 +578,58 @@ func (m *wizard) next() error {
 		}
 	case consume:
 		h := m.handler
-		h.Consume, h.Publish, h.DeliverHTTP = value, "", false
+		h.ClearDelivery()
+		h.Consume, h.Publish = value, ""
 		if err := h.Validate(); err != nil {
 			return err
 		}
 		m.handler.Consume = strings.Join(h.Inputs(), ",")
+	case subscription:
+		h := m.handler
+		h.ClearDelivery()
+		h.Subscription = value
+		if err := h.Validate(); err != nil {
+			return err
+		}
+		m.handler.Subscription = value
 	case publish:
 		h := m.handler
-		h.Publish, h.DeliverHTTP = value, false
+		h.ClearDelivery()
+		h.Publish = value
 		if err := h.Validate(); err != nil {
 			return err
 		}
 		m.handler.Publish = strings.Join(h.Outputs(), ",")
 	case recipient:
-		m.handler.DeliverHTTP = selected.id == "https"
+		if selected.id == "named" {
+			m.handler.DeliverHTTP = true
+			if m.handler.Recipient == "" {
+				m.handler.DeliveryPolicy = "review"
+				m.editing = false
+			}
+		} else {
+			m.handler.ClearDelivery()
+			m.handler.DeliverHTTP = selected.id == "https"
+		}
+	case recipientName, recipientAction, recipientFields, recipientPolicy:
+		h := m.handler
+		switch m.current() {
+		case recipientName:
+			h.Recipient = value
+		case recipientAction:
+			h.DeliveryAction = value
+		case recipientFields:
+			h.DeliveryFields = value
+		case recipientPolicy:
+			h.DeliveryPolicy, h.DeliveryLookup = strings.CutSuffix(selected.id, "-lookup")
+			if h.DeliveryPolicy == "review" {
+				h.DeliveryAttempts = 0
+			}
+		}
+		if _, err := h.DeliverySettings(); err != nil {
+			return err
+		}
+		m.handler = h
 	case resourceName:
 		if err := scaffold.ValidateIdentifier(value); err != nil {
 			return err

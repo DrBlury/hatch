@@ -1,0 +1,57 @@
+package apihandler
+
+import (
+ "fmt"
+ "net/http"
+ "net/http/httptest"
+ "strings"
+ "testing"
+
+ "github.com/drblury/apiweaver/router"
+)
+
+// Exercise the original templates and parameter locations through APIWeaver
+// without executing user code, publishing to a topic or opening a port.
+func TestImportedRequests(t *testing.T){
+ spec,err:=routeSpec()
+ if err!=nil{t.Fatal(err)}
+ mux:=http.NewServeMux()
+ {{range .Endpoints}}{{if .Contract}}
+ mux.HandleFunc({{printf "%q" .RoutePattern}},func(w http.ResponseWriter,r *http.Request){
+  op:=spec.Paths.Value({{printf "%q" .Path}}).GetOperation({{printf "%q" .HTTPVerb}})
+  _,err:=readRoute(r,op)
+  if err!=nil{t.Errorf("{{.OperationID}}: %v",err);w.WriteHeader(http.StatusBadRequest);return}
+  reply:=RouteReply{Status:{{.Contract.Status}},Headers:map[string]string{}}
+  spec:=op.Responses.Status(reply.Status)
+  if spec==nil||spec.Value==nil{t.Error("missing selected reply");return}
+  for name,h:=range spec.Value.Headers{
+   if h.Value.Required{reply.Headers[name]=fmt.Sprint(h.Value.Example)}
+  }
+  for _,body:=range spec.Value.Content{reply.Body=body.Example}
+  if _,_,err:=encodeReply(op,reply);err!=nil{t.Error(err)}
+  reply.Headers["Set-Cookie"]="private"
+  if _,_,err:=encodeReply(op,reply);err==nil{t.Error("accepted a private header")}
+  w.WriteHeader(http.StatusNoContent)
+ })
+ {{end}}{{end}}
+ handler,err:=router.TryNew(mux,router.WithSwagger(spec),router.WithBearerToken("test-client"))
+ if err!=nil{t.Fatal(err)}
+ {{range .RouteExamples}}
+ t.Run({{printf "%q" .Operation}},func(t *testing.T){
+  req:=httptest.NewRequest({{printf "%q" .Method}},{{printf "%q" .Path}},{{if .Body}}strings.NewReader({{printf "%q" .Body}}){{else}}nil{{end}})
+  req.Header.Set("Authorization","Bearer test-client")
+  {{if .Body}}req.Header.Set("Content-Type","application/json"){{end}}
+  {{if and $.Distributed (ne .Method "GET")}}req.Header.Set("Idempotency-Key","example-write"){{end}}
+  {{range $k,$v:=.Headers}}req.Header.Set({{printf "%q" $k}},{{printf "%q" $v}})
+  {{end}}
+  w:=httptest.NewRecorder()
+  handler.ServeHTTP(w,req)
+  if w.Code!=204{t.Fatalf("request did not match the imported operation. HTTP %d",w.Code)}
+ })
+ {{end}}
+}
+
+func TestRemotePreviewIsDisabled(t *testing.T){
+ r:=httptest.NewRequest(http.MethodGet,"/preview",strings.NewReader(""))
+ if mayPreview(r){t.Fatal("remote client received a simulated reply")}
+}

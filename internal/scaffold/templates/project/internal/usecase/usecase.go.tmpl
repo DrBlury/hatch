@@ -13,6 +13,7 @@ import (
 	{{if .HasKV}}
 	"{{.Module}}/internal/kv"
 	{{end}}
+ {{if .Distributed}}"{{.Module}}/internal/delivery"{{end}}
 	"github.com/drblury/protoflow"
 )
 
@@ -45,6 +46,8 @@ type Producer interface {
 type AppLogic struct {
  {{if .Distributed}}
  Role,Instance string
+ {{if .WithWorkflows}}Workflows *protoflow.Workflows{{end}}
+ Deliveries *delivery.Manager
  {{end}}
  {{if .Scenario}}
  Commands *journal.Journal[domain.Command,domain.State]

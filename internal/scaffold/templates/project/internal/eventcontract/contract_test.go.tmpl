@@ -13,6 +13,7 @@ type reference struct{Ref string `json:"$ref"`}
 
 type eventDoc struct{
  AsyncAPI string
+ Subscriptions map[string][]string `json:"x-hatch-subscriptions"`
  Channels map[string]struct{
   Address string
   Messages map[string]struct{
@@ -42,16 +43,27 @@ func TestEmbeddedContracts(t *testing.T) {
  if doc.AsyncAPI!="3.0.0"||doc.Channels==nil||doc.Operations==nil{t.Fatal("missing AsyncAPI document")}
  links:=map[string]string{}
  messages:=map[string]bool{}
+ subscriptions:=map[string]string{}
+ for source,queues:=range doc.Subscriptions{
+  if len(queues)==0||doc.Channels[source].Address!=source{t.Errorf("missing subscription source %s",source)}
+  if _,ok:=doc.Operations["receive."+source];ok{t.Errorf("plain consumer on subscription source %s",source)}
+  for _,queue:=range queues{
+   if !strings.HasPrefix(queue,source+".pfsub.")||subscriptions[queue]!=""{t.Errorf("bad subscription %s on %s",queue,source)}
+   subscriptions[queue]=source
+   if _,ok:=doc.Operations["receive."+queue];!ok{t.Errorf("missing subscription receiver %s",queue)}
+  }
+ }
  for topic,ch:=range doc.Channels{
   if topic==""||ch.Address!=topic||len(ch.Messages)==0{t.Errorf("incomplete topic %q",topic)}
   if _,ok:=doc.Operations["send."+topic];!ok{
-   if _,ok:=doc.Operations["receive."+topic];!ok{t.Errorf("orphaned topic %s",topic)}
+   if _,ok:=doc.Operations["receive."+topic];!ok&&len(doc.Subscriptions[topic])==0{t.Errorf("orphaned topic %s",topic)}
   }
   for key,msg:=range ch.Messages{
    if msg.Name==""||msg.ContentType==""{t.Errorf("incomplete message %s on %s",key,topic)}
    messages["#/channels/"+topic+"/messages/"+key]=true
+   if source:=subscriptions[topic];source!=""&&(len(msg.Inputs)!=1||msg.Inputs[0]!=source){t.Errorf("missing lineage from %s to %s",source,topic)}
    for _,input:=range msg.Inputs{
-    if _,found:=doc.Operations["receive."+input];!found{t.Errorf("%s has no receiver for source %s",topic,input)}
+    if _,found:=doc.Operations["receive."+input];!found&&subscriptions[topic]!=input{t.Errorf("%s has no receiver for source %s",topic,input)}
    }
    for _,id:=range append(msg.Operations,msg.Operation){
     if id==""{continue}

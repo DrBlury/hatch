@@ -16,6 +16,18 @@ Start with **one real input and one expected result**. Keep infrastructure out o
 
 If clients cannot tolerate losing an accepted change, check the **database** too. Worker replacement relies on a surviving copy of all the transaction data. Review [the writer endpoint and failover policy](KUBERNETES.md#when-the-database-primary-changes) before choosing an infrastructure provider.
 
+### When a basic route is no longer enough
+
+| The team needs… | Start with | What still needs a decision |
+| --- | --- | --- |
+| An existing client to keep its methods, paths and parameters | [Keep API routes](API_IMPORT.md) | Select the operations, review rejected features and implement real responses. |
+| Two teams to work independently | [Named subscriptions](WORKFLOWS.md#give-each-handler-its-own-copy) | Name each copy. Use one plain queue for competing workers. |
+| An approval or timeout after several replies | [Joins and timers](WORKFLOWS.md) with `--with-workflows` | Implement deadlines and compensation in Go. The clock uses shared PostgreSQL. |
+| Separate external systems | [HTTPS recipients](DESTINATIONS.md) | Map only necessary fields. Start with manual review if the receiver could apply an effect twice. |
+| A response to crash loops | [Interruption review](QUEUES.md#when-a-worker-keeps-disappearing) | Start with tracking. Require staffed replay access before enabling automatic holds. |
+| A team to operate one service | [Individual sign-in](OIDC.md) on Kubernetes | Map people or groups to permitted topics. Application authentication stays separate. |
+| A reviewed production change | [Database rollout](POSTGRES.md) | Own the database, backups, grants, image, Kubernetes credentials and rollout policy. |
+
 ### What gets generated
 
 | Layer | Included when selected | Your part |
@@ -112,7 +124,7 @@ The `--kv` interface exposes get, set, delete and ping. Choose `none` to omit it
 
 | `hatch add --type` | Use it for | Check first |
 | --- | --- | --- |
-| `json` | JSON objects, including IDs preserved as raw JSON values | Add domain validation. One terminal input can opt into `--deliver-http` on shared targets. |
+| `json` | JSON objects, including IDs preserved as raw JSON values | Add domain validation. For shared or Kubernetes workers, use [named HTTPS recipients](DESTINATIONS.md) for per-route fields, keys and review. `--deliver-http` uses one shared idempotent API. |
 | `proto` | [Protobuf](PROTOBUF.md) with a Struct, the built-in ParcelScan type or your own Go message | Supply compatible generated Go code for your type and check field numbering and ProtoJSON conversions. |
 | `cloudevents` | Routing by CloudEvents type | Keep the event type, envelope and data contract compatible. |
 | `raw` | Direct Watermill message access | You own encoding and metadata conventions. Transactional handlers leave settlement to Protoflow. |
@@ -143,12 +155,17 @@ Run `hatch help` or add `--help` to a command for all flags. `--no-motion` and `
 | Browse | `hatch templates`, `hatch examples`, `hatch scenarios`, `hatch profiles`, `hatch integrations` | Inspect the included catalog. Examples are starting points, not migrations of existing applications. |
 | Configure locally | `hatch setup`, `hatch config`, `hatch validate`, `hatch secrets` | [Setup](SETUP.md) prepares or edits the private environment. Inspect and validate it without connecting. Rotating application keys changes local credentials. A provider password also needs a server-side change. |
 | Plan Kubernetes | `hatch cluster` | Show Secret names, keys and default capacity. `--budget N` estimates Helm overrides for running and surge pods. `--init` creates a private input file, `--check` validates it offline. Neither verifies privileges nor installs the chart. |
+| Verify a rollout | `hatch cluster preflight` | Check the selected PostgreSQL login and planned values. Use explicit Kubernetes context and namespace or `--database-only`. |
+| Plan an upgrade | `hatch cluster migrate`, `hatch cluster grants`, `hatch cluster retention` | [Review steps and grant SQL](POSTGRES.md). Only `migrate --apply DIGEST` changes a schema. Retention counts protected state. |
+| Import an API | `hatch api import`, `hatch init --openapi`, `hatch request --operation` | [Inspect, choose and test routes](API_IMPORT.md). Imported preview operations cannot replace your business logic. |
 | Start or stop | `hatch dev`, `hatch stack`, `hatch up`, `hatch down` | Rebuild Go on save or manage Compose. Use `hatch dev --deps` for native Go with containers. Stopping the stack retains named volumes. |
 | Inspect | `hatch inspect`, `hatch doctor`, `hatch status` | Check the recipe, verify the project and Go tests, or contact local readiness endpoints. A healthy port alone cannot prove business completion. |
 | Add behavior | `hatch add`, `hatch handler add`, `hatch api` | Write handlers, routes, [stored resources](GETTING_STARTED.md#work-with-stored-records), schemas and indexes. Use `--dry-run` where supported. Generated handlers need your business code. |
 | Inspect interfaces | `hatch events`, `hatch contracts` | List, export and check AsyncAPI, OpenAPI and their connections. `events --write` changes files. `contracts --live` checks served documents without sending a business write. |
 | Send test work | `hatch try`, `hatch request`, `hatch smoke`, `hatch exercise` | `try` uses an isolated channel but custom side effects can run. Requests, smoke tests and exercises can **write real data**. Use isolated scopes. `exercise --check SCOPE` rechecks a completed run. |
 | Follow a result | `hatch receipt`, `hatch trace` | Read the existing receipt or [recent activity](TRACE.md). Activity is bounded, can expire and contains identifying metadata. |
+| Check an HTTPS outcome | `hatch deliveries` | [Inspect a named recipient](DESTINATIONS.md#review-a-delivery) by topic and ID. A replay operator can record verified acceptance or authorize one additional POST. Use the dashboard with OIDC. |
+| Inspect repeated worker loss | `hatch interruptions` | Review [recent lost leases](QUEUES.md#when-a-worker-keeps-disappearing), request a hold or release a reviewed revision. A held message stays in PostgreSQL. Only replay operators can act. |
 | Recover one failure | `hatch dlq` | [Review SQL dead letters](QUEUES.md) by topic or ID. The CLI previews one replay before a reviewed confirmation. Check external effects before proceeding. |
 | Share and upgrade | `hatch bundle`, `hatch diff` | [Export and compare interfaces](BUNDLES.md) or [compare generated files](UPGRADING.md) against the current generator. Merge handwritten changes deliberately. |
 | Publish | `hatch github` | [Preview a new GitHub repository](GITHUB.md). `--publish` or `init --github` creates and pushes a baseline with CI. Private by default. Use your normal Git process for an existing repository. |

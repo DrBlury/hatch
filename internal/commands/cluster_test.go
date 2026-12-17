@@ -30,7 +30,28 @@ func TestClusterInputs(t *testing.T) {
 		}
 	}
 	verifyError("--init", "local.env")
+	verifyError("--yaml")
+	verifyError("--yaml", "--json", "--budget", "35")
+	verifyError("--yaml", "--budget", "29")
 	verifyError("--budget", "0")
+	_, p, err := currentProject()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{30, 35, 48, 56, 96} {
+		snippet := runCLI(t, "cluster", "--budget", fmt.Sprint(n), "--yaml")
+		if strings.Contains(snippet, "leak-me") {
+			t.Fatal("secret in sizing output")
+		}
+		values := filepath.Join(base, "sizing.yaml")
+		if err = os.WriteFile(values, []byte(snippet), 0600); err != nil {
+			t.Fatal(err)
+		}
+		v, err := loadRollout(p, values)
+		if err != nil || v.required(p) != p.SizeConnections(n).Required {
+			t.Fatalf("cannot apply sizing %d %q: %v", n, snippet, err)
+		}
+	}
 	verifyError("--budget", "-3")
 	verifyError("--budget", "41", "--init", file)
 	verifyError("--budget", "64", "--for", "scaler")

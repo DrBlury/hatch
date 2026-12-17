@@ -73,6 +73,8 @@ func changeMessage(record eventBody) object {
 	)
 }
 
+const structMessage = "google.golang.org/protobuf/types/known/structpb.Struct"
+
 func (p Project) handlerMessage(h Handler, address string) object {
 	switch h.Type {
 	case "json":
@@ -89,7 +91,7 @@ func (p Project) handlerMessage(h Handler, address string) object {
 			msg["x-hatch-proto-message"] = "shipping.v1.ParcelScan"
 			msg["examples"] = []object{{"payload": object{"trackingId": "CX-1050", "depot": "CGN", "pieces": 2, "sequence": 0, "labels": []string{"fragile"}}}}
 		}
-		if typ == "google.golang.org/protobuf/types/known/structpb.Struct" {
+		if typ == structMessage {
 			msg["payload"] = object{"type": "object"}
 			msg["examples"] = []object{{"payload": object{"id": "demo", "message": "hello"}}}
 		}

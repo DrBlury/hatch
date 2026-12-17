@@ -6,6 +6,14 @@ import (
 	"github.com/drblury/protoflow"
 )
 
+{{if .Distributed}}
+// NamedSubscriptions declares durable fan-out before any replica publishes.
+// Removing a declaration never deletes queued deliveries.
+func NamedSubscriptions() map[string][]string {
+ routes:=map[string][]string{}
+ return routes
+}
+{{end}}
 // RegisterAll defines the subscription graph before the router starts.
 func RegisterAll(svc *protoflow.Service, logic *usecase.AppLogic) error {
 	{{if .Scenario}}

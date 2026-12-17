@@ -40,7 +40,7 @@ func (m *wizard) toggles() []toggle {
 	if p.Distributed() {
 		kvHint = "Use an external KV store, Redis by default. Writes cannot share the SQL transaction."
 	}
-	return []toggle{
+	features := []toggle{
 		{"HTTP API", &p.WithAPIWeaver, "Serve validated requests with APIWeaver.", locked(needsAPI, "Required by the selected template or an existing route.")},
 		{"Probes & API docs", &p.WithInfraEndpoints, "Health, readiness and local OpenAPI and AsyncAPI explorers.", locked(p.Distributed() || p.Scenario != "" && p.WithInfraEndpoints, "Required for replica diagnostics and contracts when HTTP is enabled.")},
 		{"Simulator", &p.WithSimulator, "Send a sample event every five seconds.", locked(p.Distributed() || p.Template == "pipeline", "Only a single-process development service can simulate traffic.")},
@@ -50,6 +50,10 @@ func (m *wizard) toggles() []toggle {
 		{"OpenTelemetry", &p.WithOTEL, "Export traces, logs and metrics over OTLP.", locked(p.Tool("jaeger"), "Required by Jaeger.")},
 		{"Key-value API", &p.WithKVAPI, kvHint, locked(p.Template == "cache", "Required by the cache starter.")},
 	}
+	if p.Distributed() {
+		features = append(features, toggle{"Timers & joins", &p.WithWorkflows, "Wait for replies or schedule work across restarts. Add your own handler logic in Go.", ""})
+	}
+	return features
 }
 
 var descriptions = map[string]string{
@@ -247,7 +251,15 @@ func (m *wizard) items() []item {
 	case recipient:
 		rows = []item{
 			{id: "here", label: "Finish here", note: "Keep the result in this service.", detail: "No network call. Add your business logic to the generated handler."},
-			{id: "https", label: "Send to an idempotent HTTPS API", note: "The receiver must deduplicate Idempotency-Key.", detail: "Sends the full JSON object. Retries reuse one key. Only choose this if the receiver saves that key with the change."},
+			{id: "https", label: "Send to the shared HTTPS API", note: "The receiver must deduplicate Idempotency-Key.", detail: "Sends the full JSON object. Retries reuse one key. Only choose this if the receiver saves that key with the change."},
+			{id: "named", label: "Send to a named HTTPS recipient", note: "Separate credentials, selected fields and recovery.", detail: "Each recipient gets its own worker Secret. Review uncertain outcomes with hatch deliveries before resending."},
+		}
+	case recipientPolicy:
+		rows = []item{
+			{id: "review", label: "Wait for review", note: "One send. Check with the recipient before retrying.", detail: "Safest if unsure. Allow a retry or confirm receipt using hatch deliveries. Changes require replay access."},
+			{id: "review-lookup", label: "Check status, then wait for review", note: "Requires the Hatch status GET contract.", detail: "A matching receipt finishes delivery. An absent or unknown result still needs review."},
+			{id: "idempotent", label: "Retry with the same key", note: "Only if the recipient deduplicates Idempotency-Key.", detail: "Choose only if this API saves the key with its changes. Four sends by default. See --delivery-attempts."},
+			{id: "idempotent-lookup", label: "Check status before retrying", note: "Requires both status GET and deduplication.", detail: "Only a matching absent result allows another send. An unknown result blocks retries."},
 		}
 	case kind:
 		for _, v := range scaffold.HandlerKinds {
@@ -363,7 +375,7 @@ func short(s step) string {
 	if s == scenarioProfile {
 		return "Profile"
 	}
-	if v := map[step]string{recipient: "Delivery", destination: "Run on", traffic: "Scaling", name: "Name", starter: "Template", module: "Module", transport: "Transport", database: "Database", keys: "Key-value", tools: "Tools", features: "Features", environment: "Setup", handlerName: "Handler", kind: "Format", consume: "Listen", publish: "Forward", resourceName: "Collection", route: "Path", fields: "Fields", change: "Publish", event: "Topic", payload: "Payload", receiptID: "Record ID", submissionID: "Request ID", stack: "Action"}[s]; v != "" {
+	if v := map[step]string{recipient: "Delivery", recipientName: "Recipient", recipientFields: "Send", recipientAction: "Action", recipientPolicy: "Recovery", destination: "Run on", traffic: "Scaling", name: "Name", starter: "Template", module: "Module", transport: "Transport", database: "Database", keys: "Key-value", tools: "Tools", features: "Features", environment: "Setup", handlerName: "Handler", kind: "Format", consume: "Listen", subscription: "Subscription", publish: "Forward", resourceName: "Collection", route: "Path", fields: "Fields", change: "Publish", event: "Topic", payload: "Payload", receiptID: "Record ID", submissionID: "Request ID", stack: "Action"}[s]; v != "" {
 		return v
 	}
 	return string(s)
@@ -438,9 +450,32 @@ func (m *wizard) value(s step) string {
 			return "proto · " + m.handler.ProtoType
 		}
 		return m.handler.Type
+	case subscription:
+		if m.handler.Subscription == "" {
+			return "Shared queue"
+		}
+		return "Independent copy · " + m.handler.Subscription
 	case consume:
 		return m.handler.Consume
+	case recipientName:
+		return m.handler.Recipient
+	case recipientAction:
+		if m.handler.DeliveryAction == "" {
+			return "post"
+		}
+		return m.handler.DeliveryAction
+	case recipientFields:
+		if m.handler.DeliveryFields == "" {
+			return "Full JSON object"
+		}
+		return m.handler.DeliveryFields
+	case recipientPolicy:
+		cfg, _ := m.handler.DeliverySettings()
+		return fmt.Sprintf("%s · %d × %s", m.recoveryPolicy(), cfg.Attempts, cfg.Timeout)
 	case recipient:
+		if m.namedDelivery() {
+			return "Named HTTPS recipient"
+		}
 		if m.handler.DeliverHTTP {
 			return "HTTPS · recipient deduplicates"
 		}

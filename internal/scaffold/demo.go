@@ -12,7 +12,7 @@ import (
 func (p Project) PublishedRequests() []Endpoint {
 	var rows []Endpoint
 	for _, e := range p.Endpoints {
-		if e.Publish == "" || ValidateIdentifier(e.Name) != nil {
+		if e.Contract != nil || e.Publish == "" || ValidateIdentifier(e.Name) != nil {
 			continue
 		}
 		e = e.defaults()
@@ -104,12 +104,14 @@ func (p Project) SampleMessage() string {
 // RequestExample is an application request with synthetic values. The console
 // sends these fields directly. Only the CLI hints need shell formatting.
 type RequestExample struct {
-	Method          string `json:"method"`
-	Path            string `json:"path"`
-	Status          int    `json:"status"`
-	Publishes       bool   `json:"publishes"`
-	Body            string `json:"-"`
-	WaitsForReceipt bool   `json:"-"`
+	Operation       string            `json:"operation,omitempty"`
+	Headers         map[string]string `json:"-"`
+	Method          string            `json:"method"`
+	Path            string            `json:"path"`
+	Status          int               `json:"status"`
+	Publishes       bool              `json:"publishes"`
+	Body            string            `json:"-"`
+	WaitsForReceipt bool              `json:"-"`
 	flags           string
 }
 
@@ -120,6 +122,13 @@ func (p Project) SampleRequest() string {
 	r := p.FirstRequest()
 	if r.Method == "" {
 		return ""
+	}
+	if r.Operation != "" {
+		command := "hatch request --operation " + r.Operation + " -i"
+		if p.Distributed() && r.Method != "GET" {
+			command += " --key demo-1"
+		}
+		return command
 	}
 	if r.Method == "GET" {
 		return "hatch request " + r.Path
@@ -170,9 +179,27 @@ func (p Project) FirstRequest() RequestExample {
 			return RequestExample{Method: "GET", Path: r.Route(), Status: http.StatusOK}
 		}
 	}
+	// Imported operations supply synthetic parameters for the complete
+	// contract. Prefer a local read over a write and skip disabled previews.
+	for _, method := range []string{"get", "post"} {
+		for _, e := range p.Endpoints {
+			if e.Contract == nil || e.Method != method || p.Distributed() && e.Publish == "" {
+				continue
+			}
+			if ValidateIdentifier(routeOperationName(e.OperationID)) != nil || e.Contract.validate(e) != nil {
+				continue
+			}
+			if r, err := e.routeExample(); err == nil {
+				return r
+			}
+		}
+	}
 	// Never guess a path parameter or suggest a destructive operation.
 	for _, method := range []string{"post", "get"} {
 		for _, raw := range p.Endpoints {
+			if raw.Contract != nil {
+				continue
+			}
 			if ValidateIdentifier(raw.Name) != nil {
 				continue
 			}
@@ -228,6 +255,20 @@ func exampleBody(s Schema) string {
 }
 
 func (p Project) sampleBody(e Endpoint) string {
+	if e.Contract != nil {
+		if !e.Contract.CanAccept(e.Method) {
+			return ""
+		}
+		payload, err := routeEventBody(e.Contract)
+		if err != nil {
+			return ""
+		}
+		raw, err := json.Marshal(payload.example)
+		if err != nil {
+			return ""
+		}
+		return string(raw)
+	}
 	if e.Request == "" {
 		return `{"id":"one"}`
 	}

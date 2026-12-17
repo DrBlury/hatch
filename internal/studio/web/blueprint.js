@@ -242,7 +242,7 @@ function sample(body, { second, textLists, onCheck }, data = decode(body)) {
 const splitSpec =
   "This API uses other files. Open a combined OpenAPI file or paste a test POST. In APIWeaver, save OpenAPI JSON. In a Hatch project, run hatch api export.";
 
-function resolve(root, item) {
+export function resolve(root, item) {
   const seen = new Set();
   while (isMap(item) && Object.hasOwn(item, "$ref")) {
     const key = item.$ref;
@@ -250,6 +250,7 @@ function resolve(root, item) {
     if (
       typeof key !== "string" ||
       !key.startsWith("#/") ||
+      key.length > 512 ||
       seen.has(key) ||
       seen.size >= 24
     )
@@ -264,7 +265,8 @@ function resolve(root, item) {
     item = root;
     for (const part of key.slice(2).split("/")) {
       const name = part.replaceAll("~1", "/").replaceAll("~0", "~");
-      if (!isMap(item) || !Object.hasOwn(item, name))
+      const index = Array.isArray(item) && /^(?:0|[1-9][0-9]*)$/.test(name);
+      if ((!isMap(item) && !index) || !Object.hasOwn(item, name))
         fail("One of the schema references is missing.");
       item = item[name];
     }
@@ -302,7 +304,7 @@ export function boundError(type, bound, value) {
 
 // Match only Hatch’s fixed, portable nonblank rule. Never compile a
 // regular expression from an imported document.
-const nonBlankPattern = String.raw`[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]`;
+export const nonBlankPattern = String.raw`[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]`;
 // Check the small field editor's rules only. No service is running and this
 // text never becomes part of a plan, command or source archive.
 export function inspectBody(source, fields, limit) {
@@ -942,7 +944,7 @@ function curlShape(source, options) {
 // Return selectable results only. Drop the source document immediately.
 export function readShape(
   text,
-  { second = "", textLists = false, onCheck } = {},
+  { second = "", textLists = false, onCheck, onOpenAPI } = {},
 ) {
   const options = { second, textLists, onCheck };
   if (new TextEncoder().encode(text + second).length > 512 * 1024)
@@ -972,6 +974,7 @@ export function readShape(
   // A generated api/api.yml can delegate the whole paths table to an
   // index. Resolve local pointers before looking for individual routes.
   const paths = resolve(data, data.paths);
+  onOpenAPI?.(data);
   for (const [path, value] of Object.entries(paths)) {
     let entry;
     try {

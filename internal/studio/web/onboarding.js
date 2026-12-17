@@ -13,6 +13,8 @@ import {
 } from "./blueprint.js";
 import { deployControls, deploymentName, deploymentReview, distributed, explain } from "./deployment.js";
 import { walkthrough } from "./visuals.js";
+import { apiRoutes } from "./api-import.js";
+import { routePicker, contractList, contractNotice } from "./route-picker.js";
 
 const goals = {
   records: [
@@ -42,9 +44,12 @@ const defaults = (kind) => ({
   forward: "",
   owner: "here",
   keyed: false,
+  recipients: [],
   target: "local",
   scaling: "fixed",
   replay: false,
+  workflows: false,
+  interruptions: "0",
   keep: true,
   bridge: true,
   limit: "",
@@ -207,6 +212,27 @@ function destinationOwner(state) {
   return distributed(state) && state.forward.trim() ? state.owner : "here";
 }
 
+function recipientFor(state, topic, i) {
+  const existing = state.recipients.find((row) => row.topic === topic);
+  if (existing) return existing;
+  const name = topic.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const unique = /^[a-z][a-z0-9-]{0,31}$/.test(name) && !state.recipients.some((row) => row.name === name);
+  return { topic, name: unique ? name : "recipient-" + (i + 1), fields: "", keyed: false };
+}
+
+function recipientSettings(state, topic, i) {
+  const owner = destinationOwner(state);
+  if (owner === "https") return { deliver_http: true };
+  if (owner !== "named") return {};
+  const row = recipientFor(state, topic, i);
+  return {
+    deliver_http: true,
+    recipient: row.name.trim(),
+    delivery_policy: row.keyed ? "idempotent" : "review",
+    ...(row.fields.trim() ? { delivery_fields: row.fields.trim() } : {}),
+  };
+}
+
 function project(state) {
   const { name, path, inputs, outputs } = addresses(state);
   const api = state.kind !== "worker" || state.bridge,
@@ -221,7 +247,8 @@ function project(state) {
     database: distributed(state) ? "postgres" : records && state.keep ? "sqlite" : "memory",
     kv: "none",
     tools: [],
-    features: { api, probes: api, dashboard: true, metrics: distributed(state) },
+    features: { api, probes: api, dashboard: true, metrics: distributed(state),
+      ...(distributed(state) && state.workflows ? { workflows: true } : {}) },
     offline: state.offline,
     runtime: {
       auth: api ? "bearer" : "none",
@@ -240,6 +267,13 @@ function project(state) {
     schemas: [],
     endpoints: [],
   };
+  if (distributed(state) && state.replay && Number(state.interruptions) > 0)
+    draft.runtime.settings["max-interruptions"] = state.interruptions;
+  if (state.contracts) {
+    draft.endpoints = structuredClone(state.contracts);
+    draft.routes = structuredClone(state.routes);
+    return draft;
+  }
   if (state.kind === "worker" && state.bridge) {
     // One static, authenticated endpoint per selected topic. Callers cannot
     // choose an arbitrary destination or bypass the receiving handler.
@@ -271,7 +305,7 @@ function project(state) {
   if (destinationOwner(state) !== "other") outputs.forEach((topic, i) =>
     draft.routes.push({
       name: "Destination" + (i + 1),
-      ...(destinationOwner(state) === "https" ? { deliver_http: true } : {}),
+      ...recipientSettings(state, topic, i),
       type: "json",
       consume: topic,
       publish: "",
@@ -309,7 +343,8 @@ export function onboarding({
     recheck,
     comparison,
     direct = false,
-    selectedShapes;
+    selectedShapes,
+    priorRequest;
   const label = (
     id,
     name,
@@ -326,7 +361,7 @@ export function onboarding({
   </div>`;
   }
   function entry() {
-    return `<p class="q-desc">Type a name or paste a test request.</p>
+    return `<p class="q-desc">Type a name, paste a test request or open an OpenAPI file.</p>
   ${catalog.existing_module ? `<div class="q-module">${icon("folder")}<p><b>Go module found in ${esc(catalog.folder)}/</b><br>Build a separate service in a new subfolder. Your current code stays in place. You can reuse the fields from an existing request.</p></div>` : ""}
   <div class="q-entry-name">
     <div class="q-start-from">
@@ -488,16 +523,27 @@ export function onboarding({
         <option value="here" ${state.owner==="here"?"selected":""}>This service · one handler per topic</option>
         <option value="other" ${state.owner==="other"?"selected":""}>Another consumer of this PostgreSQL queue</option>
         <option value="https" ${state.owner==="https"?"selected":""}>An HTTPS API with idempotent writes</option>
+        <option value="named" ${state.owner==="named"?"selected":""}>Named HTTPS APIs</option>
       </select>
       <p class="hint" id="q-owner-help" aria-live="polite"></p>
       <label class="q-check" id="q-keyed-choice" hidden><input type="checkbox" id="q-keyed" ${state.keyed?"checked":""}>The receiving API stores Idempotency-Key with its changes.</label>
+      <div id="q-destinations" hidden></div>
     </section>`;
     const more = `<details class="q-extra" id="q-extra">
   <summary id="q-advanced-title"></summary>
-  ${worker ? "" : topics + forward + ownership}
+  ${worker || state.contracts ? "" : topics + forward + ownership}
   ${label("q-limit", "Maximum request size (KiB)", state.limit, "1024", "Applies to all HTTP request bodies. For a 16 KiB limit, enter 16. Leave blank for 1 MiB.", 'inputmode="numeric" maxlength="8"')}
   ${label("q-module", "Go module path", state.module, defaultModule(catalog, name), "Optional. Use the import path of the new module, such as example.org/team/my-service.", 'maxlength="190"')}
   ${portable ? "" : `<label class="q-check"><input id="q-offline" type="checkbox" ${state.offline ? "checked" : ""}>Skip downloading Go dependencies for now</label>`}</details>`;
+    if (state.contracts) {
+      return `<p class="q-desc">Keep your API’s paths and response shapes in a separate Go service. Review an operation to see its public rules.</p>
+       <div class="panel q-editor">${naming()}
+        <div class="row"><h2>Operations</h2>${btn("edit-contracts", "Change selection", "link")}</div>
+        ${contractList(state.contracts)}
+        <div id="q-contract-note" aria-live="polite"></div>
+        ${btn("start-request", icon("file") + "Use another file", "link")}
+       </div>${deployControls(state, "q", state.routes.length > 0)}${more}`;
+    }
     if (worker)
       return `<p class="q-desc">Name the topics that start your handler. Keep the suggestions for a local test.</p>
     <div class="panel q-worker">${topics}${forward}${ownership}
@@ -526,11 +572,52 @@ export function onboarding({
    }
    </div>${deployControls(state,"q",true)}${more}`;
   }
+  // Use exact topic matches so reordering or replacing a destination never
+  // assigns another recipient's field list or retry contract to it.
+  function showRecipients(topics, visible) {
+    const box = $("q-destinations");
+    box.hidden = !visible;
+    const displayed = topics.slice(0, 31);
+    const signature = JSON.stringify(displayed);
+    if (!visible || box.dataset.topics === signature) return;
+    box.dataset.topics = signature;
+    const example = state.kind === "records" ? "id=record.id" : "id=order_id,sku=item.sku";
+    box.innerHTML = displayed.map((topic, i) => {
+      const row = recipientFor(state, topic, i);
+      return `<section class="q-destination" data-topic="${esc(topic)}">
+        <h3>${esc(topic || "Destination " + (i + 1))}</h3>
+        ${label("q-recipient-" + i, "Recipient name", row.name, "billing", "Give this API a worker credential after setup. Never enter a token here.", 'maxlength="32"')}
+        ${label("q-projection-" + i, "Send only these fields", row.fields, example, "Optional. Use output=input.path. Empty sends the entire JSON object.", 'maxlength="4096"')}
+        <label class="q-check"><input id="q-retry-${i}" type="checkbox" ${row.keyed ? "checked" : ""}>This API stores Idempotency-Key with its changes. Allow retries.</label>
+      </section>`;
+    }).join("");
+  }
   function summary() {
     const { name, path, inputs, outputs } = addresses(state),
       records = state.kind === "records",
       api = state.kind !== "worker";
     const item = (k, v) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`;
+    if (state.contracts) {
+      const queued = state.contracts.filter(e => e.publish).length;
+      $("q-summary").innerHTML =
+        `<div class="q-badge">${icon("route")}Imported API</div>
+         <div class="preview-name">${esc(name)}</div>
+         <div class="preview-code">${esc(state.contracts[0].method.toUpperCase() + " " + state.contracts[0].path)}</div>
+         <dl>${item("Operations", state.contracts.length)}${item("Previews", state.contracts.length - queued)}
+          ${item("Queue routes", queued)}${item("Runs on", deploymentName(state))}</dl>`;
+      $("q-what").textContent = "The generated service runs your own code. No requests are forwarded to the original API.";
+      if ($("q-destination")) {
+        $("q-destination").textContent = portable ? "Download · " + name + ".zip" : "New folder · " + catalog.folder + "/" + name + "/";
+        $("q-module").placeholder = defaultModule(catalog, name);
+        $("q-advanced-title").textContent = "HTTP limit · Go settings";
+        $("q-contract-note").innerHTML = contractNotice(state.contracts, distributed(state));
+      }
+      $("q-badge").textContent = distributed(state) ? deploymentName(state) : "Local";
+      explain(state, "q", queued > 0);
+      if ($("q-target-hint") && state.contracts.some(e => e.contract.requires_key))
+        $("q-target-hint").textContent += " An imported write requires Idempotency-Key. Use Shared server or Kubernetes to retain results.";
+      return;
+    }
     const source = api
       ? "POST " + path
       : state.bridge
@@ -540,12 +627,14 @@ export function onboarding({
     const forwarding = {
       here: "Hatch adds a Go handler to each topic. It logs delivery until you add your own behavior.",
       other: "Hatch leaves these messages for another consumer. Use the same database and queue schema. Without a consumer, messages stay pending.",
+      named: "Choose an API per forwarded topic. By default, a lost reply needs manual review. Enable replay access for operator decisions.",
       https: "Use one destination topic. A worker sends the entire JSON object to one HTTPS endpoint. It reuses the same key on retry. Only choose this if the recipient deduplicates requests.",
     }[owner];
     if ($("q-owners")) {
       $("q-owners").hidden = !distributed(state) || !state.forward.trim();
       $("q-owner-help").textContent = forwarding;
       $("q-keyed-choice").hidden = owner !== "https";
+      showRecipients(outputs, owner === "named");
     }
     const what = records
       ? "Save a record, then publish the change."
@@ -933,6 +1022,19 @@ export function onboarding({
     $("q-verdict").scrollIntoView({ block: "nearest" });
   }
   function review() {
+    if (state.contracts)
+      return `<p class="q-desc" id="q-intro">Review the public contract and the behavior you chose for each operation.</p>
+       <div class="panel q-review">
+        <h2>${icon("folder")}${portable ? esc(draft.name) + ".zip" : esc(catalog.folder) + "/" + esc(draft.name) + "/"}</h2>
+        <p class="sub">${plan.files.length} files · Go module, API, tests and a recipe. ${portable ? "Run setup in the extracted folder to create local credentials." : state.offline ? "Install Go dependencies later." : "Hatch will download Go dependencies as needed."}</p>
+        ${contractList(draft.endpoints)}
+        ${contractNotice(draft.endpoints, distributed(draft))}
+        <p class="sub">Run the generated tests with <code>go test ./...</code>. Implement application responses in <code>internal/server/handler/apihandler</code>.</p>
+       </div>
+       ${deploymentReview(draft)}
+       ${plan.request ? `<details class="q-extra"><summary>Preview the first test</summary>
+       <p>Run this from the new folder with the service running. ${plan.first?.operation ? "Hatch fills the parameters with synthetic values." : "This checks service readiness."}</p>
+       <pre>${esc(plan.request)}</pre></details>` : ""}`;
     const { path, inputs, outputs } = addresses(state),
       worker = state.kind === "worker",
       records = state.kind === "records";
@@ -961,7 +1063,9 @@ export function onboarding({
          ? "A separate consumer must read those topics from the same PostgreSQL queue. This service leaves them pending."
          : destinationOwner(state) === "https"
            ? "A dedicated worker sends the JSON to an idempotent HTTPS recipient. Review the fields before configuring the URL and credential."
-           : "Generated handlers log deliveries. Add your business logic in <code>handlers</code>."}</p></div></li>
+           : destinationOwner(state) === "named"
+             ? "Each worker uses the named API’s credentials. Review your outgoing fields before enabling delivery."
+             : "Generated handlers log deliveries. Add your business logic in <code>handlers</code>."}</p></div></li>
     <li><div><b>Run locally</b><p>${plan.cgo ? "Go, CGO and a C compiler" : "Go"} · ${distributed(state) ? "Docker Compose for PostgreSQL" : "no Docker"}. Hatch checks for free ports ${portable ? "on local setup" : "when it creates the service"}. It generates ${distributed(state) ? "local credentials" : http ? "separate API and dashboard read keys" : "a read key for the dashboard"} in the private <code>.env</code>.</p></div></li>
    </ol></div>
    ${deploymentReview(draft)}
@@ -972,7 +1076,9 @@ export function onboarding({
     const worker = state.kind === "worker";
     const titles = [
       "Start your own service",
-      worker
+      state.contracts
+        ? "Configure your API"
+        : worker
         ? "Connect your topics"
         : state.kind === "records"
           ? "Define a record"
@@ -1016,7 +1122,7 @@ export function onboarding({
    </aside>`;
     summary();
     document.title = titles[step] + (portable ? " · Hatch" : " · Hatch Studio");
-    if (step === 2) checkImports();
+    if (step === 2 && !state.contracts) checkImports();
     if (step === 2 && comparison && $("q-body")) {
       $("q-try").open = true;
       $("q-body").value = comparison.body;
@@ -1034,11 +1140,21 @@ export function onboarding({
     state.target = root.querySelector('input[name="q-target"]:checked')?.value || "local";
     state.scaling = $("q-scaling")?.value || "fixed";
     state.replay = !!$("q-replay")?.checked;
+    state.workflows = !!$("q-workflows")?.checked;
+    state.interruptions = state.replay ? $("q-interruptions")?.value || "0" : "0";
     state.owner = $("q-owner")?.value || "here";
     state.keyed = !!$("q-keyed")?.checked;
+    if ($("q-destinations")?.children.length) {
+      state.recipients = Array.from($("q-destinations").children, (row, i) => ({
+        topic: row.dataset.topic,
+        name: $("q-recipient-" + i).value,
+        fields: $("q-projection-" + i).value,
+        keyed: $("q-retry-" + i).checked,
+      }));
+    }
     for (const key of ["keep", "offline", "bridge"])
       if ($("q-" + key)) state[key] = $("q-" + key).checked;
-    if (state.kind !== "worker") state.fields = readFields(state.fields);
+    if (!state.contracts && state.kind !== "worker") state.fields = readFields(state.fields);
   }
   function readFields(fields, prefix = "") {
     return fields.map((old, index) => {
@@ -1102,7 +1218,7 @@ export function onboarding({
         "q-name",
       );
     if (step === 0) return true;
-    if (state.kind !== "worker") {
+    if (!state.contracts && state.kind !== "worker") {
       if (!checkPath(path))
         return problem(
           "Use a path like /repairs. Leave out the host, query and trailing slash.",
@@ -1170,6 +1286,11 @@ export function onboarding({
         "Use a whole number from 1 to 65536 KiB, or leave this blank for 1 MiB.",
         "q-limit",
       );
+    if (state.contracts) {
+      if (!distributed(state) && state.contracts.some(e => e.contract.requires_key))
+        return problem("This API requires Idempotency-Key. Use Shared server or Kubernetes for retained write results.", "q-target-shared");
+      return true;
+    }
     if (destinationOwner(state) === "https") {
       if (outputs.length !== 1)
         return problem("Choose one destination for the HTTPS recipient. Use the full builder for a mix of internal and external topics.", "q-forward");
@@ -1218,6 +1339,24 @@ export function onboarding({
         seen.add(topic);
       }
     }
+    if (destinationOwner(state) === "named") {
+      const recipients = new Set();
+      for (const [i, topic] of outputs.entries()) {
+        const { recipient, delivery_fields: fields } = recipientSettings(state, topic, i);
+        if (!/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/.test(recipient))
+          return problem("Start with a lowercase letter. Use up to 32 lowercase letters, digits and interior hyphens.", "q-recipient-" + i);
+        if (recipients.has(recipient))
+          return problem("Choose a separate name for each API here. Use the full builder to share credentials.", "q-recipient-" + i);
+        recipients.add(recipient);
+        if (fields) {
+          const pairs = split(fields);
+          const outputs = new Set(pairs.map((pair) => pair.split("=")[0]));
+          if (pairs.length > 64 || outputs.size !== pairs.length ||
+            pairs.some((pair) => !/^[a-zA-Z_][a-zA-Z0-9_-]{0,99}=[a-zA-Z_][a-zA-Z0-9_-]{0,99}(\.[a-zA-Z_][a-zA-Z0-9_-]{0,99}){0,15}$/.test(pair)))
+            return problem("Use up to 64 unique output=input.path pairs, separated by commas.", "q-projection-" + i);
+        }
+      }
+    }
     return true;
   }
 
@@ -1246,7 +1385,7 @@ export function onboarding({
     if (busy || root.hidden || $("dialog").open) return;
     if (step > 1 || (step === 1 && state.kind === "worker"))
       return problem("Go back to the first step to open a request file.");
-    const start = step === 0;
+    const start = step === 0 || !!state.contracts;
     clear();
     read();
     const action = start ? "start-request" : "import";
@@ -1270,6 +1409,39 @@ export function onboarding({
     event.preventDefault();
     importRequest(undefined, value);
   });
+  function useContracts(rows, selected) {
+    if (!state.contracts)
+      priorRequest = { state, step, direct, shapeBackup };
+    const topics = [...new Set(selected.map(e => e.publish).filter(Boolean))];
+    const stem = selected[0].path.split("/").reverse().find(s => /^[a-z][a-z_-]{0,30}$/i.test(s));
+    const needKeys = selected.some(e => e.contract.requires_key);
+    state = {
+      ...defaults("webhook"),
+      name: state.name.trim() || (stem ? slug(stem) + "-api" : "my-api"),
+      module: state.module, offline: state.offline, limit: state.limit,
+      target: needKeys && !distributed(state) ? "shared" : state.target,
+      scaling: topics.length ? state.scaling : "fixed",
+      replay: topics.length > 0 && state.replay,
+      workflows: topics.length > 0 && state.workflows,
+      interruptions: topics.length ? state.interruptions : "0",
+      starter: "minimal", features: { api: true },
+      contracts: selected, inventory: rows,
+      routes: topics.map((topic, i) => ({ name: "Receive" + (i + 1), type: "json", consume: topic })),
+    };
+    recheck = comparison = shapeBackup = null;
+    direct = true;
+    step = 1;
+    $("dialog").close();
+    draw();
+  }
+  function editContracts() {
+    const rows = state.inventory;
+    const panel = dialog("Review API operations",
+      `<div id="q-import" tabindex="0" role="region" aria-label="API operations"><div id="q-choices"></div></div>
+       <div id="q-submit"><button type="button" class="primary" id="q-use-routes"></button></div>`);
+    panel.addEventListener("abort", () => $("modal").replaceChildren(), { once: true });
+    routePicker(rows, state.contracts, selected => useContracts(rows, selected));
+  }
   function pickFields(fromStart = false, initialFiles, pasted) {
     let revision = 0;
     const panel = dialog(
@@ -1280,14 +1452,14 @@ export function onboarding({
       ${walkthrough("paste")}
       <p><b>Browser</b> · Open the Network panel in developer tools. Submit a test form. Pick the POST and copy its JSON payload or use Copy as cURL. Remove tokens, cookies and query parameters.</p>
       <p><b>HTTP client</b> · Copy one POST, a blank line and its JSON body. You can also open a <code>.http</code> or <code>.rest</code> file.</p>
-      <p><b>API specification</b> · Open one combined OpenAPI 3 file in JSON or YAML. Choose the POST your app uses. For a Hatch service, run <code>hatch api export</code> in its folder and copy the output.</p>
+      <p><b>API specification</b> · Open one combined OpenAPI 3 file in JSON or YAML. Keep the API operations, or choose one POST to start from its fields. For a Hatch service, run <code>hatch api export</code> in its folder and copy the output.</p>
       <p><b>APIWeaver</b> · Save <b>OpenAPI JSON</b> to keep field rules. For one test POST, open <b>Copy a client example</b>. With synthetic data only, select <b>Include request data</b>. Paste the copied curl or open the saved <code>request.sh</code> here. Hatch reads it as text.</p>
     </details>
     <div class="q-file"><label class="label" for="q-source">Request or OpenAPI document</label>
     <button class="link" id="q-choose" type="button">${icon("folder")}Open file</button>
     <input type="file" id="q-file" accept=".json,.yml,.yaml,.http,.rest,.curl,.sh,.txt,application/json,application/yaml,text/yaml" hidden></div>
     <textarea id="q-source" aria-describedby="q-privacy" spellcheck="false" autocomplete="off" placeholder='{"machine":"Press 7","hours":2,"urgent":false}'></textarea>
-    <p class="hint" id="q-privacy">Hatch rechecks example bodies in this tab without sending them. You can clear them at review. Only field rules, including text choices, and the path go into the plan.</p>
+    <p class="hint" id="q-privacy">Hatch rechecks example bodies in this tab without sending them. You can clear them at review. Only the public names, paths, rules and choices you approve go into the plan.</p>
     <button class="link" id="q-add-example" type="button" aria-controls="q-second" hidden>${icon("plus")}Add a second example</button>
     <div id="q-second" hidden>
       <div class="q-file"><label class="label" for="q-another">Second request body</label>
@@ -1314,10 +1486,20 @@ export function onboarding({
       another = $("q-another"),
       error = $("q-failed"),
       inspect = $("q-inspect");
-    let pendingCheck;
+    let pendingCheck, routes, unavailable;
+    function chooseRoutes() {
+      paste.hidden = true;
+      edit.hidden = false;
+      choices.hidden = false;
+      inspect.hidden = true;
+      $("q-use")?.remove();
+      $("q-submit").insertAdjacentHTML("beforeend", '<button type="button" class="primary" id="q-use-routes"></button>');
+      routePicker(routes, undefined, selected => useContracts(routes, selected));
+    }
     function reset() {
       revision++;
-      pendingCheck = null;
+      pendingCheck = routes = unavailable = null;
+      $("q-use-routes")?.remove();
       add.hidden = !second.hidden || !canCompareSamples(source.value);
       $("q-text-lists")?.remove();
       selectedShapes = null;
@@ -1427,6 +1609,10 @@ export function onboarding({
           `<button type="button" class="primary" id="q-use">Use these fields ${icon("check")}</button>`,
         );
       $("q-use").onclick = () => {
+        if (state.contracts) {
+          state = { ...defaults(kind), name: state.name, module: state.module, target: state.target, offline: state.offline };
+          priorRequest = null;
+        }
         comparison = null;
         recheck = pendingCheck;
         shapeBackup = {
@@ -1476,11 +1662,23 @@ export function onboarding({
         selectedShapes = readShape(source.value, {
           second: another.value,
           textLists,
+          onOpenAPI: (root) => {
+            try {
+              routes = apiRoutes(root);
+              if (!routes.some(r => r.endpoint))
+                unavailable = routes.map(r => `<p>${esc(r.method.toUpperCase() + " " + r.path)} · ${esc(r.reason)}</p>`).join("");
+            } catch (issue) {
+              unavailable = `<p>${esc(issue.message)}</p>`;
+            }
+            if (unavailable)
+              unavailable = `<details class="q-scope"><summary>Why can’t I keep these API routes?</summary>${unavailable}</details>`;
+          },
           onCheck: (check) => {
             pendingCheck = check;
           },
         });
       } catch (err) {
+        if (routes?.some(row => row.endpoint)) return chooseRoutes();
         if (err instanceof EmptyLists) {
           const many = err.paths.length > 1;
           const prompt = document.createElement("button");
@@ -1506,14 +1704,23 @@ export function onboarding({
               tip,
           );
           prompt.focus({ preventScroll: true });
-        } else failed(err.message);
+        } else {
+          failed(err.message);
+          if (unavailable) {
+            choices.innerHTML = unavailable;
+            choices.hidden = false;
+          }
+        }
         return;
       }
       const valid = selectedShapes.findIndex((choice) => !choice.error);
       choices.hidden = false;
       paste.hidden = true;
       edit.hidden = false;
-      choices.innerHTML = `${
+      choices.innerHTML = `${routes?.some(r => r.endpoint) ? `<div class="q-api-offer">
+        <div><b>Need the original interface?</b><p>Keep methods, parameters and response shapes. Choose one operation or several.</p></div>
+        <button type="button" class="ghost" id="q-keep-api">Keep API routes</button></div>
+        <p class="sub">Or start a new service from the fields of a single POST.</p>` : unavailable || ""}${
         selectedShapes[0].example
           ? ""
           : `<label class="q-label"><span class="label">Choose a POST route</span>
@@ -1530,6 +1737,7 @@ export function onboarding({
       }`
       }
       <div id="q-shape"></div>`;
+      if ($("q-keep-api")) $("q-keep-api").onclick = chooseRoutes;
       const operation = $("q-operation");
       if (operation)
         operation.onchange = () => showChoice(Number(operation.value));
@@ -1719,6 +1927,9 @@ export function onboarding({
     const id = ev.target.id;
     if ($("q-keyed") && ["q-forward", "q-topics", "q-owner", "q-target-local"].includes(id))
       $("q-keyed").checked = false;
+    if (id.startsWith("q-recipient-")) $("q-retry-" + id.split("-").pop()).checked = false;
+    if (["q-topics", "q-owner", "q-target-local"].includes(id))
+      for (const check of root.querySelectorAll("#q-destinations input[type=checkbox]")) check.checked = false;
     read();
     clear();
     summary();
@@ -1801,7 +2012,10 @@ export function onboarding({
       $("q-next").innerHTML = "Review service" + icon("right");
       $("q-heading").focus();
     } else if (action === "back") {
-      step--;
+      if (step === 1 && state.contracts && priorRequest) {
+        ({ state, step, direct, shapeBackup } = priorRequest);
+        priorRequest = null;
+      } else step--;
       if (step === 0) comparison = null;
       draw();
     } else if (["check", "reset-body", "finish"].includes(action))
@@ -1815,6 +2029,7 @@ export function onboarding({
       if (!validate()) return;
       advanced(project(state), step === 0 ? 0 : 1);
     } else if (action === "settings") settings();
+    else if (action === "edit-contracts") editContracts();
     else if (action === "start-request") pickFields(true);
     else if (action === "import") pickFields();
     else if (action === "restore") {
@@ -1884,7 +2099,7 @@ export function onboarding({
         state = defaults("records");
         step = 0;
         direct = false;
-        recheck = comparison = shapeBackup = plan = draft = null;
+        priorRequest = recheck = comparison = shapeBackup = plan = draft = null;
       }
       show(true);
       draw();

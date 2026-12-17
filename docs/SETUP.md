@@ -6,6 +6,8 @@
 
 [Quick start](../README.md#quick-start) · [Browser setup](STUDIO.md) · [Keyboard controls](CHARM_INTEGRATION.md) · [Integration details](INTEGRATIONS.md) · [Storefront recipe](../examples/storefront.yaml)
 
+If you have [an existing API](API_IMPORT.md), start with `hatch api import ./openapi.yaml`. For PostgreSQL workers decide whether handlers should compete or [each get a copy](WORKFLOWS.md). For Kubernetes, use the [database rollout guide](POSTGRES.md) before installing the chart. Local setup writes no cluster configuration.
+
 ## Pick a starting point
 
 Run `hatch` and choose **Quick start**. Select a profile, enter a directory name and review the plan. **Setup** controls the launch mode, ports, logging, authentication and secret names. Press `Ctrl+R` to review and `f` to see the file list. Hatch waits for confirmation before writing the project.
@@ -138,6 +140,10 @@ Set `sql-max-deliver` from 1 through 16 on native SQL transports. New services k
 In **Hatch Studio**, open **Logging, retries & network** to see how the two numbers combine. In the terminal, choose **Configure environment** or run `hatch setup -i`. Settings on a checkout update only the private `.env`. A service generated before this control existed needs the new config reader and Protoflow dependency. Generate a separate copy with `hatch init upgrade --from hatch.yaml` and compare the code before migrating. Preserve your hand-written changes, credentials and data.
 
 The handler retry delay grows from `retry-initial` up to `retry-max`. The [SQL transport schedules redelivery independently](https://github.com/DrBlury/protoflow/blob/main/docs/configuration/README.md#sql-delivery-limits). Allow enough time for processing and retries before a JetStream message is eligible for redelivery. A new consumer group has its own delivery history. Kafka accepts `oldest` or `newest` for a group without committed offsets.
+
+### When a worker dies before reporting an error
+
+A lost lease has its own counter, independent of handler retries. The default `max-interruptions=0` tracks losses while allowing takeover. With replay access, set `--set max-interruptions=3` when creating a shared or Kubernetes service to hold one delivery after three consecutive losses. For deployed pods set `worker.maxInterruptions` in Helm. [Review the affected message](QUEUES.md#when-a-worker-keeps-disappearing) and test the release process before relying on automatic holds.
 
 ## Follow messages and handle dead letters
 

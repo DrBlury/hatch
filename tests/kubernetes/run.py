@@ -7,8 +7,13 @@ import time
 
 import autoscale
 import cases
+import holds
 import partners
 import outages
+import operators
+import intake
+import settlement
+import preflight
 import reinstall
 import repeated
 import replay
@@ -54,7 +59,7 @@ def exercise(lab, options):
         status, _, receipt = clients[1].request("GET", "/orders/" + original["id"])
         assert status == 200 and json.loads(receipt) == original
     trace(lab, expected[0])
-    result = dict(primary=record, seed=options.seed, primary_sigkills=len(killed),
+    result = dict(primary=record, rollout=lab.preflight, seed=options.seed, primary_sigkills=len(killed),
                   concurrent_replays=23, additional_replays=(len(results) + 19) // 20,
                   rolling_restart=True, shared_trace=True)
     expected.append(replay.review(lab))
@@ -62,6 +67,7 @@ def exercise(lab, options):
     print("Read-only replay denied. One reviewed retry recovered the order", flush=True)
     if options.keda:
         autoscale.install(lab)
+        result["scaler_preflight"] = preflight.verify(lab, scaling=True)
         extra, duration = autoscale.scale_to_zero(lab)
         expected.extend(extra)
         burst, count = autoscale.warm_burst(lab)
@@ -101,7 +107,7 @@ def main():
     parser.add_argument("--node-stall", action="store_true", help="Also pause one node in a separate two-node cluster")
     parser.add_argument("--failover", action="store_true", help="Promote a synchronous PostgreSQL standby on another lab node")
     parser.add_argument("--interruptions", action="store_true",
-                        help="Lose a whole release, repeat a mid-order crash and interrupt dead-letter transfers")
+                        help="Exercise restarts, holds, sign-in, joins, dead-letter recovery and imported dispatch")
     parser.add_argument("--report", type=pathlib.Path, help="Optional path for a new non-secret JSON result")
     options = parser.parse_args()
     if not 50 <= options.orders <= 15000 or not 1 <= options.kills <= 6:
@@ -119,7 +125,13 @@ def main():
         # Keep independent databases and totals, including their own kill counts.
         result["reinstall"] = reinstall.exercise()
         result["repeated"] = repeated.exercise()
+        result["automatic_hold"] = holds.exercise()
+        with ephemeral() as lab:
+            lab.prepare()
+            result["operator_sign_in"] = operators.exercise(lab)
+            result["settlement"] = settlement.exercise(lab)
         result["transfers"] = transfers.exercise()
+        result["imported_dispatch"] = intake.exercise()
     result["elapsed_seconds"] = round(time.monotonic() - start, 1)
     report = json.dumps(result, indent=2)
     if options.report:

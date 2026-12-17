@@ -1117,6 +1117,9 @@ details.q-limits[open] summary {
 
 /* Keep the execution decisions in one place above the advanced controls. */
 .q-recipients { margin-block: 12px 16px; }
+.q-destination { padding-block: 16px; border-top: 1px solid var(--line); }
+.q-destination h3 { margin: 0 0 14px; font-size: 1rem; overflow-wrap: anywhere; }
+.q-destination .q-check { margin-top: 12px; }
 .q-recipients select { width: 100%; max-width: 100%; margin-top: 6px; }
 .q-recipients p { line-height: 1.55; margin: 8px 0; }
 .q-recipients[hidden], .q-recipients [hidden] { display: none; }
@@ -1266,3 +1269,88 @@ details.q-limits[open] summary {
   .q-targets span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
   .q-targets label input[type=radio], .q-targets small { margin: 0; }
 }
+
+/* Review one OpenAPI operation at a time on narrow screens. */
+.q-api-offer,
+.q-api-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.q-api-offer {
+  padding: 14px;
+  background: var(--active);
+  border: 1px solid var(--selectline);
+  border-radius: 12px;
+}
+.q-api-offer > div {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.q-api-offer p, .q-api-row p, .q-api-list p, .q-api-notice p {
+  margin: 4px 0;
+  color: var(--quiet);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.q-api-controls .link {
+  min-height: 38px;
+  padding: 0;
+}
+.q-api-rows, .q-api-list {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.q-api-row, .q-api-list > details {
+  border-radius: 10px;
+  border: 1px solid var(--stroke);
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.q-api-row:has(.q-check input:checked) {
+  border-color: var(--selectline);
+  background: var(--active);
+}
+.q-api-row .q-check {
+  align-items: flex-start;
+  margin: 0;
+  min-height: 36px;
+}
+.q-api-row .q-check input { flex: none; margin-top: 3px; }
+.q-api-row .q-check span, .q-api-list summary span, .q-api-disabled > span {
+  font: 600 13px/1.5 var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.q-api-row small, .q-api-list summary small {
+  display: block;
+  color: var(--quiet);
+  font: 500 13px/1.6 system-ui, sans-serif;
+  margin-top: 2px;
+}
+.q-api-row .label { margin-top: 12px; }
+.q-api-disabled { background: var(--wash); }
+.q-api-list > details, .q-api-list .q-api-rules { margin: 0; }
+.q-api-list > details > div { margin-top: 10px; }
+.q-api-rules summary { font-size: 13px; }
+.q-api-rules pre {
+  font-size: 12px;
+  max-height: 230px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  word-break: break-word;
+  white-space: pre-wrap;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 10px;
+  border-radius: 8px;
+}
+.q-api-notice { margin-top: 16px; }
+.q-api-notice p + p { margin-top: 10px; }
+#q-route-error { color: var(--warn); margin-top: 10px; }

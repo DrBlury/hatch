@@ -37,6 +37,11 @@ func CheckWiring(dir string, plan Files) error {
 		if err != nil {
 			return err
 		}
+		if target.file == registry {
+			if err := checkSubscriptions(src, actual); err != nil {
+				return err
+			}
+		}
 		got, err := registrations(target.file, target.function, actual)
 		if err != nil {
 			return err

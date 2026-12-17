@@ -81,7 +81,9 @@ func developProject(cmd *cobra.Command, dir string, deps, watch, plain bool) err
 		values, _ := serviceconfig.ReadEnv(path)
 		next := dev.Launch{Links: devLinks(project, c, values)}
 		if interactive {
-			next.Example = devExample(project, c)
+			if checkLocalOperation(cmd.Context(), dir, project.FirstRequest()) == nil {
+				next.Example = devExample(project, c)
+			}
 			next.Explorer = devExplorer(cmd.Context(), dir, project, c, openLocalPage)
 		}
 		return next, nil
@@ -167,7 +169,7 @@ func devExample(p scaffold.Project, c *serviceconfig.Config) *dev.Example {
 			if r.Body != "" {
 				body = strings.NewReader(r.Body)
 			}
-			reply, err := api.call(ctx, r.Method, r.Path, body, "")
+			reply, err := api.callWithHeaders(ctx, r.Method, r.Path, body, "", "", r.Headers)
 			if err != nil {
 				return dev.Outcome{}
 			}

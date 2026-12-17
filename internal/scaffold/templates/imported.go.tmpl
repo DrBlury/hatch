@@ -1,0 +1,29 @@
+package apihandler
+
+import (
+ "net/http"
+)
+
+// {{.Method}} preserves the reviewed {{.HTTPMethod}} contract. The service
+// validates the request before entering this method and checks your reply
+// before sending it. Keep database work on r.Context() for shared writes.
+func (h *APIHandler) {{.Method}}(w http.ResponseWriter,r *http.Request){
+ h.serveContract(w,r,{{printf "%q" .HTTPMethod}},{{printf "%q" .Endpoint.Path}},func(input RouteInput)(RouteReply,error){
+ {{if .Endpoint.Publish}}
+  // Only declared business parameters and the JSON object are forwarded.
+  return RouteReply{
+   Status:http.StatusAccepted,
+   {{if .Example}}Body:input.Body,{{end}}
+   publish:func()error{
+    return h.AppLogic.Publish(r.Context(),{{printf "%q" .Endpoint.Publish}},input)
+   },
+  },nil
+ {{else}}
+  // Local contract exercise only. Replace this return with a call to
+  // your application and return a RouteReply for a declared status.
+  return input.preview({{.Endpoint.Contract.Status}},{{printf "%q" .Example}},map[string]string{
+   {{range $k,$v:=.Headers}}{{printf "%q" $k}}:{{printf "%q" $v}},{{end}}
+  })
+ {{end}}
+ })
+}

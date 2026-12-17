@@ -66,6 +66,12 @@ func projectDashboard(ctx context.Context, id, command string) (*traceClient, er
 	if err != nil || p.Validate() != nil {
 		return nil, errTraceSettings
 	}
+	if command == "interruptions" && !p.Distributed() {
+		return nil, errors.New("interruption review requires a running shared or Kubernetes service")
+	}
+	if command == "deliveries" && (!p.Distributed() || len(p.RecipientNames()) == 0 || p.Operations() == "off" || !p.WebUIEnabled) {
+		return nil, errDeliveryUnavailable
+	}
 	if command == "dlq" && (p.Operations() == "off" || !p.WebUIEnabled || !p.SQLTransport()) {
 		return nil, errQueueUnavailable
 	}
@@ -120,6 +126,9 @@ func newTraceClient(ctx context.Context, dir string, p scaffold.Project, values 
 		client.operator = operator
 	}
 	keys := []string{"HATCH_API_TOKEN", traceReader, traceOperator}
+	for _, name := range p.RecipientNames() {
+		keys = append(keys, serviceconfig.RecipientPrefix(name)+"_TOKEN")
+	}
 	for _, s := range p.Secrets() {
 		keys = append(keys, s.Key)
 	}
@@ -153,12 +162,31 @@ func (c *traceClient) sensitive(s string) bool {
 	return false
 }
 
-// Replies are local, bounded and never forwarded verbatim. Keep POST
-// requests bodyless, non-redirecting and without any retry middleware.
+// Replies are local, bounded and never forwarded verbatim. Dead-letter
+// operations are bodyless. Only delivery reviews submit a short JSON object.
 func (c *traceClient) dashboard(ctx context.Context, method, path, credential string) ([]byte, int, error) {
-	req, err := http.NewRequestWithContext(ctx, method, "http://"+c.address+path, nil)
+	return c.dashboardRequest(ctx, method, path, credential, nil)
+}
+
+func (c *traceClient) dashboardRequest(ctx context.Context, method, path, credential string, payload []byte) ([]byte, int, error) {
+	return c.dashboardWithReason(ctx, method, path, credential, payload, "")
+}
+
+func (c *traceClient) dashboardWithReason(ctx context.Context, method, path, credential string, payload []byte, reason string) ([]byte, int, error) {
+	var body io.Reader
+	if payload != nil {
+		body = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+c.address+path, body)
 	if err != nil {
 		return nil, 0, errTraceSettings
+	}
+	if payload != nil {
+		req.GetBody = nil
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if reason != "" {
+		req.Header.Set("X-Protoflow-Reason", reason)
 	}
 	req.Header.Set("Authorization", "Bearer "+credential)
 	req.Header.Set("Accept", "application/json")

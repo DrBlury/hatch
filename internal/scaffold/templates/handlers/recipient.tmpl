@@ -1,0 +1,42 @@
+package handlers
+
+import (
+ "context"
+ "encoding/json"
+ "errors"
+ "log/slog"
+
+ "{{.DeliveryModule}}/internal/delivery"
+ "{{.DeliveryModule}}/internal/serviceconfig"
+ "github.com/drblury/protoflow"
+)
+
+type {{.Name}}Input map[string]json.RawMessage
+type {{.Name}}Output map[string]json.RawMessage
+
+func Register{{.Name}}(svc *protoflow.Service, manager *delivery.Manager)error {
+ route:=serviceconfig.DeliveryRoute{
+   Recipient:{{printf "%q" .Recipient}},Action:{{printf "%q" .DeliveryAction}},Fields:{{printf "%q" .DeliveryFields}},
+   Policy:{{printf "%q" .DeliveryPolicy}},Timeout:{{printf "%q" .DeliveryTimeout}},Attempts:{{.DeliveryAttempts}},Lookup:{{.DeliveryLookup}},
+ }
+ var target *delivery.Destination
+ if svc.PostgresTransactionsEnabled(){
+  var err error
+  target,err=manager.Register("{{.Consume}}",route)
+  if err!=nil{return err}
+  if !target.Enabled(){
+   slog.Warn("HTTPS recipient not configured. Messages will stay pending.","topic","{{.Consume}}","recipient","{{.Recipient}}")
+   return nil
+  }
+ }else if svc.Conf==nil||svc.Conf.PubSubSystem!="channel"{
+  return errors.New("HTTPS delivery needs transactional PostgreSQL workers")
+ }
+ return protoflow.RegisterJSONHandler(svc,protoflow.JSONHandlerRegistration[*{{.Name}}Input,*{{.Name}}Output]{
+  Name:"{{.Lower}}",ConsumeQueue:"{{.Consume}}",
+  Handler:func(ctx context.Context,evt protoflow.JSONMessageContext[*{{.Name}}Input])([]protoflow.JSONMessageOutput[*{{.Name}}Output],error){
+   if evt.Payload==nil||*evt.Payload==nil{return nil,protoflow.ErrUnprocessable}
+   if target==nil{return nil,manager.Preview(route,*evt.Payload)} // No live recipient in hatch try.
+   return nil,target.Send(ctx,evt.CorrelationID(),*evt.Payload)
+  },
+ })
+}

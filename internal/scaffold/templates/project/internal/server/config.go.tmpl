@@ -14,14 +14,14 @@ func RouterConfig(c *serviceconfig.Config) router.Config {
  return router.Config{
   Timeout: c.ServerTimeout,
   QuietdownRoutes: []string{"/healthz", "/readyz", "/info/status"},
-  {{- if or .Distributed .Scenario}}
-  HideHeaders: []string{"Idempotency-Key"},
+  {{- if or .Distributed .Scenario .ContractHeaders}}
+  HideHeaders: []string{"Idempotency-Key"{{range .ContractHeaders}},{{printf "%q" .}}{{end}}},
   {{- end}}
   CORS: router.CORSConfig{
    Origins: strings.Fields(c.Value("APP_SERVER_CORS_ORIGINS", "")),
    Methods: []string{"GET","HEAD","POST","PUT","DELETE","PATCH"},
-   Headers: []string{"Content-Type","Authorization","If-Match","If-None-Match","X-Request-ID"{{if or .Distributed .Scenario}},"Idempotency-Key"{{end}}},
-   ExposedHeaders: []string{"Location","ETag","Hatch-Event","X-Request-ID"{{if or .Distributed .Scenario}},"Hatch-Submission-ID","Idempotency-Replayed","Retry-After"{{end}}},
+   Headers: []string{"Content-Type","Authorization","If-Match","If-None-Match","X-Request-ID"{{range .ContractHeaders}},{{printf "%q" .}}{{end}}{{if or .Distributed .Scenario}},"Idempotency-Key"{{end}}},
+   ExposedHeaders: []string{"Location","ETag","Hatch-Event","X-Request-ID"{{if .HasContracts}},"Hatch-Contract"{{end}}{{range .ExtraResponseHeaders}},{{printf "%q" .}}{{end}}{{if or .Distributed .Scenario}},"Hatch-Submission-ID","Idempotency-Replayed","Retry-After"{{end}}},
   },
  }
 }
