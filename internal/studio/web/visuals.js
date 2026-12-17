@@ -106,7 +106,7 @@ export function dialog(title, body) {
   $("dialog").scrollTop = 0;
   return panel.signal;
 }
-export function installControls() {
+export function installControls({ themeStorageKey } = {}) {
   $("dialog").addEventListener("close", () => {
     if (!$("dialog").open) disposePanel();
   });
@@ -131,6 +131,15 @@ export function installControls() {
   const doc = document.documentElement;
   const dark = matchMedia("(prefers-color-scheme: dark)"),
     reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  let themeChoice = null;
+  if (themeStorageKey) {
+    try {
+      const saved = localStorage.getItem(themeStorageKey);
+      if (saved === "dark" || saved === "light") themeChoice = saved;
+    } catch {
+      // Some browsers deny storage to a standalone HTML file or private tab.
+    }
+  }
   function theme(on) {
     doc.dataset.theme = on ? "dark" : "light";
     $("theme").innerHTML = icon(on ? "sun" : "moon");
@@ -144,11 +153,24 @@ export function installControls() {
     m.title = on ? "Play animation" : "Pause animation";
     m.setAttribute("aria-label", m.title);
   }
-  theme(dark.matches);
+  theme(themeChoice ? themeChoice === "dark" : dark.matches);
   still(reduce.matches);
-  dark.onchange = (e) => theme(e.matches);
+  dark.onchange = (e) => {
+    if (!themeChoice) theme(e.matches);
+  };
   reduce.onchange = (e) => still(e.matches);
-  $("theme").onclick = () => theme(doc.dataset.theme !== "dark");
+  $("theme").onclick = () => {
+    const next = doc.dataset.theme !== "dark";
+    if (themeStorageKey) {
+      themeChoice = next ? "dark" : "light";
+      try {
+        localStorage.setItem(themeStorageKey, themeChoice);
+      } catch {
+        // Keep the manual choice in this tab even when it cannot be saved.
+      }
+    }
+    theme(next);
+  };
   $("motion").onclick = () => still(!doc.hasAttribute("data-still"));
   return { still };
 }

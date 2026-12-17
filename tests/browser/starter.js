@@ -128,6 +128,90 @@ export async function testStreaming(t, browser, pagePath) {
   assert.deepEqual(errors, []);
 }
 
+export async function testStarterTheme(t, browser, pagePath) {
+  const page = await readFile(pagePath);
+  const server = createServer((req, res) => {
+    if (req.url !== "/" || req.method !== "GET") {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Length": page.length,
+    });
+    res.end(page);
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const checkTheme = async (p, value) => {
+    await p.locator('html[data-theme="' + value + '"]').waitFor();
+    assert.equal(
+      await p.getByRole("button", { name: "Toggle color theme" }).getAttribute(
+        "aria-pressed",
+      ),
+      String(value === "dark"),
+    );
+    assert.equal(
+      await p.locator("html").evaluate((root) => getComputedStyle(root).colorScheme),
+      value,
+    );
+  };
+  const ctx = await browser.newContext({ colorScheme: "dark" });
+  t.after(() => ctx.close());
+  const p = await ctx.newPage();
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.on("request", (r) => {
+    if (/^https?:/.test(r.url()) && !r.url().startsWith(origin + "/"))
+      errors.push("unexpected network");
+  });
+  await p.goto(origin);
+  await checkTheme(p, "dark");
+  await p.emulateMedia({ colorScheme: "light" });
+  await checkTheme(p, "light");
+  await p.getByRole("button", { name: "Toggle color theme" }).click();
+  await checkTheme(p, "dark");
+  await p.reload();
+  await checkTheme(p, "dark");
+  await p.emulateMedia({ colorScheme: "dark" });
+  await p.getByRole("button", { name: "Toggle color theme" }).click();
+  await p.emulateMedia({ colorScheme: "light" });
+  await p.emulateMedia({ colorScheme: "dark" });
+  await checkTheme(p, "light");
+  await p.reload();
+  await checkTheme(p, "light");
+  await p.evaluate(() => localStorage.setItem("hatch.starter.theme", "invalid"));
+  await p.reload();
+  await checkTheme(p, "dark");
+
+  const offline = await browser.newContext({ colorScheme: "dark", offline: true });
+  t.after(() => offline.close());
+  await offline.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("Test blocked storage", "SecurityError");
+      },
+    });
+  });
+  const file = await offline.newPage();
+  file.on("pageerror", (e) => errors.push(e.message));
+  file.on("request", (r) => {
+    if (/^https?:/.test(r.url())) errors.push("unexpected network");
+  });
+  await file.goto(pathToFileURL(pagePath).href);
+  await checkTheme(file, "dark");
+  await file.getByRole("button", { name: "Toggle color theme" }).click();
+  await checkTheme(file, "light");
+  await file.reload();
+  await checkTheme(file, "dark");
+  assert.deepEqual(errors, []);
+}
+
 export async function testStarter(t, browser, hatch, pagePath) {
   const dir = await mkdtemp(join(tmpdir(), "hatch-source-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

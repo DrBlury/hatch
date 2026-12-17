@@ -9,7 +9,7 @@ import {
 } from "../../internal/studio/web/visuals.js";
 
 const $ = (id) => document.getElementById(id);
-installControls();
+installControls({ themeStorageKey: "hatch.starter.theme" });
 const go = "go run " + STARTER_MODULE;
 const unavailable =
   "This browser couldn’t run the local generator. Use a recent browser with WebAssembly or open How to run for local Studio.";
